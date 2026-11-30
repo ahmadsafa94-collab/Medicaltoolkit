@@ -1645,7 +1645,11 @@ async function _renderReaderPage(pdf, num) {
   const page = await getPageWithRetry(pdf, num);
   const canvas = document.getElementById("reader-canvas");
   const ctx = canvas.getContext("2d");
-  const containerWidth = document.getElementById("reader-canvas-wrap").clientWidth - 16;
+  // Fit to the screen's width, measured from the screen itself: the reader's
+  // box could grow to the last page's size, and then every page after a wide
+  // (or zoomed) one was drawn wider than the screen.
+  const wrapWidth = document.getElementById("reader-canvas-wrap").clientWidth || window.innerWidth;
+  const containerWidth = Math.min(wrapWidth, document.documentElement.clientWidth || window.innerWidth) - 16;
   const baseViewport = page.getViewport({ scale: 1 });
   const fitScale = Math.max(0.5, containerWidth / baseViewport.width);
   const displayScale = fitScale * readerState.zoomFactor;
@@ -1813,6 +1817,26 @@ function flipPage(delta) {
 document.getElementById("reader-page-label").addEventListener("click", () => renderReaderPage());
 document.getElementById("reader-prev").addEventListener("click", () => flipPage(-1));
 document.getElementById("reader-next").addEventListener("click", () => flipPage(1));
+
+// Tapping the percentage snaps back to fit the page to the screen.
+document.getElementById("reader-zoom-label").addEventListener("click", () => {
+  if (readerState.zoomFactor === 1) return;
+  readerState.zoomFactor = 1;
+  updateZoomLabel();
+  renderReaderPage();
+});
+
+// Turning the phone (or resizing) refits the page.
+// Only a change of width: the keyboard opening (reader search) changes the height.
+let readerResizeTimer = null;
+let readerLastWidth = window.innerWidth;
+window.addEventListener("resize", () => {
+  if (window.innerWidth === readerLastWidth) return;
+  readerLastWidth = window.innerWidth;
+  if (document.getElementById("view-reader").hidden || !readerState.pdf) return;
+  clearTimeout(readerResizeTimer);
+  readerResizeTimer = setTimeout(renderReaderPage, 250);
+});
 
 document.getElementById("reader-zoom-in").addEventListener("click", () => {
   readerState.zoomFactor = Math.min(ZOOM_MAX, +(readerState.zoomFactor + ZOOM_STEP).toFixed(2));
