@@ -17,11 +17,11 @@
   -->
   <link rel="icon" type="image/png" href="favicon.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="stylesheet" href="style.css?v=49" />
-  <link rel="stylesheet" href="fonts.css?v=49" />
-  <link rel="stylesheet" href="themes.css?v=49" />
+  <link rel="stylesheet" href="style.css?v=50" />
+  <link rel="stylesheet" href="fonts.css?v=50" />
+  <link rel="stylesheet" href="themes.css?v=50" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=49"></script>
+  <script src="theme.js?v=50"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -31,7 +31,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=49"></script>
+  <script src="splash.js?v=50"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -534,6 +534,22 @@
     </div>
   </div>
 
+  <!-- ============ A REFUSED (NON-MEDICAL) UPLOAD, WITH ITS APPEAL ============ -->
+  <div id="refused-sheet" class="login-sheet" hidden>
+    <div class="login-card">
+      <h2><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg> Only medical books</h2>
+      <p id="refused-text"></p>
+      <p class="muted">If this is a medical book and the check got it wrong, send it for review: an admin will look
+        at it, and you'll get a message in the bot with the result.</p>
+      <textarea id="refused-note" class="drug-input" rows="2" maxlength="500"
+                placeholder="Optional: what the book is (e.g. a pharmacology textbook)"></textarea>
+      <p id="refused-error" class="error-text" hidden></p>
+      <button id="refused-appeal" class="btn ask-send-btn"><svg class="ic" aria-hidden="true"><use href="#i-flag"/></svg> Appeal: it is a medical book</button>
+      <button id="refused-ok" class="btn secondary">OK</button>
+      <button id="refused-close" class="login-close" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+  </div>
+
   <!-- ============ LOGIN / ACCOUNT (sheet) ============ -->
   <div id="login-sheet" class="login-sheet" hidden>
     <div class="login-card">
@@ -614,6 +630,6 @@
     <button class="tab" data-tab="view-drugs"><span><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span><small>Drugs</small></button>
   </nav>
 
-  <script src="app.js?v=49"></script>
+  <script src="app.js?v=50"></script>
 </body>
 </html>

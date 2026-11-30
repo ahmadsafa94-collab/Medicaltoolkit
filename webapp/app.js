@@ -1065,6 +1065,10 @@ async function uploadFiles(files) {
     } catch (e) {
       showView("view-shelf");
       await loadShelf();
+      if (e.detail && e.detail.refused) {
+        // Not a medical book: say so, and offer the appeal. Further volumes of the same book stop here too.
+        return showRefused(e.detail);
+      }
       const msg = e.message === "Network error" ? "Upload failed -- check your connection and try again." : e.message;
       return alertMsg(items.length > 1 ? `${it.label}: ${msg}` : msg);
     }
@@ -1073,6 +1077,58 @@ async function uploadFiles(files) {
   // One book opens straight away; several volumes stay on the shelf, together.
   loadShelf().then(() => { if (items.length === 1 && lastId) openBook(lastId); });
 }
+
+// ---------------------------------------------------------------------
+// A refused upload (medical books only) and its appeal
+// ---------------------------------------------------------------------
+
+let refusedAppealId = null;
+
+function showRefused(detail) {
+  refusedAppealId = detail.appeal_id || null;
+  const title = detail.title ? `“${detail.title}”` : "This book";
+  document.getElementById("refused-text").textContent =
+    `${title} wasn't added: only medical books are allowed in Medic Toolkit.` +
+    (detail.reason ? ` It looks like: ${detail.reason}` : "");
+  document.getElementById("refused-note").value = "";
+  document.getElementById("refused-error").hidden = true;
+  const btn = document.getElementById("refused-appeal");
+  btn.hidden = !refusedAppealId;
+  btn.disabled = false;
+  document.getElementById("refused-sheet").hidden = false;
+}
+
+function closeRefused() {
+  document.getElementById("refused-sheet").hidden = true;
+  refusedAppealId = null;
+}
+
+async function sendAppeal() {
+  if (!refusedAppealId) return;
+  const btn = document.getElementById("refused-appeal");
+  const err = document.getElementById("refused-error");
+  btn.disabled = true;
+  try {
+    await api("/api/uploads/appeal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ appeal_id: refusedAppealId, note: document.getElementById("refused-note").value }),
+    });
+    closeRefused();
+    alertMsg("Sent for review. You'll get a message in the bot once an admin has checked the book.");
+  } catch (e) {
+    btn.disabled = false;
+    err.textContent = e.message;
+    err.hidden = false;
+  }
+}
+
+document.getElementById("refused-appeal").addEventListener("click", sendAppeal);
+document.getElementById("refused-ok").addEventListener("click", closeRefused);
+document.getElementById("refused-close").addEventListener("click", closeRefused);
+document.getElementById("refused-sheet").addEventListener("click", (e) => {
+  if (e.target.id === "refused-sheet") closeRefused();
+});
 
 // ---------------------------------------------------------------------
 // Several volumes of one book

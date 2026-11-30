@@ -27,6 +27,7 @@ app's fetch calls that kick these off return immediately rather than
 holding one HTTP request open for however long a multi-minute job takes.
 """
 
+import book_check
 import book_store
 import asyncio
 import contextvars
@@ -2791,6 +2792,28 @@ async def _accept_upload(user: dict, up: dict):
         _safe_remove(up["path"])
         raise ApiError(status_code=400, detail=f"This PDF has {page_count} pages, over the {MAX_SHELF_UPLOAD_PAGES}-page limit.")
 
+    # Medical books only (book_check.py): a customer's book is checked before
+    # it reaches their shelf. The admin's own uploads aren't.
+    if up["target"] == "shelf" and not subscriptions.is_admin(user["id"]):
+        verdict = await asyncio.to_thread(book_check.check, up["path"], up["filename"], up["title"])
+        if verdict["medical"] is False:
+            try:
+                record = await asyncio.to_thread(
+                    book_check.set_aside, user["id"], up["path"], source="shelf", filename=up["filename"],
+                    title=up["title"], verdict=verdict, series=up.get("series"), volume=up.get("volume"),
+                )
+            except Exception:
+                logger.exception("Couldn't set a refused upload aside")
+                _safe_remove(up["path"])
+                raise ApiError(status_code=422, detail="Only medical books are allowed in Medic Toolkit.")
+            raise ApiError(status_code=422, detail={
+                "message": "Only medical books are allowed in Medic Toolkit.",
+                "refused": True,
+                "appeal_id": record["id"],
+                "title": up["title"],
+                "reason": verdict.get("reason") or "",
+            })
+
     # Checked: now it moves into the library (same volume, so a rename).
     try:
         os.makedirs(up["dest_dir"], exist_ok=True)
@@ -2927,6 +2950,25 @@ async def shared_set_volume(request: Request):
         raise ApiError(status_code=409, detail=f"Volume {volume} of that book is already in the library.")
     shared_library.set_volume(book_id, series, volume, library.volume_title(series, volume))
     return JSONResponse({"book_id": book_id, "specialties": _shared_catalog()})
+
+
+async def upload_appeal(request: Request):
+    """The customer thinks a refused book is medical after all: it goes to the admins (appeal_flow)."""
+    user = require_user(request)
+    body = await _json_body(request)
+    try:
+        record = book_check.appeal(user["id"], str(body.get("appeal_id") or ""), _text(body, "note", 500))
+    except book_check.AppealError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    import appeal_flow  # imports the bot; only needed here
+
+    task = asyncio.create_task(appeal_flow.notify_admins(record))
+    _background_tasks.add(task)  # a task nothing references can be garbage-collected mid-run
+    task.add_done_callback(_background_tasks.discard)
+    return JSONResponse({"ok": True})
+
+
+_background_tasks: set = set()
 
 
 async def suggest_book(request: Request):
@@ -3391,6 +3433,7 @@ routes = [
     Route("/api/shared/books/{book_id}", shared_delete_book, methods=["DELETE"]),
     Route("/api/shared/books/{book_id}/rename", shared_rename, methods=["POST"]),
     Route("/api/shared/books/{book_id}/volume", shared_set_volume, methods=["POST"]),
+    Route("/api/uploads/appeal", upload_appeal, methods=["POST"]),
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
     Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),

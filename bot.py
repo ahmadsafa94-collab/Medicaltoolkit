@@ -209,6 +209,13 @@ flashcard_flow.register_flashcard_handlers(dp)
 # see notes_flow.py.
 notes_flow.register_notes_handlers(dp)
 
+# Medical-books-only check: the customer's Appeal button and the admins'
+# Approve / Keep refused -- see appeal_flow.py and book_check.py.
+import appeal_flow  # noqa: E402
+import book_check  # noqa: E402
+
+dp.include_router(appeal_flow.router)
+
 # Last of all: a button nothing above recognises -- typically one whose
 # conversation state was lost in a restart -- is answered instead of
 # leaving Telegram's spinner going with no reply.
@@ -1482,6 +1489,28 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
         shutil.rmtree(workdir, ignore_errors=True)
         await status_msg.edit_text("Couldn't download that file from Telegram. Please send it again.")
         return
+
+    # Medical books only (book_check.py). Admins' own uploads aren't checked.
+    if not subscriptions.is_admin(uid):
+        await status_msg.edit_text("Downloaded. Checking the book...")
+        book_title = os.path.splitext(file_name)[0].strip() or "Untitled book"
+        verdict = await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
+        if verdict["medical"] is False:
+            try:
+                record = await asyncio.to_thread(
+                    book_check.set_aside, uid, local_pdf_path, source="chat",
+                    filename=safe_pdf_filename(file_name), title=book_title, verdict=verdict,
+                )
+                markup = appeal_flow.appeal_button(record["id"])
+                text = appeal_flow.refusal_text(record)
+            except Exception:
+                logger.exception("Couldn't set a refused chat upload aside")
+                markup = None
+                text = "🚫 Only medical books are allowed in Medic Toolkit, so this file wasn't added."
+            subscriptions.refund(uid, "books")
+            shutil.rmtree(workdir, ignore_errors=True)
+            await status_msg.edit_text(text, reply_markup=markup)
+            return
 
     await status_msg.edit_text("Downloaded. Reading pages and detecting chapters with AI...")
 

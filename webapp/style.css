@@ -976,3 +976,4 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .vol-num[hidden] { display: none; }
 .vol-num input { width: 56px; padding: 6px; border-radius: 8px; border: 1px solid rgba(128, 128, 128, 0.3); background: var(--bg); color: var(--text); font: inherit; }
 #vol-sheet .btn { width: 100%; margin-top: 8px; }
+#refused-note { resize: vertical; font: inherit; min-height: 56px; }
