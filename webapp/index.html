@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=60" />
-  <link rel="stylesheet" href="fonts.css?v=60" />
-  <link rel="stylesheet" href="themes.css?v=60" />
+  <link rel="stylesheet" href="style.css?v=61" />
+  <link rel="stylesheet" href="fonts.css?v=61" />
+  <link rel="stylesheet" href="themes.css?v=61" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=60"></script>
+  <script src="theme.js?v=61"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=60"></script>
+  <script src="splash.js?v=61"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -481,10 +481,14 @@
       </div>
     </div>
     <div id="reader-fs-bar" class="reader-fs-bar" hidden>
-      <button id="reader-fs-prev" class="fs-pager" aria-label="Previous page">‹</button>
-      <span id="reader-fs-label"></span>
-      <button id="reader-fs-next" class="fs-pager" aria-label="Next page">›</button>
-      <button id="reader-fs-exit" class="fs-pager" aria-label="Exit full screen"><svg class="ic" aria-hidden="true"><use href="#i-minimize"/></svg></button>
+      <div class="fs-row">
+        <button id="reader-fs-prev" class="fs-pager" aria-label="Previous page">‹</button>
+        <span id="reader-fs-label"></span>
+        <button id="reader-fs-next" class="fs-pager" aria-label="Next page">›</button>
+        <button id="reader-fs-hl" class="fs-pager" aria-label="Highlighter" title="Highlighter"><svg class="ic" aria-hidden="true"><use href="#i-highlighter"/></svg></button>
+        <button id="reader-fs-exit" class="fs-pager" aria-label="Exit full screen"><svg class="ic" aria-hidden="true"><use href="#i-minimize"/></svg></button>
+      </div>
+      <input id="reader-fs-scrub" class="page-scrub" type="range" min="1" max="1" value="1" aria-label="Go to page" />
     </div>
     <div id="reader-canvas-wrap">
       <div id="reader-page-container">
@@ -508,6 +512,21 @@
       </div>
     </div>
     <div id="reader-toast" class="reader-toast" hidden></div>
+    <!-- The highlighter's colours: shown while it's on (in full screen too). -->
+    <div id="reader-hl-palette" class="hl-palette" hidden>
+      <span class="hl-palette-label">Highlight in</span>
+      <button class="hl-pick" data-hl-pick="yellow" aria-label="Yellow"></button>
+      <button class="hl-pick" data-hl-pick="green" aria-label="Green"></button>
+      <button class="hl-pick" data-hl-pick="blue" aria-label="Blue"></button>
+      <button class="hl-pick" data-hl-pick="pink" aria-label="Pink"></button>
+      <button id="reader-hl-done" class="hl-done">Done</button>
+    </div>
+    <!-- Page scroller: drag to a page, release to open it. -->
+    <div id="reader-scrubber" class="reader-scrubber">
+      <span id="reader-scrub-label" class="scrub-label">1</span>
+      <input id="reader-scrub" class="page-scrub" type="range" min="1" max="1" value="1" aria-label="Go to page" />
+      <span id="reader-scrub-total" class="scrub-total">1</span>
+    </div>
   </section>
 
   <!-- ============ COVER VIEWER (tap a book's cover icon) ============ -->
@@ -719,6 +738,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=60"></script>
+  <script src="app.js?v=61"></script>
 </body>
 </html>

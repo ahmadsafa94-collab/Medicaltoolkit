@@ -1805,6 +1805,7 @@ async function _renderReaderPage(pdf, num) {
   // until it was done.
   document.getElementById("reader-page-label").textContent = `Page ${num} / ${pdf.numPages}`;
   document.getElementById("reader-fs-label").textContent = `${num} / ${pdf.numPages}`;
+  syncPageScrubbers(num, pdf.numPages);
 
   // Text layer: an invisible but selectable text overlay positioned over
   // the canvas, matching every glyph pdf.js just drew as pixels -- this is
@@ -1979,7 +1980,7 @@ function showFsBar() {
   const bar = document.getElementById("reader-fs-bar");
   bar.classList.remove("is-faded");
   clearTimeout(fsBarTimer);
-  fsBarTimer = setTimeout(() => bar.classList.add("is-faded"), 2800);
+  fsBarTimer = setTimeout(() => { if (!readerHlMode) bar.classList.add("is-faded"); }, 2800);
 }
 
 document.getElementById("reader-fullscreen").addEventListener("click", () => setReaderFullscreen(true));
@@ -5779,14 +5780,53 @@ function updateHlButton() {
   btn.innerHTML = `${ic("highlighter")}<span>${readerHlMode ? "Highlighting" : "Highlighter"}</span>` +
     (readerHlMode ? `<i class="hl-swatch hl-${hlColor}"></i>` : "");
   document.getElementById("reader-canvas-wrap").classList.toggle("is-hl-mode", readerHlMode);
+  document.getElementById("reader-fs-hl").classList.toggle("is-on", readerHlMode);
+  document.getElementById("reader-fs-hl").style.color = readerHlMode ? HL_SWATCH[hlColor] : "";
+  const palette = document.getElementById("reader-hl-palette");
+  palette.hidden = !readerHlMode;
+  palette.querySelectorAll("[data-hl-pick]").forEach((b) => b.classList.toggle("is-current", b.dataset.hlPick === hlColor));
 }
 
 function setHlMode(on) {
   readerHlMode = on;
   hideSelBar();
   updateHlButton();
-  if (on) readerToast("Highlighter on: drag your finger over text. Tap Highlighting again to stop.");
+  if (on) readerToast("Drag your finger over text to highlight it.");
+  if (readerFullscreen) showFsBar();
 }
+
+const HL_SWATCH = { yellow: "#f5c400", green: "#2fb565", blue: "#3b8cf0", pink: "#f0559a" };
+
+document.getElementById("reader-hl-palette").addEventListener("click", (e) => {
+  const pick = e.target.closest("[data-hl-pick]");
+  if (pick) rememberHlColor(pick.dataset.hlPick);
+});
+document.getElementById("reader-hl-done").addEventListener("click", () => setHlMode(false));
+document.getElementById("reader-fs-hl").addEventListener("click", () => setHlMode(!readerHlMode));
+
+// ---- Page scroller (bottom of the reader, and in the full-screen bar) ----
+function syncPageScrubbers(num, total) {
+  ["reader-scrub", "reader-fs-scrub"].forEach((id) => {
+    const r = document.getElementById(id);
+    r.max = String(total);
+    if (!r.matches(":active")) r.value = String(num);
+  });
+  document.getElementById("reader-scrub-label").textContent = num;
+  document.getElementById("reader-scrub-total").textContent = total;
+}
+
+["reader-scrub", "reader-fs-scrub"].forEach((id) => {
+  const r = document.getElementById(id);
+  // While dragging: show the page it would open; on release: open it.
+  r.addEventListener("input", () => {
+    const n = parseInt(r.value, 10);
+    const total = readerState.pdf ? readerState.pdf.numPages : n;
+    document.getElementById("reader-scrub-label").textContent = n;
+    document.getElementById("reader-fs-label").textContent = `${n} / ${total}`;
+    if (readerFullscreen) showFsBar();
+  });
+  r.addEventListener("change", () => readerGoToPage(parseInt(r.value, 10)));
+});
 
 document.getElementById("reader-hl-btn").addEventListener("click", () => setHlMode(!readerHlMode));
 
