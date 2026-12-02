@@ -255,7 +255,9 @@ SALES_BOT_NAME = "Medic SalesBot"
 #   lexicomp     the Lexicomp tab
 #   export       PDF / Anki exports
 #   devices      devices signed in at once (the Telegram account counts as
-#                one); signing in on one more signs the oldest out
+#                one); signing in on one more signs the oldest out. 1 on
+#                every plan: one login at a time, so an account can't be
+#                shared.
 #   monthly_budget_usd
 #                hidden fair-use budget of AI spend per calendar month. Past
 #                it, answers switch to BUDGET_FALLBACK_MODEL (about a fifth
@@ -283,7 +285,7 @@ TIERS = {
         "multi_book": True,
         "lexicomp": True,
         "export": True,
-        "devices": 2,
+        "devices": 1,
         "monthly_budget_usd": 4.0,
         "prices_usd": {90: 19, 180: 34, 365: 59},
     },
@@ -295,7 +297,7 @@ TIERS = {
         "multi_book": True,
         "lexicomp": True,
         "export": True,
-        "devices": 3,
+        "devices": 1,
         "monthly_budget_usd": 9.0,
         "prices_usd": {90: 39, 180: 69, 365: 119},
     },
