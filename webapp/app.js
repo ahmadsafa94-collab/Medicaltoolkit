@@ -5871,6 +5871,27 @@ document.getElementById("reader-hl-palette").addEventListener("click", (e) => {
   if (pick) rememberHlColor(pick.dataset.hlPick);
 });
 document.getElementById("reader-hl-done").addEventListener("click", () => setHlMode(false));
+
+// While highlighting, a finger drag marks text instead of scrolling, so the
+// palette has ▲ ▼ to move up and down the page: a tap scrolls about two
+// thirds of a screen, holding keeps scrolling.
+function readerScrollBy(dy, smooth = true) {
+  const wrap = document.getElementById("reader-canvas-wrap");
+  const behavior = smooth ? "smooth" : "auto";
+  if (wrap.scrollHeight > wrap.clientHeight + 2) wrap.scrollBy({ top: dy, behavior });
+  else window.scrollBy({ top: dy, behavior });
+}
+document.querySelectorAll("[data-hl-scroll]").forEach((btn) => {
+  const dir = parseInt(btn.dataset.hlScroll, 10);
+  let holdTimer = null, repeat = null;
+  const stop = () => { clearTimeout(holdTimer); clearInterval(repeat); holdTimer = repeat = null; };
+  btn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    readerScrollBy(dir * Math.round(window.innerHeight * 0.65));
+    holdTimer = setTimeout(() => { repeat = setInterval(() => readerScrollBy(dir * 18, false), 16); }, 450);
+  });
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => btn.addEventListener(ev, stop));
+});
 document.getElementById("reader-fs-hl").addEventListener("click", () => setHlMode(!readerHlMode));
 
 // ---- Page scroller (bottom of the reader, and in the full-screen bar) ----

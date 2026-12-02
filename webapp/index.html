@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=62" />
-  <link rel="stylesheet" href="fonts.css?v=62" />
-  <link rel="stylesheet" href="themes.css?v=62" />
+  <link rel="stylesheet" href="style.css?v=63" />
+  <link rel="stylesheet" href="fonts.css?v=63" />
+  <link rel="stylesheet" href="themes.css?v=63" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=62"></script>
+  <script src="theme.js?v=63"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=62"></script>
+  <script src="splash.js?v=63"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -520,6 +520,10 @@
       <button class="hl-pick" data-hl-pick="green" aria-label="Green"></button>
       <button class="hl-pick" data-hl-pick="blue" aria-label="Blue"></button>
       <button class="hl-pick" data-hl-pick="pink" aria-label="Pink"></button>
+      <span class="hl-scroll">
+        <button class="hl-scroll-btn" data-hl-scroll="-1" aria-label="Scroll up"><svg class="ic" aria-hidden="true"><use href="#i-chevron-up"/></svg></button>
+        <button class="hl-scroll-btn" data-hl-scroll="1" aria-label="Scroll down"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+      </span>
       <button id="reader-hl-done" class="hl-done">Done</button>
     </div>
     <!-- Page scroller: drag to a page, release to open it. -->
@@ -739,6 +743,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=62"></script>
+  <script src="app.js?v=63"></script>
 </body>
 </html>

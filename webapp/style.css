@@ -1175,3 +1175,17 @@ body.reader-fs #reader-canvas-wrap { padding-top: calc(52px + var(--tg-safe-area
 .fs-page { display: inline-flex; align-items: center; gap: 4px; }
 .fs-page .page-input { width: 56px; background: rgba(255,255,255,0.14); color: #fff; border-color: rgba(255,255,255,0.25); padding: 5px 2px; }
 #reader-fs-label { min-width: 0; font-size: 13px; }
+
+/* ---- Highlighter: scroll the page up and down (a drag highlights instead) ---- */
+.hl-scroll { display: inline-flex; gap: 4px; padding-left: 6px; border-left: 1px solid rgba(128,128,128,0.25); }
+.hl-scroll-btn {
+  width: 34px; height: 34px; border-radius: 50%; border: none; cursor: pointer; flex-shrink: 0;
+  background: var(--bg); color: var(--link); display: inline-flex; align-items: center; justify-content: center;
+  touch-action: none; -webkit-user-select: none; user-select: none;
+}
+.hl-scroll-btn .ic { width: 20px; height: 20px; }
+.hl-scroll-btn:active { background: color-mix(in srgb, var(--button) 20%, var(--bg)); }
+.hl-palette { gap: 6px; padding: 6px 8px; }
+.hl-pick { width: 28px; height: 28px; }
+.hl-palette-label { display: none; }
+@media (min-width: 400px) { .hl-palette-label { display: inline; } }
