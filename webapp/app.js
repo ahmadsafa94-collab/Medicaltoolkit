@@ -833,7 +833,7 @@ document.getElementById("btn-add-book").addEventListener("click", () => {
   if (shelfLimit !== null && shelfCount >= shelfLimit) {
     alertMsg(
       `Your free plan holds ${shelfLimit} books on the shelf at a time, and you have ${shelfCount}. ` +
-        "Delete a book you're done with to free up a slot, or upgrade to Premium (⭐ My Plan in the bot chat) " +
+        "Delete a book you're done with to free up a slot, or buy an account (@uptodate_admin or @MedicAccounts_bot) " +
         "for an unlimited shelf."
     );
     return;
@@ -5845,6 +5845,55 @@ async function loadMe({ prompt = false } = {}) {
   else if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
 }
 
+// Accounts are sold by these two (the admin and the accounts bot).
+function openTelegramUser(username) {
+  const url = `https://t.me/${username}`;
+  try {
+    if (tg && tg.openTelegramLink) return tg.openTelegramLink(url);
+  } catch (_) {}
+  window.open(url, "_blank", "noopener");
+}
+
+function renderBuyButtons() {
+  const sellers = (me && me.account_sellers) || ["uptodate_admin", "MedicAccounts_bot"];
+  const labels = { uptodate_admin: "Contact the admin", MedicAccounts_bot: "Accounts bot" };
+  const html = sellers
+    .map((u) => `<button class="btn secondary buy-btn" data-buy="${escapeHtml(u)}">${ic(u.endsWith("bot") ? "message-circle" : "user")}` +
+      `<span><b>${escapeHtml(labels[u] || u)}</b><small>@${escapeHtml(u)}</small></span></button>`)
+    .join("");
+  document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
+}
+
+function renderLanguageChoice() {
+  const langs = (me && me.languages) || ["English"];
+  const current = (me && me.language) || "English";
+  document.querySelectorAll(".lang-select").forEach((sel) => {
+    sel.innerHTML = langs.map((l) => `<option value="${escapeHtml(l)}" ${l === current ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-buy]");
+  if (b) openTelegramUser(b.dataset.buy);
+});
+
+document.querySelectorAll(".lang-select").forEach((sel) => sel.addEventListener("change", async (e) => {
+  const language = e.target.value;
+  try {
+    const r = await api("/api/me/language", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ language }),
+    });
+    me.language = r.language;
+    renderLanguageChoice();
+    shelfToast(`AI answers will now be in ${r.language}.`);
+  } catch (err) {
+    alertMsg(err.message);
+    renderLanguageChoice();
+  }
+}));
+
 function renderSpecialtyChoice() {
   const sel = document.getElementById("account-specialty");
   if (!sel || !me) return;
@@ -5912,7 +5961,7 @@ function renderAccountUI() {
   if (me.tier === "expired") {
     document.getElementById("guest-banner-text").textContent = me.access && me.access.kind === "account"
       ? "your access period has ended, so guest limits apply. Contact the admin to extend it"
-      : "your Premium has ended, so guest limits apply. Renew it in the bot (⭐ My Plan)";
+      : "your Premium has ended, so guest limits apply. Tap your profile to renew";
   }
   if (me.guest) {
     const q = me.guest;
@@ -5924,6 +5973,8 @@ function renderAccountUI() {
 }
 
 function openLoginSheet(note) {
+  renderBuyButtons();
+  renderLanguageChoice();
   const sheet = document.getElementById("login-sheet");
   const registering = !!(me && me.can_register);
   const loggedIn = !registering && me && me.tier !== "guest";
@@ -5944,11 +5995,14 @@ function openLoginSheet(note) {
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.tier === "expired"
-        ? "Your Premium has ended, so guest limits apply for now. Renew it in the bot (⭐ My Plan) for full access."
+        ? "Your access has ended, so guest limits apply for now. Renew it with one of the options below."
         : me.username
           ? "Full access. This account is linked to your Telegram account."
           : "Full access through your Premium plan.";
     document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
+    // An ended access (or Premium) can be renewed with the same two sellers.
+    const ended = me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0);
+    document.getElementById("account-renew").hidden = !ended;
     renderSpecialtyChoice();
     document.getElementById("account-manage").hidden = !me.is_admin;
     document.getElementById("account-logout").hidden = !me.username;
@@ -5974,7 +6028,8 @@ function showWebLogin(note) {
     document.getElementById("login-pane").prepend(logo);
   }
   document.querySelector("#login-pane > p.muted").textContent =
-    "Log in with your Medical Toolkit username and password. No account yet? Get one in the Telegram bot (⭐ My Plan), or ask the admin.";
+    "Log in with your Medical Toolkit username and password.";
+  renderBuyButtons();
   document.getElementById("register-pane").hidden = true;
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;
@@ -6152,15 +6207,28 @@ async function openAccounts() {
   await loadAccounts();
 }
 
+let accQuery = "";
+
+function accMatches(a, q) {
+  if (!q) return true;
+  return [a.username, a.email, a.note].some((v) => v && String(v).toLowerCase().includes(q));
+}
+
 async function loadAccounts() {
   try {
     accList = (await api("/api/admin/accounts")).accounts;
   } catch (e) {
     return alertMsg(e.message);
   }
-  document.getElementById("acc-count").textContent = `${accList.length}`;
-  document.getElementById("acc-list").innerHTML = accList.length
-    ? accList
+  renderAccountList();
+}
+
+function renderAccountList() {
+  const q = accQuery.trim().toLowerCase();
+  const shown = accList.filter((a) => accMatches(a, q));
+  document.getElementById("acc-count").textContent = q ? `${shown.length} of ${accList.length}` : `${accList.length}`;
+  document.getElementById("acc-list").innerHTML = shown.length
+    ? shown
         .map((a) => {
           const kind = a.access === "paid" ? `<span class="acc-tag paid">Premium (self-registered)</span>` : "";
           const status = a.disabled
@@ -6188,8 +6256,43 @@ async function loadAccounts() {
           </div>`;
         })
         .join("")
-    : `<p class="muted">No users yet. Add the first one above.</p>`;
+    : accList.length
+      ? `<p class="muted">No user matches “${escapeHtml(accQuery)}”.</p>`
+      : `<p class="muted">No users yet. Add the first one above.</p>`;
 }
+
+document.getElementById("acc-search").addEventListener("input", (e) => {
+  accQuery = e.target.value;
+  renderAccountList();
+});
+
+document.getElementById("acc-pw-go").addEventListener("click", async () => {
+  const input = document.getElementById("acc-pw-input");
+  const out = document.getElementById("acc-pw-result");
+  const password = input.value;
+  if (!password) return alertMsg("Type the password to look for.");
+  const btn = document.getElementById("acc-pw-go");
+  btn.disabled = true;
+  out.textContent = "Checking every account…";
+  try {
+    const { usernames } = await api("/api/admin/accounts/find-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password }),
+    });
+    out.innerHTML = usernames.length
+      ? `Used by: ` + usernames.map((u) => `<button class="mini-btn" data-acc-open-pw="${escapeHtml(u)}">${escapeHtml(u)}</button>`).join(" ")
+      : "No account uses that password.";
+  } catch (e) {
+    out.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+document.getElementById("acc-pw-result").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-acc-open-pw]");
+  if (b) openAccountLog(b.dataset.accOpenPw);
+});
 
 function showCreated(username, password, label) {
   const box = document.getElementById("acc-created");

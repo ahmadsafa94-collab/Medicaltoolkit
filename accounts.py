@@ -358,6 +358,18 @@ def set_email(username, email) -> None:
         _save(data)
 
 
+def find_by_password(password: str) -> list[str]:
+    """
+    The accounts whose password is this one. Passwords are kept only as
+    scrypt hashes, so this can't search text: each account's hash is checked
+    against the password (about 0.1 s each). Blocking: run in a thread.
+    """
+    password = str(password or "")
+    if not password:
+        return []
+    return [name for name, a in sorted(_load().items()) if _check(password, a.get("password", ""))]
+
+
 def account(username) -> dict | None:
     """The stored record (without the password hash), or None."""
     a = _load().get(str(username or "").strip().lower())

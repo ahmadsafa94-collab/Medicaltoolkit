@@ -76,7 +76,7 @@ class QuotaExceeded(Exception):
         if FREE_LIMITS.get(feature, 0) == 0:
             msg = (
                 f"{label[0].upper() + label[1:]} aren't available in guest mode. Log in to your account "
-                "(Shelf > Log in) for full access, or get Premium (⭐ My Plan)."
+                "(profile button > Log in) for full access, or buy an account from @uptodate_admin or @MedicAccounts_bot."
             )
         elif needed > 1 and remaining > 0:
             # A multi-unit request (a whole-book summary is one unit per
@@ -84,13 +84,13 @@ class QuotaExceeded(Exception):
             # claiming it's all used up.
             msg = (
                 f"That needs {needed} of your free {label} for today, and you have {remaining} left. "
-                "Try a single chapter instead, upgrade to Premium (⭐ My Plan) for unlimited access, "
+                "Try a single chapter instead, buy an account from @uptodate_admin or @MedicAccounts_bot for unlimited access, "
                 "or come back tomorrow."
             )
         else:
             msg = (
                 f"You've used all {FREE_LIMITS.get(feature, '?')} guest {label} for today. Log in to your "
-                "account (Shelf > Log in) or get Premium (⭐ My Plan) for full access, or come back tomorrow."
+                "account (profile button > Log in) or buy an account from @uptodate_admin or @MedicAccounts_bot for full access, or come back tomorrow."
             )
         super().__init__(msg)
 
@@ -102,11 +102,11 @@ class ShelfLimitReached(Exception):
         self.current_count = current_count
         self.limit = FREE_SHELF_BOOKS
         if FREE_SHELF_BOOKS == 0:
-            msg = ("Uploading books isn't available in guest mode. Log in to your account (Shelf > Log in) "
-                   "or get Premium (⭐ My Plan) to add your own books.")
+            msg = ("Uploading books isn't available in guest mode. Log in to your account (profile button > Log in) "
+                   "or buy an account from @uptodate_admin or @MedicAccounts_bot to add your own books.")
         else:
             msg = (f"Guests can keep {FREE_SHELF_BOOKS} books on the shelf, and you have {current_count}. "
-                   "Log in to your account or get Premium (⭐ My Plan) for an unlimited shelf.")
+                   "Log in to your account or buy an account from @uptodate_admin or @MedicAccounts_bot for an unlimited shelf.")
         super().__init__(msg)
 
 
@@ -385,6 +385,11 @@ def set_specialty(user_id: int, specialty: str | None) -> None:
 
 def get_specialty(user_id: int) -> str | None:
     return _load(user_id).get("specialty") or None
+
+
+# Where accounts are sold (the mini app's "Get an account" buttons and the
+# limit messages above).
+ACCOUNT_SELLERS = ("uptodate_admin", "MedicAccounts_bot")
 
 
 def get_language(user_id: int) -> str:

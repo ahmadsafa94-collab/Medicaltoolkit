@@ -7,6 +7,7 @@ from aiogram.filters import Filter
 from aiogram.types import (
     Message,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     KeyboardButton,
     InlineKeyboardMarkup,
     InlineKeyboardButton,
@@ -14,6 +15,33 @@ from aiogram.types import (
 )
 
 import ui_text
+
+
+def open_app_kb(webapp_url: str, is_admin: bool = False) -> InlineKeyboardMarkup | None:
+    """
+    The bot's only menu: one button that opens the mini app (where every
+    feature lives), plus the admin panel for admins. Replaces the old fixed
+    keyboard at the bottom of the chat.
+    """
+    rows = []
+    if webapp_url:
+        rows.append([InlineKeyboardButton(text="📚 Open Medical Toolkit", web_app=WebAppInfo(url=webapp_url))])
+    if is_admin:
+        rows.append([InlineKeyboardButton(text="⚙️ Admin panel", callback_data="open_admin_panel")])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+async def remove_fixed_keyboard(message: Message) -> None:
+    """
+    Take away the old fixed keyboard a user may still have: Telegram only
+    removes it when a message carries ReplyKeyboardRemove, so a one-off
+    message does that and is deleted straight away.
+    """
+    try:
+        tmp = await message.answer("…", reply_markup=ReplyKeyboardRemove())
+        await tmp.delete()
+    except Exception:
+        pass
 
 
 class ButtonText(Filter):

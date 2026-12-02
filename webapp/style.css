@@ -1039,3 +1039,22 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .reader-topbar #reader-page-label { flex: 1; text-align: center; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar.shelf-topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar.shelf-topbar .topbar-actions { flex-shrink: 0; }
+
+/* ---- Get an account (two sellers), language, user search ---- */
+.buy-account { margin: 14px 0 6px; padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid rgba(128,128,128,0.18); }
+.buy-account p { margin: 0 0 8px; }
+.buy-buttons { display: flex; flex-direction: column; gap: 8px; }
+.buy-btn { width: 100%; min-width: 0; display: flex !important; align-items: center; gap: 8px; text-align: left; padding: 10px !important; margin: 0 !important; }
+.buy-btn .ic { flex-shrink: 0; width: 20px; height: 20px; }
+.buy-btn span { display: flex; flex-direction: column; min-width: 0; }
+.buy-btn b { font-size: 14px; }
+.buy-btn small { font-size: 12px; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guest-language { margin-top: 10px; }
+.lang-select { width: 100%; margin: 4px 0 0; }
+#login-sheet.is-web-login .guest-language { display: none; }
+.acc-search { margin: 4px 0 8px; }
+.acc-pw-find { margin: 0 0 10px; font-size: 14px; }
+.acc-pw-find summary { cursor: pointer; color: var(--link); display: flex; align-items: center; gap: 6px; padding: 4px 0; }
+.acc-pw-find summary .ic { width: 16px; height: 16px; }
+.acc-pw-find .drug-input { flex: 1; width: auto; }
+#acc-pw-result { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

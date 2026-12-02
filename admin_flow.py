@@ -82,6 +82,17 @@ async def cmd_admin(message: Message, state: FSMContext):
     await message.answer("🛠 *Admin Panel*", parse_mode="Markdown", reply_markup=admin_menu_kb())
 
 
+@router.callback_query(F.data == "open_admin_panel")
+async def open_admin_panel(callback: CallbackQuery, state: FSMContext):
+    """The '⚙️ Admin panel' button under /start (the bot has no fixed keyboard any more)."""
+    if not subscriptions.is_admin(callback.from_user.id):
+        await callback.answer("Admins only.", show_alert=True)
+        return
+    await state.clear()
+    await callback.answer()
+    await callback.message.answer("🛠 *Admin Panel*", parse_mode="Markdown", reply_markup=admin_menu_kb())
+
+
 def _pct(part: int, whole: int) -> str:
     """Whole-number percentage for the stats view; "--" rather than 0% when there's nothing to divide by yet."""
     if not whole:

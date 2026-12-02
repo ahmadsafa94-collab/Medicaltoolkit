@@ -35,7 +35,7 @@ from config import (
     PREMIUM_PLANS,
     REFERRAL_BONUS_DAYS,
 )
-from keyboards import cancel_kb, main_menu_kb, my_plan_kb
+from keyboards import cancel_kb, main_menu_kb, my_plan_kb, open_app_kb
 
 logger = logging.getLogger(__name__)
 
@@ -882,9 +882,7 @@ async def handle_language_set(callback: CallbackQuery):
     # at the bottom of the chat until something else happened to replace them.
     await callback.message.answer(
         f"✅ The bot will now use {lang}.",
-        reply_markup=main_menu_kb(
-            WEBAPP_URL, is_admin=subscriptions.is_admin(callback.from_user.id), language=lang
-        ),
+        reply_markup=open_app_kb(WEBAPP_URL, is_admin=subscriptions.is_admin(callback.from_user.id)),
     )
 
 

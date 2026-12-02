@@ -65,6 +65,8 @@ from drug_lookup import (
     DrugLookupRateLimitedError,
 )
 from keyboards import (
+    open_app_kb,
+    remove_fixed_keyboard,
     cancel_kb,
     ButtonText,
     main_menu_kb,
@@ -316,9 +318,11 @@ async def cmd_start(message: Message):
         "patients clinically.\n\n"
         "Lets Go."
     )
-    keyboard = main_menu_kb(
-        WEBAPP_URL, is_admin=subscriptions.is_admin(user_id), language=subscriptions.get_language(user_id)
-    )
+    # The bot shows only the mini app: no fixed keyboard at the bottom (an
+    # old one is taken away), just the button that opens the app -- the menu
+    # button next to the message box opens it too.
+    await remove_fixed_keyboard(message)
+    keyboard = open_app_kb(WEBAPP_URL, is_admin=subscriptions.is_admin(user_id))
     await _send_welcome(message, text, keyboard)
 
 

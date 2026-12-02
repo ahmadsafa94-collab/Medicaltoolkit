@@ -60,6 +60,7 @@ import chapter_ai
 import covers
 import flashcards
 import library
+import language as language_mod
 import notes
 import pdf_export
 import accounts
@@ -3283,6 +3284,31 @@ def _current_specialty(uid: int) -> str | None:
     return next((n for n in shared_library.list_specialties() if n.lower() == saved.lower()), None)
 
 
+async def set_my_language(request: Request):
+    """Profile: the language for AI answers and the bot's messages (the same setting as the bot's)."""
+    user = require_user(request)
+    body = await _json_body(request)
+    lang = str(body.get("language") or "")
+    if lang not in language_mod.SUPPORTED_LANGUAGES:
+        raise ApiError(status_code=400, detail="That language isn't offered.")
+    await asyncio.to_thread(subscriptions.set_language, user["id"], lang)
+    if lang != "English":
+        import ui_text  # the bot's fixed messages in that language, made ahead of use
+
+        task = asyncio.create_task(asyncio.to_thread(ui_text.warm_all_messages, lang))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+    return JSONResponse({"language": lang})
+
+
+async def admin_accounts_find_password(request: Request):
+    """Which account(s) use this password: each stored hash is checked (see accounts.find_by_password)."""
+    _require_admin(request)
+    body = await _json_body(request)
+    names = await asyncio.to_thread(accounts.find_by_password, str(body.get("password") or "")[:200])
+    return JSONResponse({"usernames": names})
+
+
 async def set_my_specialty(request: Request):
     """Profile: choose your specialty (or none). The specialty book lists open on it by default."""
     user = require_user(request)
@@ -3316,7 +3342,9 @@ async def me_endpoint(request: Request):
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
            "can_register": can_register and not user.get("web"), "web": bool(user.get("web")),
            "access": _access_details(uid, admin, username),
-           "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties()}
+           "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties(),
+           "language": subscriptions.get_language(uid), "languages": list(language_mod.SUPPORTED_LANGUAGES),
+           "account_sellers": list(subscriptions.ACCOUNT_SELLERS)}
     if not full:
         summary = subscriptions.usage_summary(uid)
         out["guest"] = {
@@ -3529,6 +3557,8 @@ routes = [
     Route("/api/account/login", login_endpoint, methods=["POST"]),
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),
     Route("/api/me/specialty", set_my_specialty, methods=["POST"]),
+    Route("/api/me/language", set_my_language, methods=["POST"]),
+    Route("/api/admin/accounts/find-password", admin_accounts_find_password, methods=["POST"]),
     Route("/api/web/logout", web_logout_endpoint, methods=["POST"]),
     Route("/api/account/logout", logout_endpoint, methods=["POST"]),
     Route("/api/account/register", register_endpoint, methods=["POST"]),
