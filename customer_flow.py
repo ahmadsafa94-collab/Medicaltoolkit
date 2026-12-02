@@ -283,7 +283,7 @@ async def handle_successful_payment(message: Message):
         logger.exception("Couldn't offer account registration after a payment")
     await message.answer(
         f"✅ Thanks! You're now Premium for {days} days.{referral_note}"
-        + ("\n\nCreate your Medic Toolkit account now: choose a username and password to log in to the app."
+        + ("\n\nCreate your Medical Toolkit account now: choose a username and password to log in to the app."
            if register_kb else ""),
         reply_markup=register_kb,
     )

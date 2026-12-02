@@ -1506,7 +1506,7 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
             except Exception:
                 logger.exception("Couldn't set a refused chat upload aside")
                 markup = None
-                text = "🚫 Only medical books are allowed in Medic Toolkit, so this file wasn't added."
+                text = "🚫 Only medical books are allowed in Medical Toolkit, so this file wasn't added."
             subscriptions.refund(uid, "books")
             shutil.rmtree(workdir, ignore_errors=True)
             await status_msg.edit_text(text, reply_markup=markup)

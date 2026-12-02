@@ -1,6 +1,6 @@
 {
-  "name": "Medic Toolkit",
-  "short_name": "Medic Toolkit",
+  "name": "Medical Toolkit",
+  "short_name": "Medical Toolkit",
   "description": "Your medical books, drug information and study tools, with AI that cites the page.",
   "id": "/webapp/",
   "start_url": "/webapp/",

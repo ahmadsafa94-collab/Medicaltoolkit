@@ -39,7 +39,7 @@ def refusal_text(record: dict) -> str:
     what = f" It looks like: {record['reason']}" if record.get("reason") else ""
     return (
         f"🚫 \"{record.get('title') or record.get('filename')}\" wasn't added: only medical books are allowed "
-        f"in Medic Toolkit.{what}\n\nIf this is a medical book and the check got it wrong, tap Appeal and an "
+        f"in Medical Toolkit.{what}\n\nIf this is a medical book and the check got it wrong, tap Appeal and an "
         "admin will look at it."
     )
 
@@ -145,7 +145,7 @@ async def on_admin_decision(callback: CallbackQuery):
         verdict = "✅ Approved: added to their shelf."
     else:
         customer_text = (
-            f"After review, \"{name}\" wasn't accepted: Medic Toolkit only takes medical books. "
+            f"After review, \"{name}\" wasn't accepted: Medical Toolkit only takes medical books. "
             "Sorry about that."
         )
         verdict = "❌ Kept refused: the file was deleted."

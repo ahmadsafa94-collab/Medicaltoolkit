@@ -1126,7 +1126,7 @@ function showRefused(detail) {
   refusedAppealId = detail.appeal_id || null;
   const title = detail.title ? `“${detail.title}”` : "This book";
   document.getElementById("refused-text").textContent =
-    `${title} wasn't added: only medical books are allowed in Medic Toolkit.` +
+    `${title} wasn't added: only medical books are allowed in Medical Toolkit.` +
     (detail.reason ? ` It looks like: ${detail.reason}` : "");
   document.getElementById("refused-note").value = "";
   document.getElementById("refused-error").hidden = true;
@@ -5828,7 +5828,7 @@ function showWebLogin(note) {
     document.getElementById("login-pane").prepend(logo);
   }
   document.querySelector("#login-pane > p.muted").textContent =
-    "Log in with your Medic Toolkit username and password. No account yet? Get one in the Telegram bot (⭐ My Plan), or ask the admin.";
+    "Log in with your Medical Toolkit username and password. No account yet? Get one in the Telegram bot (⭐ My Plan), or ask the admin.";
   document.getElementById("register-pane").hidden = true;
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;
@@ -5900,7 +5900,7 @@ document.getElementById("login-sheet").addEventListener("click", (e) => {
 });
 document.getElementById("account-logout").addEventListener("click", async () => {
   if (IS_WEB) {
-    if (!(await askConfirm("Log out of Medic Toolkit on this device?"))) return;
+    if (!(await askConfirm("Log out of Medical Toolkit on this device?"))) return;
     try { await api("/api/account/logout", { method: "POST" }); } catch (_) { /* signed out here either way */ }
     setWebToken("");
     window.location.reload();
@@ -5992,7 +5992,7 @@ function showCreated(username, password, label) {
     <div class="acc-cred"><span>Password</span><code>${escapeHtml(password)}</code></div>
     <button class="mini-btn" id="acc-copy">${ic("copy")} Copy both</button>`;
   document.getElementById("acc-copy").addEventListener("click", async () => {
-    const text = `Medic Toolkit login\nUsername: ${username}\nPassword: ${password}`;
+    const text = `Medical Toolkit login\nUsername: ${username}\nPassword: ${password}`;
     try { await navigator.clipboard.writeText(text); alertMsg("Copied."); } catch (_) { alertMsg(text); }
   });
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });

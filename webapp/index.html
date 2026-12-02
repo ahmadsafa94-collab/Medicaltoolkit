@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
-  <title>Book Shelf</title>
+  <title>Medical Toolkit</title>
   <!--
     The "?v=" on style.css/app.js below is a manual cache-buster: Telegram's
     in-app WebView has been observed to keep serving an old cached copy of
@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=52" />
-  <link rel="stylesheet" href="fonts.css?v=52" />
-  <link rel="stylesheet" href="themes.css?v=52" />
+  <link rel="stylesheet" href="style.css?v=53" />
+  <link rel="stylesheet" href="fonts.css?v=53" />
+  <link rel="stylesheet" href="themes.css?v=53" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=52"></script>
+  <script src="theme.js?v=53"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=52"></script>
+  <script src="splash.js?v=53"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -557,7 +557,7 @@
   <div id="login-sheet" class="login-sheet" hidden>
     <div class="login-card">
       <div id="login-pane">
-        <h2>Welcome to Medic Toolkit</h2>
+        <h2>Welcome to Medical Toolkit</h2>
         <p class="muted">Log in with the username and password you were given, or continue as a guest.</p>
         <input id="login-user" class="drug-input" type="text" autocomplete="username" autocapitalize="off"
                spellcheck="false" placeholder="Username" />
@@ -578,7 +578,7 @@
       </div>
       <div id="register-pane" hidden>
         <h2>Create your account</h2>
-        <p class="muted">Thanks for going Premium! Choose a username and password for Medic Toolkit. The account is
+        <p class="muted">Thanks for going Premium! Choose a username and password for Medical Toolkit. The account is
           linked to this Telegram account, and you can log in with it again if you ever need to.</p>
         <input id="reg-user" class="drug-input" type="text" autocomplete="username" autocapitalize="off" spellcheck="false"
                placeholder="Username (3-32 letters, digits, . _ -)" />
@@ -633,6 +633,6 @@
     <button class="tab" data-tab="view-drugs"><span><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span><small>Drugs</small></button>
   </nav>
 
-  <script src="app.js?v=52"></script>
+  <script src="app.js?v=53"></script>
 </body>
 </html>

@@ -29,7 +29,7 @@ _MAX_CHARS = 3000
 
 
 def _params(extra: dict) -> dict:
-    params = {"db": "pubmed", "tool": "medic-toolkit", **extra}
+    params = {"db": "pubmed", "tool": "medical-toolkit", **extra}
     key = os.environ.get("NCBI_API_KEY")
     if key:
         params["api_key"] = key

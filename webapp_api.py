@@ -2819,9 +2819,9 @@ async def _accept_upload(user: dict, up: dict):
             except Exception:
                 logger.exception("Couldn't set a refused upload aside")
                 _safe_remove(up["path"])
-                raise ApiError(status_code=422, detail="Only medical books are allowed in Medic Toolkit.")
+                raise ApiError(status_code=422, detail="Only medical books are allowed in Medical Toolkit.")
             raise ApiError(status_code=422, detail={
-                "message": "Only medical books are allowed in Medic Toolkit.",
+                "message": "Only medical books are allowed in Medical Toolkit.",
                 "refused": True,
                 "appeal_id": record["id"],
                 "title": up["title"],
