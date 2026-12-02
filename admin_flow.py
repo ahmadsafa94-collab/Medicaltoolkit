@@ -99,15 +99,13 @@ async def handle_stats(callback: CallbackQuery):
         return
     await callback.answer()
     stats = subscriptions.get_bot_stats()
-    revenue = subscriptions.get_revenue_stats()
 
     text = (
         "📊 *Bot-wide stats*\n\n"
         f"Total users: {total}\n"
         f"Premium users: {stats['premium_users']}\n"
         f"Active (7d): {stats['active_7d']}\n"
-        f"Active (30d): {stats['active_30d']}\n\n"
-        f"This month ({revenue['period']}): {revenue['stars_total']} Stars across {revenue['payments_count']} payment(s)"
+        f"Active (30d): {stats['active_30d']}"
     )
     await callback.message.answer(text, parse_mode="Markdown")
 
@@ -247,7 +245,6 @@ async def _send_lookup_result(answer_fn, target_id: int):
                      + (" -- OVER: answers use the lighter model" if budget["over"] else ""))
     lines.append(f"Usage today: {sub['usage']}; this month: {sub['month_usage']}")
     lines.append(f"Blocked: {'yes' if sub.get('blocked') else 'no'}")
-    lines.append(f"Payments on file: {len(sub.get('payments', []))}")
     await answer_fn("\n".join(lines), reply_markup=admin_lookup_result_kb(target_id, sub.get("blocked", False)))
 
 
@@ -658,7 +655,7 @@ async def cmd_deliver_book(message: Message, state: FSMContext):
     """
     /deliverbook <request_id> -- starts delivery of a book request: one the
     customer has paid for in the sales bot (status "quoted" -- check the
-    payment there first), or one paid with Stars before that ("paid").
+    payment there first), or an older one already marked "paid".
     The admin's very next message must be the PDF document itself; see
     bot.py's handle_book_delivery_document for what happens once it
     arrives -- that handler lives on the Dispatcher directly (not this

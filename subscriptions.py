@@ -5,7 +5,7 @@ through the sales bot (config.SALES_BOT_USERNAME), never inside this bot.
 
 Who is on which tier (tier_of): the admin is unlimited; a logged-in account
 has the tier the admin gave it; a Telegram user with Premium days (an admin
-grant, or a Stars payment from before payments moved to the sales bot) has
+grant, or an older purchase) has
 their premium_tier. Anyone else is a guest (the FREE_* limits). Anything
 made before tiers existed is on config.DEFAULT_TIER.
 
@@ -24,8 +24,8 @@ Storage layout (small per-purpose JSON files, same pattern as library.py):
 Design notes:
   - Free-tier usage counters (summaries/quizzes/questions) reset automatically
     the first time they're touched on a new UTC day -- no cron job needed,
-    see _day_key()/_load(). (_period_key() still exists, but only to group
-    PAYMENTS by calendar month for the revenue stats.)
+    see _day_key()/_load(). Monthly counters reset the same way on a new
+    calendar month (_month_key).
   - Premium is a plain expiry timestamp (premium_until), extended (not
     replaced) by a renewal/grant that arrives before the current one lapses
     -- see grant_premium(). is_premium() lazily downgrades an expired user
@@ -214,7 +214,6 @@ def _default_sub(user_id: int) -> dict:
         "trial_used": {"ecg": False, "lab": False},
         "language": "English",
         "blocked": False,
-        "payments": [],
         "created_at": time.time(),
     }
 
@@ -265,8 +264,7 @@ def _save(user_id: int, data: dict) -> None:
     path = _sub_path(user_id)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # A unique temp name per write: two threads saving the same user at
-    # once (a worker thread recording a payment while the loop consumes a
-    # quota unit) used to share one ".tmp" path and could replace the real
+    # once (two worker threads consuming quota units) used to share one ".tmp" path and could replace the real
     # file with the other's half-written JSON.
     fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".sub-", suffix=".tmp")
     try:
@@ -281,9 +279,9 @@ def _save(user_id: int, data: dict) -> None:
         raise
     # Every write to a user's subscription record means the global admin
     # index needs to know they exist too -- otherwise anything that only
-    # ever calls record_payment()/grant_premium() etc. (never the standalone
+    # ever calls grant_premium() etc. (never the standalone
     # touch_user(), which chat handlers call for its username-capturing
-    # side) would be invisible to all_user_ids()-based admin stats/revenue
+    # side) would be invisible to all_user_ids()-based admin stats
     # scans despite having real, persisted subscription data.
     try:
         _touch_index(user_id)
@@ -308,7 +306,7 @@ def tier_of(user_id: int) -> str | None:
 
     A username/password account linked to this Telegram account (logged in
     in the mini app) gives its tier: one the admin made until its end date;
-    one registered after a Stars payment while the payer's Premium lasts
+    one its owner registered after an older in-bot purchase while the payer's Premium lasts
     (which may be a different Telegram account than the one logged in now).
     Otherwise this account's own Premium days, if any.
     """
@@ -736,134 +734,6 @@ def tier_catalog() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Payment history. Plans are sold through the sales bot now; what's here is
-# the record of Telegram Stars payments made before that, which the admin
-# can still refund (customer_flow.py's /refund).
-# ---------------------------------------------------------------------------
-
-def record_payment(user_id: int, stars: int, days: int, source: str = "stars", charge_id: str | None = None) -> None:
-    """
-    Append a payment to the user's history WITHOUT granting anything or
-    checking for duplicates.
-    """
-    sub = _load(user_id)
-    entry = {"stars": stars, "days": days, "source": source, "ts": time.time()}
-    if charge_id:
-        entry["charge_id"] = charge_id
-    sub["payments"].append(entry)
-    _save(user_id, sub)
-
-
-def find_payment(user_id: int, charge_id: str) -> dict | None:
-    """
-    The payment (not refund) entry recorded for this
-    telegram_payment_charge_id, or None. Payments recorded before charge ids
-    were stored have no "charge_id" and are never matched.
-    """
-    if not charge_id:
-        return None
-    for p in _load(user_id).get("payments", []):
-        if p.get("charge_id") == charge_id and p.get("source") != "refund":
-            return p
-    return None
-
-
-def record_refund(user_id: int, charge_id: str) -> dict | None:
-    """
-    Book-keeping for a Stars payment the admin has just refunded through
-    Telegram (customer_flow.py's /refund): marks the original payment
-    refunded, takes back the Premium days it bought, and appends a refund
-    entry with NEGATIVE stars/days so get_revenue_stats() nets it out and
-    the 🧾 history shows it.
-
-    Premium is shortened by the refunded days rather than revoked outright
-    (revoke_premium()), because the same expiry may also carry other paid
-    renewals, referral bonuses or admin grants that this refund didn't
-    pay for. If what's left is already in the past, the user drops to free.
-
-    Returns a copy of the original payment entry, or None if no payment
-    with that charge id is on file (the refund entry is still written, with
-    0 stars, so the refund itself is never lost from the record).
-    """
-    with _usage_lock:
-        sub = _load(user_id)
-        original = None
-        for p in sub["payments"]:
-            if p.get("charge_id") == charge_id and p.get("source") != "refund":
-                original = p
-                break
-
-        now = time.time()
-        stars = days = 0
-        if original is not None:
-            original["refunded_at"] = now
-            stars = original.get("stars", 0)
-            days = original.get("days", 0)
-            if days > 0 and sub["plan"] == "premium" and sub["premium_until"]:
-                new_until = sub["premium_until"] - days * 86400
-                if new_until <= now:
-                    sub["plan"] = "free"
-                    sub["premium_until"] = None
-                    sub["premium_source"] = None
-                else:
-                    sub["premium_until"] = new_until
-
-        sub["payments"].append(
-            {
-                "stars": -stars,
-                "days": -days,
-                "source": "refund",
-                "charge_id": charge_id,
-                "refund_of": original.get("source") if original else None,
-                "ts": now,
-            }
-        )
-        # The payment that earned a referral bonus (from the affiliate
-        # program this bot used to run) is refunded: both bonuses go too.
-        referrer_id = sub.get("referred_by")
-        if (
-            original is not None and charge_id and sub.get("referral_credit_charge") == charge_id
-            and not sub.get("referral_clawed_back")
-        ):
-            _shorten_premium(sub, _PAST_REFERRAL_BONUS_DAYS, now)
-            sub["referral_clawed_back"] = True
-            if referrer_id:
-                referrer = _load(referrer_id)
-                _shorten_premium(referrer, _PAST_REFERRAL_BONUS_DAYS, now)
-                _save(referrer_id, referrer)
-        _save(user_id, sub)
-        return dict(original) if original is not None else None
-
-
-def has_paid_premium(user_id: int) -> bool:
-    """A Premium plan bought with Stars and not refunded: what lets a user register their own account."""
-    return any(
-        p.get("source") == "stars" and (p.get("days") or 0) > 0 and not p.get("refunded_at")
-        for p in _load(user_id).get("payments") or []
-    )
-
-
-def has_ever_paid(user_id: int) -> bool:
-    return bool(_load(user_id).get("payments"))
-
-
-# Bonus days the old affiliate program gave each side of a referral -- only
-# needed now to take them back when the payment that earned them is refunded.
-_PAST_REFERRAL_BONUS_DAYS = 30
-
-
-def _shorten_premium(sub: dict, days: int, now: float) -> None:
-    if days > 0 and sub.get("plan") == "premium" and sub.get("premium_until"):
-        new_until = sub["premium_until"] - days * 86400
-        if new_until <= now:
-            sub["plan"] = "free"
-            sub["premium_until"] = None
-            sub["premium_source"] = None
-        else:
-            sub["premium_until"] = new_until
-
-
-# ---------------------------------------------------------------------------
 # Admin stats
 # ---------------------------------------------------------------------------
 
@@ -887,16 +757,3 @@ def get_bot_stats() -> dict:
         "active_7d": active_7d,
         "active_30d": active_30d,
     }
-
-
-def get_revenue_stats(period: str | None = None) -> dict:
-    """Stars collected and payment count for one calendar month (default: current)."""
-    period = period or _period_key()
-    stars_total = 0
-    payments_count = 0
-    for uid in all_user_ids():
-        for p in _load(uid).get("payments", []):
-            if _period_key(p["ts"]) == period:
-                stars_total += p["stars"]
-                payments_count += 1
-    return {"period": period, "stars_total": stars_total, "payments_count": payments_count}

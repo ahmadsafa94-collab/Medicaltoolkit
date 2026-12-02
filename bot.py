@@ -135,8 +135,7 @@ async def _block_gate(handler, event, data):
     Enforce the admin panel's 🚫 Block. It used to set a flag nothing ever
     read, so a blocked user kept full use of the bot. A blocked user's
     updates are dropped here, before any handler runs; a button tap is
-    still answered (otherwise Telegram shows a spinner indefinitely) and a
-    checkout is refused so no payment can go through. Admins are never
+    still answered (otherwise Telegram shows a spinner indefinitely). Admins are never
     blocked, so an accidental self-block can't lock anyone out of /admin.
     """
     user = data.get("event_from_user")
@@ -144,16 +143,9 @@ async def _block_gate(handler, event, data):
         cost_ledger.current_user.set(user.id)  # AI calls while handling this update are charged to them
     if user is None or subscriptions.is_admin(user.id) or not subscriptions.is_blocked(user.id):
         return await handler(event, data)
-    # Money already taken must still be recorded (and be refundable with its
-    # charge id): a user blocked between checkout and payment used to be
-    # charged with nothing recorded.
-    if event.message is not None and event.message.successful_payment is not None:
-        return await handler(event, data)
     try:
         if event.callback_query is not None:
             await event.callback_query.answer("Your access to this bot has been suspended.", show_alert=True)
-        elif event.pre_checkout_query is not None:
-            await event.pre_checkout_query.answer(ok=False, error_message="Your access to this bot has been suspended.")
         elif event.message is not None and event.message.text and event.message.text.startswith("/start"):
             await event.message.answer("Your access to this bot has been suspended.")
     except Exception:
@@ -198,7 +190,7 @@ register_book_qa_handlers(dp)
 admin_flow.register_admin_handlers(dp)
 
 # Customer "My Plan" panel: plan and usage, buying in the sales bot
-# payment history, language -- see customer_flow.py.
+# language -- see customer_flow.py.
 customer_flow.register_customer_handlers(dp)
 
 # Drugs Info -> Drug LookUp (free-form Q&A grounded in a single drug's FDA
@@ -243,8 +235,6 @@ def _update_summary(update) -> str:
         return f"user {m.from_user.id if m.from_user else '?'} sent: {what[:120]}"
     if update.callback_query:
         return f"user {update.callback_query.from_user.id} tapped: {update.callback_query.data}"
-    if update.pre_checkout_query:
-        return f"user {update.pre_checkout_query.from_user.id} checkout: {update.pre_checkout_query.invoice_payload}"
     return f"update {update.update_id} ({update.event_type})"
 
 
@@ -443,7 +433,7 @@ async def cmd_help(message: Message):
         "/feedback - report a problem or give feedback; goes straight to the admin "
         "(same as the 🐞 Report a problem / Give Feedback button in the menu below).\n\n"
         "/support - get help directly from the admin (same as the 🆘 Support button in the menu below).\n\n"
-        "/paysupport - help with a payment or a refund request. /terms - terms of service.\n\n"
+        "/terms - terms of service.\n\n"
         "💊 Drugs Info (menu button) - AI-checked drug interactions, and Drug LookUp for asking "
         "anything about a drug, answered from its FDA label.\n\n"
         "🧮 Calculators (menu button) - the clinical calculators.\n\n"

@@ -5702,12 +5702,9 @@ async function loadMe({ prompt = false } = {}) {
   }
   renderAccountUI();
   applyPreferredSpecialty();
-  const wantsRegister = new URLSearchParams(window.location.search).get("register") === "1";
-  if (me.can_register && (wantsRegister || prompt)) openLoginSheet();
-  else if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
+  if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
 }
 
-// Accounts are sold by these two (the admin and the accounts bot).
 function openTelegramUser(username) {
   const url = `https://t.me/${username}`;
   try {
@@ -5860,14 +5857,13 @@ function renderAccountUI() {
   if (!me) return;
   // The profile button is on every tab (Shelf, Ask, Drugs, Users): all kept the same.
   let html;
-  if (me.can_register) html = `${ic("user-check")} <span>Create account</span>`;
-  else if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
+  if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
   else if (me.is_admin) html = `${ic("shield-check")} <span>Admin</span>`;
   else if (me.username) html = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
-  else html = `${ic("user-check")} <span>Premium</span>`;
+  else html = `${ic("user-check")} <span>${escapeHtml((me.plan && me.plan.label) || "Account")}</span>`;
   document.querySelectorAll("[data-account]").forEach((btn) => {
     btn.innerHTML = html;
-    btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired" || !!me.can_register);
+    btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired");
   });
   document.getElementById("tab-users").hidden = !me.is_admin;  // User management: the admin's own tab
   const banner = document.getElementById("guest-banner");
@@ -5890,16 +5886,9 @@ function openLoginSheet(note) {
   renderBuyButtons();
   renderLanguageChoice();
   const sheet = document.getElementById("login-sheet");
-  const registering = !!(me && me.can_register);
-  const loggedIn = !registering && me && me.tier !== "guest";
-  document.getElementById("register-pane").hidden = !registering;
-  document.getElementById("login-pane").hidden = registering || loggedIn;
+  const loggedIn = !!(me && me.tier !== "guest");
+  document.getElementById("login-pane").hidden = loggedIn;
   document.getElementById("account-pane").hidden = !loggedIn;
-  if (registering) {
-    sheet.hidden = false;
-    setTimeout(() => document.getElementById("reg-user").focus(), 50);
-    return;
-  }
   const err = document.getElementById("login-error");
   err.hidden = !note;
   err.textContent = note || "";
@@ -5949,7 +5938,6 @@ function showWebLogin(note) {
   document.querySelector("#login-pane > p.muted").textContent =
     "Log in with your Medical Toolkit username and password.";
   renderBuyButtons();
-  document.getElementById("register-pane").hidden = true;
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;
   const err = document.getElementById("login-error");
@@ -6328,7 +6316,7 @@ async function openAccountLog(username) {
     `</div>`;
   const isPaid = acct.access === "paid";
   document.getElementById("acc-access-info").innerHTML = isPaid
-    ? `<p class="muted">Registered after paying with Telegram Stars: access follows the payer's Premium.</p>`
+    ? `<p class="muted">Registered by its owner after an older in-bot purchase: access follows that purchase.</p>`
     : accessDetailsHtml({ kind: "account", label: `${tierLabel(acct.tier)} plan (given by you)`, until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
   document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => (b.hidden = isPaid));
   document.getElementById("acc-access-days").parentElement.hidden = isPaid;
@@ -6470,37 +6458,3 @@ document.getElementById("acc-log-back").addEventListener("click", () => {
 });
 
 loadMe({ prompt: true });
-
-// --- registration after a Premium (Stars) payment ---------------------
-
-async function doRegister() {
-  const user = document.getElementById("reg-user").value.trim();
-  const pass = document.getElementById("reg-pass").value;
-  const pass2 = document.getElementById("reg-pass2").value;
-  const err = document.getElementById("reg-error");
-  const fail = (m) => { err.hidden = false; err.textContent = m; };
-  if (!user) return fail("Choose a username.");
-  if (pass.length < 8) return fail("Choose a password of at least 8 characters.");
-  if (pass !== pass2) return fail("The two passwords don't match.");
-  const btn = document.getElementById("reg-go");
-  btn.disabled = true;
-  err.hidden = true;
-  try {
-    const { username } = await api("/api/account/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: user, password: pass }),
-    });
-    ["reg-pass", "reg-pass2"].forEach((id) => (document.getElementById(id).value = ""));
-    await loadMe();
-    closeLoginSheet();
-    alertMsg(`Your account "${username}" is ready and linked to this Telegram account. Keep your password somewhere safe.`);
-  } catch (e) {
-    fail(e.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
-document.getElementById("reg-go").addEventListener("click", doRegister);
-document.getElementById("reg-pass2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doRegister(); } });
-document.getElementById("reg-later").addEventListener("click", closeLoginSheet);

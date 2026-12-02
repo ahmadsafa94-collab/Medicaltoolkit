@@ -14,13 +14,11 @@ which customer they belong to, and list every pending one.
 State machine (request["status"]):
     pending -> quoted -> delivered          (paid in the sales bot)
                   `-> declined
-    paid | delivered -> refunded
 
-"paid" (with "charge_id") is how requests paid with Telegram Stars before
-payments moved to the sales bot were recorded; such a request becomes
-"refunded" when the admin refunds that Stars payment with /refund
-(customer_flow.py). A quoted request is delivered once the admin has seen
-the payment in the sales bot (/deliverbook).
+A quoted request is delivered once the admin has seen the payment in the
+sales bot (/deliverbook). Older requests may also be "paid" (paid inside
+this bot before purchases moved to the sales bot); those can be delivered
+the same way.
 """
 
 import json
@@ -77,12 +75,10 @@ def create_request(user_id: int, who: str, url: str, note: str = "") -> dict:
         "note": note,
         "status": "pending",
         "price_usd": None,
-        "stars": None,
         "created_at": time.time(),
         "quoted_at": None,
         "paid_at": None,
         "delivered_at": None,
-        "charge_id": None,
     }
     requests[request_id] = record
     _save(requests)
@@ -114,19 +110,6 @@ def set_quote(request_id: str, price_usd: float) -> dict | None:
 
 def set_declined(request_id: str) -> dict | None:
     return _update(request_id, status="declined")
-
-
-def set_paid(request_id: str, charge_id: str | None = None) -> dict | None:
-    return _update(request_id, status="paid", paid_at=time.time(), charge_id=charge_id)
-
-
-def set_refunded(request_id: str) -> dict | None:
-    """
-    Kept as its own state (not back to "quoted") so the request can't be
-    paid again from the old invoice and /deliverbook refuses it -- both
-    check for an exact status.
-    """
-    return _update(request_id, status="refunded", refunded_at=time.time())
 
 
 def set_delivered(request_id: str) -> dict | None:
