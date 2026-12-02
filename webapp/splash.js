@@ -8,6 +8,7 @@
   var splash = document.getElementById("splash");
   if (!splash) return;
   var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.platform === "unknown") tg = null;  // the website: no Telegram header to colour
   try {
     if (tg) { tg.setHeaderColor("#5DB6F7"); tg.setBackgroundColor("#1C74D2"); }
   } catch (e) {}

@@ -1,9 +1,11 @@
-// Sky (light) or Midnight (dark), following the user's Telegram theme;
+// Sky (light) or Midnight (dark), following the user's Telegram theme -- or,
+// on the website / Android app, the device's own dark mode setting;
 // ?theme=<name> overrides it for testing.
 (function () {
   var root = document.documentElement, forced = null;
   try { forced = new URLSearchParams(location.search).get("theme"); } catch (e) {}
   var tg = window.Telegram && window.Telegram.WebApp;
+  if (tg && tg.platform === "unknown") tg = null;  // Telegram's script in an ordinary browser
   function apply() {
     var dark = tg && tg.colorScheme
       ? tg.colorScheme === "dark"
@@ -20,4 +22,7 @@
   window.applyTheme = apply;  // splash.js restores the theme's colours with it
   apply();
   if (tg && tg.onEvent) tg.onEvent("themeChanged", apply);
+  else if (window.matchMedia) {
+    try { window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", apply); } catch (e) {}
+  }
 })();

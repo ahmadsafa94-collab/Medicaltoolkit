@@ -121,11 +121,16 @@ def linked_account(telegram_id: int) -> dict | None:
     global _by_telegram
     with _lock:
         if _by_telegram is None:
-            _by_telegram = {
-                int(a["telegram_id"]): {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by")}
-                for name, a in _load().items()
-                if a.get("telegram_id") and not a.get("disabled")
-            }
+            _by_telegram = {}
+            for name, a in _load().items():
+                if a.get("disabled"):
+                    continue
+                entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by")}
+                # The website identity of an account never used in Telegram
+                # (see web_session) counts as linked too.
+                for key in ("web_id", "telegram_id"):
+                    if a.get(key):
+                        _by_telegram[int(a[key])] = entry
         return _by_telegram.get(int(telegram_id))
 
 
@@ -284,6 +289,7 @@ def reset_password(username, password: str | None = None) -> str:
     if len(password) < MIN_PASSWORD:
         raise AccountError(f"A password needs at least {MIN_PASSWORD} characters.")
     _update(username, lambda a: a.__setitem__("password", _hash(password)))
+    end_web_sessions(username)  # a new password signs out the website and app everywhere
     log_event(clean_username(username), {"kind": "password_reset"})
     return password
 
@@ -305,10 +311,152 @@ def delete_account(username) -> None:
         if data.pop(name, None) is None:
             raise AccountError("No such account.")
         _save(data)
+    end_web_sessions(name)
     try:
         os.remove(os.path.join(_LOG_DIR, f"{name}.jsonl"))
     except OSError:
         pass
+
+
+# ---------------------------------------------------------------------
+# The website and Android app: sign-in sessions
+# ---------------------------------------------------------------------
+# Outside Telegram there is no signed Telegram identity, so logging in with
+# the username and password gives the browser a session token (kept there,
+# sent as "Authorization: Bearer <token>"). Only a hash of each token is
+# stored. A session acts as the account's user id:
+#   * the Telegram account it is linked to, if any -- the same shelf,
+#     Premium and admin rights as in the bot;
+#   * otherwise a website id of its own (WEB_ID_BASE + n), made on the first
+#     website login and counted as linked (linked_account) for the account's
+#     access.
+
+WEB_ID_BASE = 9_000_000_000_000     # far above any Telegram user id
+_SESSIONS_PATH = os.path.join(_DIR, "web_sessions.json")
+_SESSION_DAYS = 60
+_MAX_SESSIONS_PER_ACCOUNT = 10
+_MAX_FAILS_PER_CLIENT = 10
+_fails_client: dict[str, list[float]] = defaultdict(list)
+_sessions_lock = threading.RLock()
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _load_sessions() -> dict:
+    try:
+        with open(_SESSIONS_PATH) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_sessions(data: dict) -> None:
+    os.makedirs(_DIR, exist_ok=True)
+    tmp = f"{_SESSIONS_PATH}.{secrets.token_hex(4)}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, _SESSIONS_PATH)
+
+
+def _account_uid(name: str) -> int:
+    """The user id the website acts as for this account (see above). Makes a website id if needed."""
+    with _lock:
+        data = _load()
+        acct = data.get(name)
+        if acct is None:
+            raise AccountError("No such account.")
+        if acct.get("telegram_id"):
+            return int(acct["telegram_id"])
+        if not acct.get("web_id"):
+            used = {int(a["web_id"]) for a in data.values() if a.get("web_id")}
+            n = WEB_ID_BASE + 1
+            while n in used:
+                n += 1
+            acct["web_id"] = n
+            _save(data)
+        return int(acct["web_id"])
+
+
+def web_login(username, password, client: str, device: str = "") -> tuple[str, str]:
+    """Check the password; returns (session token, username). `client`: the caller's IP, for the attempt limit."""
+    now = time.time()
+    client_fails = _fails_client[client] = _recent(_fails_client[client], now)
+    if len(client_fails) >= _MAX_FAILS_PER_CLIENT:
+        raise AccountError("Too many wrong attempts. Try again in 15 minutes.")
+    try:
+        name = clean_username(username)
+    except AccountError:
+        client_fails.append(now)
+        raise AccountError("Wrong username or password.")
+    user_fails = _fails_user[name] = _recent(_fails_user[name], now)
+    if len(user_fails) >= _MAX_FAILS_PER_USER:
+        raise AccountError("Too many wrong attempts on this account. Try again in 15 minutes.")
+    with _lock:
+        acct = _load().get(name)
+        if acct is None or not _check(str(password or ""), acct.get("password", "")):
+            client_fails.append(now)
+            user_fails.append(now)
+            if acct is not None:
+                log_event(name, {"kind": "login_failed", "detail": "website"})
+            raise AccountError("Wrong username or password.")
+        if acct.get("disabled"):
+            raise AccountError("This account is disabled. Contact the admin.")
+    _fails_client.pop(client, None)
+    _fails_user.pop(name, None)
+    token = secrets.token_urlsafe(32)
+    with _sessions_lock:
+        sessions = _load_sessions()
+        mine = sorted((v.get("last_used", 0), k) for k, v in sessions.items() if v.get("username") == name)
+        for _, old in mine[: max(0, len(mine) - _MAX_SESSIONS_PER_ACCOUNT + 1)]:
+            sessions.pop(old, None)  # oldest devices drop off past the limit
+        sessions[_token_hash(token)] = {"username": name, "created": now, "last_used": now, "device": str(device or "")[:120]}
+        _save_sessions(sessions)
+    log_event(name, {"kind": "login", "detail": "website"})
+    return token, name
+
+
+def web_session(token: str) -> dict | None:
+    """{username, uid} for a valid session token, or None (unknown, expired, or the account disabled/deleted)."""
+    if not token or len(token) > 200:
+        return None
+    key = _token_hash(token)
+    now = time.time()
+    with _sessions_lock:
+        sessions = _load_sessions()
+        s = sessions.get(key)
+        if s is None:
+            return None
+        if now - s.get("last_used", s.get("created", 0)) > _SESSION_DAYS * 86400:
+            sessions.pop(key, None)
+            _save_sessions(sessions)
+            return None
+        if now - s.get("last_used", 0) > 3600:  # kept fresh without a write per request
+            s["last_used"] = now
+            _save_sessions(sessions)
+    acct = _load().get(s["username"])
+    if acct is None or acct.get("disabled"):
+        return None
+    return {"username": s["username"], "uid": _account_uid(s["username"])}
+
+
+def web_logout(token: str) -> None:
+    with _sessions_lock:
+        sessions = _load_sessions()
+        if sessions.pop(_token_hash(token or ""), None) is not None:
+            _save_sessions(sessions)
+
+
+def end_web_sessions(username) -> None:
+    """Sign an account out of the website and app on every device."""
+    name = str(username or "").strip().lower()
+    with _sessions_lock:
+        sessions = _load_sessions()
+        kept = {k: v for k, v in sessions.items() if v.get("username") != name}
+        if len(kept) != len(sessions):
+            _save_sessions(kept)
 
 
 # ---------------------------------------------------------------------

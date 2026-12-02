@@ -2,7 +2,11 @@
 // small enough app that a framework would add more ceremony than value,
 // and it keeps the whole thing servable as static files by webapp_api.py.
 
-const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+// Telegram's script also loads in an ordinary browser (the website), where
+// its WebApp object exists but reports platform "unknown" and its pop-ups do
+// nothing: there it is treated as absent.
+const tg = window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.platform !== "unknown"
+  ? window.Telegram.WebApp : null;
 if (tg) {
   tg.ready();
   tg.expand();
@@ -39,6 +43,33 @@ function waitForInitData() {
   });
 }
 
+// ---------------------------------------------------------------------
+// The website and Android app (outside Telegram)
+// ---------------------------------------------------------------------
+// With no Telegram sign-in data, the app signs in with the account's
+// username and password instead: /api/web/login gives a session token,
+// kept in this browser and sent as "Authorization: Bearer ...".
+
+const WEB_TOKEN_KEY = "mtk_web_token";
+let WEB_TOKEN = "";
+try { WEB_TOKEN = localStorage.getItem(WEB_TOKEN_KEY) || ""; } catch (_) { /* storage blocked */ }
+let IS_WEB = false;   // set at start-up once it's clear there's no Telegram
+
+function setWebToken(token) {
+  WEB_TOKEN = token || "";
+  try {
+    if (WEB_TOKEN) localStorage.setItem(WEB_TOKEN_KEY, WEB_TOKEN);
+    else localStorage.removeItem(WEB_TOKEN_KEY);
+  } catch (_) { /* storage blocked: signed in for this visit only */ }
+}
+
+// The sign-in headers every request carries: Telegram's, or the website session's.
+function authHeaders() {
+  if (INIT_DATA) return { "X-Telegram-Init-Data": INIT_DATA };
+  if (WEB_TOKEN) return { Authorization: `Bearer ${WEB_TOKEN}` };
+  return {};
+}
+
 const MAX_QUIZ_QUESTIONS = 30;
 const MAX_FLASHCARD_CARDS = 50;
 
@@ -55,7 +86,7 @@ function ic(name, extra = "") {
 }
 
 async function api(path, opts = {}) {
-  const headers = Object.assign({ "X-Telegram-Init-Data": INIT_DATA }, opts.headers || {});
+  const headers = Object.assign(authHeaders(), opts.headers || {});
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   let data = null;
   try { data = await res.json(); } catch (_) { /* no body */ }
@@ -72,7 +103,14 @@ async function api(path, opts = {}) {
     const err = new Error(message);
     err.status = res.status;
     err.detail = detail;
-    if (res.status === 401 && INIT_DATA && !sessionExpiredShown) {
+    if (res.status === 401 && IS_WEB) {
+      // The website session ended (expired, password changed, account
+      // disabled): back to the login screen. Without a session at all it
+      // just means "not logged in yet" -- no error to show for that.
+      const hadSession = !!WEB_TOKEN;
+      setWebToken("");
+      showWebLogin(hadSession ? message : "");
+    } else if (res.status === 401 && INIT_DATA && !sessionExpiredShown) {
       sessionExpiredShown = true;
       err.message = "Your session has expired. Close the app and open it again from the bot.";
     }
@@ -844,7 +882,7 @@ function putChunk(url, blob, onBytes) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", url);
-    xhr.setRequestHeader("X-Telegram-Init-Data", INIT_DATA);
+    Object.entries(authHeaders()).forEach(([k, v]) => xhr.setRequestHeader(k, v));
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.addEventListener("progress", (e) => { if (e.lengthComputable) onBytes(e.loaded); });
     xhr.onload = () => {
@@ -1529,7 +1567,7 @@ async function openPdfWithRetry(url, attempts = 3) {
     try {
       const task = pdfjsLib.getDocument({
         url,
-        httpHeaders: { "X-Telegram-Init-Data": INIT_DATA },
+        httpHeaders: authHeaders(),
         disableAutoFetch: true,
         disableStream: true,
         rangeChunkSize: 1024 * 1024,
@@ -4327,7 +4365,7 @@ function coverPath(id, shared, size) {
 }
 
 async function fetchImage(path) {
-  const res = await fetch(path, { headers: { "X-Telegram-Init-Data": INIT_DATA } });
+  const res = await fetch(path, { headers: authHeaders() });
   if (!res.ok) throw new Error(`cover ${res.status}`);
   return URL.createObjectURL(await res.blob());
 }
@@ -4675,6 +4713,19 @@ function wireAskTab() {
 (async () => {
   if (!INIT_DATA) {
     INIT_DATA = await waitForInitData();
+  }
+  if (!INIT_DATA) {
+    // The website / Android app: nothing works until the person logs in.
+    IS_WEB = true;
+    document.body.classList.add("is-web");
+    // Installable as an app (and the base of the Android app): see sw.js.
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
+    }
+    if (!WEB_TOKEN) {
+      showWebLogin();
+      return;
+    }
   }
   wireDrugsTab();
   wireAskTab();
@@ -5764,6 +5815,40 @@ function closeLoginSheet() {
   document.getElementById("login-sheet").hidden = true;
 }
 
+// The website's login screen: the login sheet without guest mode, which
+// can't be closed until the person is signed in.
+function showWebLogin(note) {
+  const sheet = document.getElementById("login-sheet");
+  sheet.classList.add("is-web-login");
+  if (!document.getElementById("web-login-logo")) {
+    const logo = document.createElement("img");
+    logo.id = "web-login-logo";
+    logo.src = "icons/icon-192.png";
+    logo.alt = "";
+    document.getElementById("login-pane").prepend(logo);
+  }
+  document.querySelector("#login-pane > p.muted").textContent =
+    "Log in with your Medic Toolkit username and password. No account yet? Get one in the Telegram bot (⭐ My Plan), or ask the admin.";
+  document.getElementById("register-pane").hidden = true;
+  document.getElementById("account-pane").hidden = true;
+  document.getElementById("login-pane").hidden = false;
+  const err = document.getElementById("login-error");
+  err.hidden = !note;
+  err.textContent = note || "";
+  sheet.hidden = false;
+  setTimeout(() => document.getElementById("login-user").focus(), 50);
+}
+
+async function doWebLogin(user, pass) {
+  const data = await api("/api/web/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username: user, password: pass }),
+  });
+  setWebToken(data.token);
+  window.location.reload();  // start the app signed in
+}
+
 async function doLogin() {
   const user = document.getElementById("login-user").value.trim();
   const pass = document.getElementById("login-pass").value;
@@ -5777,6 +5862,7 @@ async function doLogin() {
   btn.disabled = true;
   err.hidden = true;
   try {
+    if (IS_WEB) return await doWebLogin(user, pass);
     await api("/api/account/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -5805,6 +5891,7 @@ document.getElementById("login-user").addEventListener("keydown", (e) => {
 });
 document.getElementById("login-guest").addEventListener("click", () => { setGuestChosen(true); closeLoginSheet(); });
 document.getElementById("login-close").addEventListener("click", () => {
+  if (IS_WEB && !WEB_TOKEN) return;  // the website can't be used without logging in
   if (me && me.tier === "guest") setGuestChosen(true);
   closeLoginSheet();
 });
@@ -5812,6 +5899,13 @@ document.getElementById("login-sheet").addEventListener("click", (e) => {
   if (e.target.id === "login-sheet") document.getElementById("login-close").click();
 });
 document.getElementById("account-logout").addEventListener("click", async () => {
+  if (IS_WEB) {
+    if (!(await askConfirm("Log out of Medic Toolkit on this device?"))) return;
+    try { await api("/api/account/logout", { method: "POST" }); } catch (_) { /* signed out here either way */ }
+    setWebToken("");
+    window.location.reload();
+    return;
+  }
   if (!(await askConfirm("Log out? This Telegram account goes back to guest mode until you log in again."))) return;
   try {
     await api("/api/account/logout", { method: "POST" });

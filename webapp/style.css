@@ -983,3 +983,11 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .vol-num input { width: 56px; padding: 6px; border-radius: 8px; border: 1px solid rgba(128, 128, 128, 0.3); background: var(--bg); color: var(--text); font: inherit; }
 #vol-sheet .btn { width: 100%; margin-top: 8px; }
 #refused-note { resize: vertical; font: inherit; min-height: 56px; }
+
+/* The website / Android app: login is required, so no guest option and no close button. */
+#login-sheet.is-web-login #login-guest,
+#login-sheet.is-web-login .guest-limits,
+#login-sheet.is-web-login #login-close { display: none; }
+#login-sheet.is-web-login { background: var(--bg); align-items: center; }
+#web-login-logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin: 0 0 12px; box-shadow: 0 6px 18px rgba(28,116,210,0.25); }
+@media (min-width: 600px) { #login-sheet.is-web-login .login-card { border-radius: 20px; } }

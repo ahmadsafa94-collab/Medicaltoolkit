@@ -48,7 +48,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import RedirectResponse, FileResponse, JSONResponse, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -127,12 +127,26 @@ async def _api_error_handler(request: Request, exc: HTTPException):
 _request_user_id: contextvars.ContextVar = contextvars.ContextVar("request_user_id", default=None)
 
 
+def _bearer_token(request: Request) -> str:
+    auth = request.headers.get("authorization", "")
+    return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+
+
 def require_user(request: Request) -> dict:
-    init_data = request.headers.get("x-telegram-init-data", "")
-    try:
-        user = validate_init_data(init_data)
-    except AuthError as e:
-        raise ApiError(status_code=401, detail=str(e))
+    token = _bearer_token(request)
+    if token:
+        # The website / Android app: a session from logging in with the
+        # account's username and password (accounts.web_login).
+        session = accounts.web_session(token)
+        if session is None:
+            raise ApiError(status_code=401, detail="Your sign-in has expired. Please log in again.")
+        user = {"id": session["uid"], "username": session["username"], "web": True}
+    else:
+        init_data = request.headers.get("x-telegram-init-data", "")
+        try:
+            user = validate_init_data(init_data)
+        except AuthError as e:
+            raise ApiError(status_code=401, detail=str(e))
     # Same gate as the bot's _block_gate middleware: a blocked user must not
     # keep using the mini app (which calls the same paid AI features).
     if not subscriptions.is_admin(user["id"]) and subscriptions.is_blocked(user["id"]):
@@ -3240,7 +3254,7 @@ async def backfill_shared_chapters() -> None:
 async def me_endpoint(request: Request):
     user = require_user(request)
     uid = user["id"]
-    username = accounts.username_for(uid)
+    username = user.get("username") or accounts.username_for(uid)
     admin = subscriptions.is_admin(uid)
     full = has_full_access(uid)
     if admin:
@@ -3253,7 +3267,8 @@ async def me_endpoint(request: Request):
     can_register = (
         not admin and not username and subscriptions.has_paid_premium(uid) and not accounts.paid_account_of(uid)
     )
-    out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full, "can_register": can_register}
+    out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
+           "can_register": can_register and not user.get("web"), "web": bool(user.get("web"))}
     if not full:
         summary = subscriptions.usage_summary(uid)
         out["guest"] = {
@@ -3263,8 +3278,33 @@ async def me_endpoint(request: Request):
     return JSONResponse(out)
 
 
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    return (fwd.split(",")[0].strip() if fwd else "") or (request.client.host if request.client else "?")
+
+
+async def web_login_endpoint(request: Request):
+    """The website / Android app: username + password -> a session token for the Authorization header."""
+    body = await _json_body(request)
+    try:
+        token, name = await asyncio.to_thread(
+            accounts.web_login, body.get("username"), body.get("password"), _client_ip(request),
+            request.headers.get("user-agent", ""),
+        )
+    except accounts.AccountError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    return JSONResponse({"token": token, "username": name})
+
+
+async def web_logout_endpoint(request: Request):
+    accounts.web_logout(_bearer_token(request))
+    return JSONResponse({"ok": True})
+
+
 async def login_endpoint(request: Request):
     user = require_user(request)
+    if user.get("web"):
+        raise ApiError(status_code=400, detail="You're already logged in.")
     body = await _json_body(request)
     try:
         name = await asyncio.to_thread(accounts.login, user["id"], body.get("username"), body.get("password"))
@@ -3288,6 +3328,11 @@ async def register_endpoint(request: Request):
 
 async def logout_endpoint(request: Request):
     user = require_user(request)
+    if user.get("web"):
+        # On the website, logging out ends this device's session; it doesn't
+        # unlink the account from its Telegram account.
+        accounts.web_logout(_bearer_token(request))
+        return JSONResponse({"ok": True})
     accounts.logout(user["id"])
     return JSONResponse({"ok": True})
 
@@ -3399,6 +3444,8 @@ routes = [
     Route("/api/me", me_endpoint, methods=["GET"]),
     Route("/api/shared/books/{book_id}/library", shared_book_library_toggle, methods=["POST"]),
     Route("/api/account/login", login_endpoint, methods=["POST"]),
+    Route("/api/web/login", web_login_endpoint, methods=["POST"]),
+    Route("/api/web/logout", web_logout_endpoint, methods=["POST"]),
     Route("/api/account/logout", logout_endpoint, methods=["POST"]),
     Route("/api/account/register", register_endpoint, methods=["POST"]),
     Route("/api/admin/accounts", admin_accounts_list, methods=["GET"]),
@@ -3439,6 +3486,8 @@ routes = [
     Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),
     Route("/api/lexidrug/open", lexidrug_open, methods=["POST"]),
     Route("/api/lexidrug/ask", lexidrug_ask, methods=["POST"]),
+    # The website's front door: the app itself lives under /webapp/.
+    Route("/", lambda request: RedirectResponse("/webapp/", status_code=302), methods=["GET"]),
     Mount("/webapp", app=StaticFiles(directory=_WEBAPP_DIR, html=True), name="webapp"),
 ]
 
