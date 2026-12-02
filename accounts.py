@@ -14,10 +14,15 @@ endpoint, status, time taken), its errors with their message, and logins.
 The admin sees it, with statistics, in Accounts.
 
 Two kinds of account ("access"):
-  full   created by the admin: full access for as long as it exists
+  full   created by the admin: its tier's access until its end date
   paid   registered by a Telegram user who paid for Premium with Stars
-         (the "Create your account" page after paying): full access while
-         that payer's Premium is active -- one account per payer
+         before payments moved to the sales bot (the "Create your account"
+         page after paying): access while that payer's Premium is active --
+         one account per payer
+
+Each admin-made account is on a tier (config.TIERS: basic, pro, max) --
+accounts from before tiers are on config.DEFAULT_TIER. The tier also sets
+how many devices may be signed in at once (see _enforce_devices).
 
 Storage: STORAGE_DIR/_admin/accounts.json and
 STORAGE_DIR/_admin/account_logs/{username}.jsonl. Passwords are kept only as
@@ -34,7 +39,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 
-from config import STORAGE_DIR
+from config import ADMIN_USER_IDS, DEFAULT_TIER, STORAGE_DIR, TIERS
 
 _DIR = os.path.join(STORAGE_DIR, "_admin")
 _PATH = os.path.join(_DIR, "accounts.json")
@@ -126,7 +131,7 @@ def linked_account(telegram_id: int) -> dict | None:
                 if a.get("disabled"):
                     continue
                 entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by"),
-                         "expires_at": a.get("expires_at")}
+                         "expires_at": a.get("expires_at"), "tier": a.get("tier")}
                 # The website identity of an account never used in Telegram
                 # (see web_session) counts as linked too.
                 for key in ("web_id", "telegram_id"):
@@ -216,6 +221,7 @@ def login(telegram_id: int, username, password) -> str:
         acct["linked_at"] = now
         acct["last_login"] = now
         _save(data)
+    _enforce_devices(name)
     _fails_tg.pop(telegram_id, None)
     _fails_user.pop(name, None)
     log_event(name, {"kind": "login", "telegram_id": telegram_id})
@@ -256,6 +262,8 @@ def list_accounts() -> list[dict]:
             "access_start": a.get("access_start") or a.get("created"),
             "access_days": a.get("access_days"),
             "expires_at": a.get("expires_at"),
+            "tier": clean_tier(a.get("tier")),
+            "devices": device_limit(name),
             "user_ids": [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)],
         })
     return out
@@ -274,6 +282,19 @@ def clean_email(raw) -> str | None:
     return email.lower()
 
 
+def clean_tier(raw) -> str:
+    """A tier name from config.TIERS; anything missing (accounts from before tiers) is DEFAULT_TIER."""
+    return raw if raw in TIERS else DEFAULT_TIER
+
+
+def _checked_tier(raw) -> str:
+    if raw in (None, ""):
+        return DEFAULT_TIER
+    if raw not in TIERS:
+        raise AccountError("Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + ".")
+    return raw
+
+
 def clean_days(raw) -> int | None:
     """Access length in days, or None for no end date."""
     if raw in (None, "", 0, "0", "unlimited"):
@@ -287,13 +308,15 @@ def clean_days(raw) -> int | None:
     return days
 
 
-def create_account(username, password: str | None = None, note: str = "", email=None, days=None) -> tuple[str, str]:
+def create_account(username, password: str | None = None, note: str = "", email=None, days=None,
+                   tier=None) -> tuple[str, str]:
     """
     Returns (username, password): the password is shown to the admin once,
     then only its hash is kept. `days`: how long the access lasts from now
-    (None = no end date).
+    (None = no end date). `tier`: basic, pro or max (default DEFAULT_TIER).
     """
     name = clean_username(username)
+    tier = _checked_tier(tier)
     password = password or generate_password()
     if len(password) < MIN_PASSWORD:
         raise AccountError(f"A password needs at least {MIN_PASSWORD} characters.")
@@ -308,11 +331,21 @@ def create_account(username, password: str | None = None, note: str = "", email=
             raise AccountError("Another account already uses that email address.")
         data[name] = {"password": _hash(password), "created": now, "telegram_id": None,
                       "disabled": False, "note": str(note or "")[:200], "email": email,
-                      "access_start": now, "access_days": days,
+                      "access_start": now, "access_days": days, "tier": tier,
                       "expires_at": now + days * 86400 if days else None}
         _save(data)
-    log_event(name, {"kind": "created", "detail": f"{days} days" if days else "no end date"})
+    log_event(name, {"kind": "created", "detail": f"{TIERS[tier]['label']}, " + (f"{days} days" if days else "no end date")})
     return name, password
+
+
+def set_tier(username, tier) -> str:
+    """Move an account to another plan. Signs out devices past the new plan's limit."""
+    tier = _checked_tier(tier)
+    name = clean_username(username)
+    _update(name, lambda a: a.__setitem__("tier", tier))
+    log_event(name, {"kind": "tier_changed", "detail": TIERS[tier]["label"]})
+    _enforce_devices(name)
+    return tier
 
 
 def set_access(username, days=None, mode: str = "extend") -> dict:
@@ -492,6 +525,57 @@ def _account_uid(name: str) -> int:
         return int(acct["web_id"])
 
 
+def device_limit(username) -> int:
+    """
+    Devices this account may have signed in at once: its tier's "devices".
+    An account used by the admin's own Telegram account isn't limited
+    beyond the plain session cap.
+    """
+    a = _load().get(str(username or "").strip().lower()) or {}
+    if a.get("telegram_id") and int(a["telegram_id"]) in ADMIN_USER_IDS:
+        return _MAX_SESSIONS_PER_ACCOUNT
+    return int(TIERS[clean_tier(a.get("tier"))].get("devices") or _MAX_SESSIONS_PER_ACCOUNT)
+
+
+def _enforce_devices(username, keep: str | None = None) -> None:
+    """
+    Sign out the least recently used devices past the account's limit. The
+    linked Telegram account counts as one device (last used: last_active or
+    its login); `keep` is a session just made, which always stays.
+    """
+    name = str(username or "").strip().lower()
+    limit = device_limit(name)
+    with _lock, _sessions_lock:
+        data = _load()
+        acct = data.get(name)
+        if acct is None:
+            return
+        sessions = _load_sessions()
+        devices = [(v.get("last_used", 0), "web", k) for k, v in sessions.items() if v.get("username") == name]
+        if acct.get("telegram_id"):
+            devices.append((max(acct.get("last_active") or 0, acct.get("linked_at") or 0), "telegram", None))
+        excess = len(devices) - limit
+        if excess <= 0:
+            return
+        dropped_tg = False
+        for _, kind, key in sorted(devices, key=lambda d: d[0]):
+            if excess <= 0:
+                break
+            if kind == "web" and key == keep:
+                continue
+            if kind == "web":
+                sessions.pop(key, None)
+            else:
+                acct["telegram_id"] = None
+                dropped_tg = True
+            excess -= 1
+        _save_sessions(sessions)
+        if dropped_tg:
+            _save(data)
+    if dropped_tg:
+        log_event(name, {"kind": "unlinked", "detail": "signed in on another device (plan's device limit)"})
+
+
 def web_login(username, password, client: str, device: str = "") -> tuple[str, str]:
     """Check the password; returns (session token, username). `client`: the caller's IP, for the attempt limit."""
     now = time.time()
@@ -526,6 +610,7 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
             sessions.pop(old, None)  # oldest devices drop off past the limit
         sessions[_token_hash(token)] = {"username": name, "created": now, "last_used": now, "device": str(device or "")[:120]}
         _save_sessions(sessions)
+    _enforce_devices(name, keep=_token_hash(token))
     log_event(name, {"kind": "login", "detail": "website"})
     return token, name
 

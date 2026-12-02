@@ -197,7 +197,7 @@ register_book_qa_handlers(dp)
 # Admin panel (stats/subs/cost/broadcast/test/errors) -- see admin_flow.py.
 admin_flow.register_admin_handlers(dp)
 
-# Customer "My Plan" panel: usage, Telegram Stars upgrade, pay-another-way
+# Customer "My Plan" panel: plan and usage, buying in the sales bot
 # contact-admin flow, referrals, payment history, language -- see customer_flow.py.
 customer_flow.register_customer_handlers(dp)
 
@@ -1229,7 +1229,7 @@ async def handle_book_delivery_document(message: Message, state: FSMContext):
         return
 
     record = book_requests.get_request(request_id)
-    if record is None or record["status"] != "paid":
+    if record is None or record["status"] not in ("quoted", "paid"):
         await message.answer("This request is no longer awaiting delivery.")
         return
 

@@ -39,8 +39,8 @@ import xml.etree.ElementTree as ET
 
 import cost_ledger
 import vmos_client
+import subscriptions
 from config import (
-    CLAUDE_MODEL,
     LEXIDRUG_CACHE_TTL_SECONDS,
     LEXIDRUG_LAUNCH_WAIT_SECONDS,
     LEXIDRUG_MAX_SCROLLS,
@@ -343,7 +343,7 @@ def answer_question(
 
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL, max_tokens=1200, thinking={"type": "disabled"}, system=system_prompt, messages=messages
+            model=subscriptions.answer_model(), max_tokens=1200, thinking={"type": "disabled"}, system=system_prompt, messages=messages
         )
     except Exception:
         logger.exception("AI request failed")

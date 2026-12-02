@@ -93,8 +93,12 @@ from config import (
     QA_INDEXING_TIMEOUT_SECONDS,
     scaled_timeout,
     QUIZ_GENERATION_TIMEOUT_SECONDS,
+    SALES_BOT_NAME,
+    SALES_BOT_USERNAME,
     SEND_CHAPTER_FILES_TIMEOUT_SECONDS,
     STORAGE_DIR,
+    TIER_ORDER,
+    TIERS,
 )
 from paths import safe_pdf_filename, unique_path, user_dir
 from pdf_processor import (
@@ -1644,11 +1648,11 @@ async def flashcards_from_selection_endpoint(request: Request):
 # ---------------------------------------------------------------------------
 # 8. Request a Book -- 📚 Request a Book button on the shelf itself (not one
 # book's action grid, since the whole point is the customer doesn't have
-# the book yet). See book_requests.py for the pending -> quoted -> paid ->
+# the book yet). See book_requests.py for the pending -> quoted ->
 # delivered flow this kicks off; everything past this submission step
-# (the admin's price quote, the customer's Stars payment, delivery) happens
+# (the admin's price quote, payment in the sales bot, delivery) happens
 # in chat -- admin_flow.py (/pricebook, /deliverbook) and customer_flow.py
-# (bookreq:accept/decline, handle_successful_payment) -- since the customer
+# (bookreq:accept/decline) -- since the customer
 # needs a live message when the admin responds, which a mini app screen
 # sitting open in the background can't reliably give them.
 # ---------------------------------------------------------------------------
@@ -1848,6 +1852,19 @@ def has_full_access(user_id: int) -> bool:
     return subscriptions.is_premium(user_id)
 
 
+def _plan_only(endpoint, feature: str):
+    """The endpoint needs a tier feature (config.TIERS: multi_book, lexicomp, export): 403 with what to buy otherwise."""
+    async def guarded(request: Request):
+        user = require_user(request)
+        try:
+            subscriptions.require_feature(user["id"], feature)
+        except subscriptions.FeatureNotInPlan as e:
+            raise ApiError(status_code=403, detail=str(e))
+        return await endpoint(request)
+    guarded.__name__ = endpoint.__name__
+    return guarded
+
+
 def _full_only(endpoint, what: str):
     """Guests can't save or export: the endpoint answers 403 with a pointer to logging in."""
     async def guarded(request: Request):
@@ -1949,8 +1966,9 @@ async def drug_interactions(request: Request):
         await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
 
         # Charged only here, once every label was found: a misspelled drug
-        # or an openFDA hiccup used to cost a question before any AI ran.
-        with subscriptions.metered(user["id"], "questions"):
+        # or an openFDA hiccup used to cost a check before any AI ran.
+        # (A guest's checks come out of their questions -- see subscriptions._bucket.)
+        with subscriptions.metered(user["id"], "interactions"):
             answer = await asyncio.wait_for(
                 asyncio.to_thread(
                     interaction_ai.analyze_interactions, drugs, subscriptions.get_language(user["id"])
@@ -2296,6 +2314,11 @@ async def ask_multi(request: Request):
         books.append({"book_id": bid, "title": book["title"]})
     if not books:
         raise ApiError(status_code=400, detail="Tick at least one book to ask.")
+    if len(books) > 1:
+        try:
+            subscriptions.require_feature(user["id"], "multi_book")
+        except subscriptions.FeatureNotInPlan as e:
+            raise ApiError(status_code=403, detail=str(e))
 
     raw_history = body.get("history") or []
     if not isinstance(raw_history, list):
@@ -3263,16 +3286,18 @@ def _access_details(uid: int, admin: bool, username: str | None) -> dict:
         return {"kind": "admin", "label": "Admin: full access", "until": None, "start": None, "days": None}
     acct = accounts.account(username) if username else None
     if acct and (acct.get("access") or "full") == "full":
-        return {"kind": "account", "label": "Full access (account given by the admin)",
+        label = subscriptions.tier_label(accounts.clean_tier(acct.get("tier")))
+        return {"kind": "account", "label": f"{label} plan",
                 "until": acct.get("expires_at"), "start": acct.get("access_start") or acct.get("created"),
                 "days": acct.get("access_days")}
     payer = int(acct["paid_by"]) if acct and acct.get("paid_by") else uid
     sub = subscriptions.get_status(payer)
     until = sub.get("premium_until") if sub.get("plan") == "premium" else None
     if until and until > time.time():
-        return {"kind": "premium", "label": "Premium (paid with Telegram Stars)", "until": until, "start": None, "days": None}
+        label = subscriptions.tier_label(subscriptions.clean_tier(sub.get("premium_tier")))
+        return {"kind": "premium", "label": f"{label} plan", "until": until, "start": None, "days": None}
     if acct:
-        return {"kind": "expired", "label": "Premium has ended", "until": until, "start": None, "days": None}
+        return {"kind": "expired", "label": "Your plan has ended", "until": until, "start": None, "days": None}
     return {"kind": "guest", "label": "Guest: free daily limits", "until": None, "start": None, "days": None}
 
 
@@ -3344,12 +3369,16 @@ async def me_endpoint(request: Request):
            "access": _access_details(uid, admin, username),
            "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties(),
            "language": subscriptions.get_language(uid), "languages": list(language_mod.SUPPORTED_LANGUAGES),
-           "account_sellers": list(subscriptions.ACCOUNT_SELLERS)}
+           "account_sellers": list(subscriptions.ACCOUNT_SELLERS),
+           "sales_bot": {"username": SALES_BOT_USERNAME, "name": SALES_BOT_NAME}}
+    summary = subscriptions.usage_summary(uid)
+    out["plan"] = {k: summary[k] for k in ("tier", "label", "usage", "limits", "periods", "features", "shelf_limit")}
+    out["plans"] = subscriptions.tier_catalog()
     if not full:
-        summary = subscriptions.usage_summary(uid)
+        q_limit = summary["limits"].get("questions") or 0
         out["guest"] = {
-            "questions_left": max(0, subscriptions.FREE_LIMITS["questions"] - summary["usage"].get("questions", 0)),
-            "questions_per_day": subscriptions.FREE_LIMITS["questions"],
+            "questions_left": max(0, q_limit - summary["usage"].get("questions", 0)),
+            "questions_per_day": q_limit,
         }
     return JSONResponse(out)
 
@@ -3393,7 +3422,7 @@ async def register_endpoint(request: Request):
     """A Premium (Stars) payer chooses their own username and password; the account is linked at once."""
     user = require_user(request)
     if not subscriptions.has_paid_premium(user["id"]):
-        raise ApiError(status_code=403, detail="Creating your own account comes with a Premium plan (⭐ My Plan in the bot).")
+        raise ApiError(status_code=403, detail=f"Accounts are sold in @{SALES_BOT_USERNAME}.")
     body = await _json_body(request)
     try:
         name = await asyncio.to_thread(accounts.register, user["id"], body.get("username"), body.get("password"))
@@ -3426,13 +3455,18 @@ async def admin_accounts_list(request: Request):
     def build():
         costs = cost_ledger.costs_by_user()
         costs_30 = cost_ledger.costs_by_user(30)
+        month = cost_ledger.month_spend_by_user()
         out = accounts.list_accounts()
         for a in out:
             a["cost_usd"] = round(sum(costs.get(u, 0.0) for u in a["user_ids"]), 4)
             a["cost_30d_usd"] = round(sum(costs_30.get(u, 0.0) for u in a["user_ids"]), 4)
+            a["cost_month_usd"] = round(sum(month.get(u, 0.0) for u in a["user_ids"]), 4)
+            a["budget_usd"] = TIERS[a["tier"]].get("monthly_budget_usd")
+            a["over_budget"] = a["budget_usd"] is not None and a["cost_month_usd"] >= a["budget_usd"]
         return out
 
-    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time()})
+    tiers = [{"tier": t, "label": TIERS[t]["label"]} for t in TIER_ORDER]
+    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time(), "tiers": tiers})
 
 
 async def admin_account_create(request: Request):
@@ -3440,9 +3474,17 @@ async def admin_account_create(request: Request):
     body = await _json_body(request)
     name, password = await asyncio.to_thread(
         _account_call, accounts.create_account, body.get("username"), (body.get("password") or None),
-        _text(body, "note", 200), body.get("email"), body.get("days"),
+        _text(body, "note", 200), body.get("email"), body.get("days"), body.get("tier"),
     )
     return JSONResponse({"username": name, "password": password})
+
+
+async def admin_account_tier(request: Request):
+    """Move an account to another plan (basic, pro, max)."""
+    _require_admin(request)
+    body = await _json_body(request)
+    tier = await asyncio.to_thread(_account_call, accounts.set_tier, request.path_params["username"], body.get("tier"))
+    return JSONResponse({"tier": tier})
 
 
 async def admin_account_access(request: Request):
@@ -3494,7 +3536,14 @@ async def admin_account_log(request: Request):
     def build():
         data = _account_call(accounts.read_log, name)
         data["account"] = accounts.account(name)
-        data["costs"] = cost_ledger.user_costs(accounts.account_user_ids(name))
+        ids = accounts.account_user_ids(name)
+        data["costs"] = cost_ledger.user_costs(ids)
+        if data["account"] is not None:
+            tier = accounts.clean_tier(data["account"].get("tier"))
+            data["account"]["tier"] = tier
+            data["account"]["devices"] = accounts.device_limit(name)
+            data["budget"] = {"budget_usd": TIERS[tier].get("monthly_budget_usd"),
+                              "spent_usd": cost_ledger.month_spend(ids)}
         return data
 
     return JSONResponse(await asyncio.to_thread(build))
@@ -3520,10 +3569,10 @@ routes = [
     Route("/api/books/{book_id}/chapters", divide_into_chapters, methods=["POST"]),
     Route("/api/books/{book_id}/chapters/send", _full_only(send_chapter_files, "Sending chapter files"), methods=["POST"]),
     Route("/api/books/{book_id}/summarize", summarize, methods=["POST"]),
-    Route("/api/books/{book_id}/summarize/export", _full_only(export_summary_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/summarize/export", _plan_only(export_summary_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/index", index_book, methods=["POST"]),
     Route("/api/books/{book_id}/ask", ask_book, methods=["POST"]),
-    Route("/api/books/{book_id}/ask/export", _full_only(export_answer_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/ask/export", _plan_only(export_answer_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/qa/sessions", list_qa_sessions_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/qa/sessions/{session_id}", get_qa_session_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/quiz", create_quiz, methods=["POST"]),
@@ -3534,13 +3583,13 @@ routes = [
     Route("/api/books/{book_id}/flashcards", delete_flashcards_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/flashcards/generate", generate_flashcards_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/flashcards/review", review_flashcard_endpoint, methods=["POST"]),
-    Route("/api/books/{book_id}/flashcards/export", _full_only(export_flashcards_endpoint, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/flashcards/export", _plan_only(export_flashcards_endpoint, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/notes", list_notes_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/notes", _full_only(add_note_endpoint, "Saving notes"), methods=["POST"]),
     Route("/api/books/{book_id}/notes/{note_id}", delete_note_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/highlights", list_highlights_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/highlights", _full_only(add_highlight_endpoint, "Highlighting"), methods=["POST"]),
-    Route("/api/books/{book_id}/highlights/export", _full_only(export_highlights_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/highlights/export", _plan_only(export_highlights_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/highlights/{hl_id}", _full_only(update_highlight_endpoint, "Highlighting"), methods=["PATCH"]),
     Route("/api/books/{book_id}/highlights/{hl_id}", delete_highlight_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/search", search_book_endpoint, methods=["GET"]),
@@ -3569,6 +3618,7 @@ routes = [
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
     Route("/api/admin/accounts/{username}/log", admin_account_log, methods=["GET"]),
     Route("/api/admin/accounts/{username}/access", admin_account_access, methods=["POST"]),
+    Route("/api/admin/accounts/{username}/tier", admin_account_tier, methods=["POST"]),
     Route("/api/admin/accounts/{username}/email", admin_account_email, methods=["POST"]),
     Route("/api/admin/accounts/{username}", admin_account_delete, methods=["DELETE"]),
     Route("/api/ask/library", ask_library, methods=["GET"]),
@@ -3576,7 +3626,7 @@ routes = [
     Route("/api/ask/topics", ask_topics, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic_delete, methods=["DELETE"]),
-    Route("/api/ask/export", _full_only(ask_export, "Exporting"), methods=["POST"]),
+    Route("/api/ask/export", _plan_only(ask_export, "export"), methods=["POST"]),
     Route("/api/admin/web/sites", web_sites, methods=["GET"]),
     Route("/api/admin/web/sites/{site_id}", web_site_update, methods=["POST"]),
     Route("/api/admin/web/sites/{site_id}", web_site_delete, methods=["DELETE"]),
@@ -3600,8 +3650,8 @@ routes = [
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
     Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),
-    Route("/api/lexidrug/open", lexidrug_open, methods=["POST"]),
-    Route("/api/lexidrug/ask", lexidrug_ask, methods=["POST"]),
+    Route("/api/lexidrug/open", _plan_only(lexidrug_open, "lexicomp"), methods=["POST"]),
+    Route("/api/lexidrug/ask", _plan_only(lexidrug_ask, "lexicomp"), methods=["POST"]),
     # The website's front door: the app itself lives under /webapp/.
     Route("/", lambda request: RedirectResponse("/webapp/", status_code=302), methods=["GET"]),
     Mount("/webapp", app=StaticFiles(directory=_WEBAPP_DIR, html=True), name="webapp"),

@@ -141,7 +141,7 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
     # Metered like the mini app's check: it is a Claude call over several
     # full label sections, and the chat version used to be free and uncapped.
     try:
-        subscriptions.consume(callback.from_user.id, "questions")
+        subscriptions.consume(callback.from_user.id, "interactions")
     except subscriptions.QuotaExceeded as e:
         await callback.message.answer(str(e))
         return
@@ -156,17 +156,17 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
             timeout=_ANALYZE_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(callback.from_user.id, "questions")
+        subscriptions.refund(callback.from_user.id, "interactions")
         await status.edit_text("That took too long and wasn't counted. Please try again.")
         return
     except interaction_ai.InteractionAIError as e:
         logger.warning("Interaction analysis failed: %s", e)
-        subscriptions.refund(callback.from_user.id, "questions")
+        subscriptions.refund(callback.from_user.id, "interactions")
         await status.edit_text(f"Couldn't analyze interactions right now: {e}")
         return
     except Exception:
         logger.exception("Unexpected error analyzing interactions for %s", [d["name"] for d in drugs])
-        subscriptions.refund(callback.from_user.id, "questions")
+        subscriptions.refund(callback.from_user.id, "interactions")
         await status.edit_text("Something went wrong analyzing interactions (not counted). Please try again.")
         return
 

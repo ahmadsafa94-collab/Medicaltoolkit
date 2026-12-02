@@ -274,12 +274,17 @@ async def _send_lookup_result(answer_fn, target_id: int):
     # Plain text -- premium_source can be a free-form string like
     # "bookreq_<id>" containing underscores; see handle_cost.
     sub = subscriptions.get_status(target_id)
-    premium = subscriptions.is_premium(target_id)
-    lines = [f"👤 User {target_id}", "", f"Plan: {'Premium ⭐' if premium else 'Free'}"]
-    if premium and sub.get("premium_until"):
+    tier = subscriptions.tier_of(target_id)
+    lines = [f"👤 User {target_id}", "", f"Plan: {subscriptions.tier_label(tier)}"]
+    if sub.get("plan") == "premium" and sub.get("premium_until"):
         until = time.strftime("%Y-%m-%d", time.gmtime(sub["premium_until"]))
-        lines.append(f"Premium until: {until} (source: {sub.get('premium_source')})")
-    lines.append(f"Usage today: {sub['usage']}")
+        lines.append(f"Premium days until: {until} (source: {sub.get('premium_source')}, "
+                     f"plan {subscriptions.tier_label(subscriptions.clean_tier(sub.get('premium_tier')))})")
+    budget = subscriptions.budget_status(target_id)
+    if budget["budget_usd"] is not None:
+        lines.append(f"AI cost this month: ${budget['spent_usd']:.2f} of ${budget['budget_usd']:.2f} budget"
+                     + (" -- OVER: answers use the lighter model" if budget["over"] else ""))
+    lines.append(f"Usage today: {sub['usage']}; this month: {sub['month_usage']}")
     lines.append(f"Blocked: {'yes' if sub.get('blocked') else 'no'}")
     lines.append(f"Payments on file: {len(sub.get('payments', []))}")
     await answer_fn("\n".join(lines), reply_markup=admin_lookup_result_kb(target_id, sub.get("blocked", False)))
@@ -294,6 +299,21 @@ async def handle_grant(callback: CallbackQuery):
     subscriptions.grant_premium(target_id, days=days, source="admin")
     await callback.answer(f"Granted {days} day(s) of Premium.")
     await _send_lookup_result(callback.message.answer, target_id)
+
+
+@router.callback_query(F.data.startswith("admin:tier:"))
+async def handle_set_tier(callback: CallbackQuery):
+    """Which plan this Telegram account's Premium days are on (Premium days are granted with the buttons below)."""
+    if not await _require_admin_callback(callback):
+        return
+    _, _, target_id_str, tier = callback.data.split(":", 3)
+    try:
+        subscriptions.set_premium_tier(int(target_id_str), tier)
+    except ValueError:
+        await callback.answer("Unknown plan.")
+        return
+    await callback.answer(f"Plan set to {subscriptions.tier_label(tier)}.")
+    await _send_lookup_result(callback.message.answer, int(target_id_str))
 
 
 @router.callback_query(F.data.startswith("admin:grantcustom:"))
@@ -674,9 +694,9 @@ async def _await_shared_pdfs(answer_fn, state: FSMContext, specialty: str) -> No
 async def cmd_price_book(message: Message):
     """
     /pricebook <request_id> <price_usd> -- quotes a customer's 📚 Request a
-    Book (book_requests.py) submission. Sends the customer an "✅ Accept &
-    Pay" button that starts a Telegram Stars invoice for the USD amount
-    given here, converted via config.USD_TO_STARS_RATE.
+    Book (book_requests.py) submission. Sends the customer an "✅ Accept"
+    button, which sends them to the sales bot to pay; deliver with
+    /deliverbook once the payment shows up there.
     """
     if not await _require_admin_message(message):
         return
@@ -704,8 +724,7 @@ async def cmd_price_book(message: Message):
         await message.answer(f"This request is already '{record['status']}', not pending a quote.")
         return
 
-    updated = book_requests.set_quote(request_id, price_usd)
-    stars = updated["stars"]
+    book_requests.set_quote(request_id, price_usd)
 
     from bot_instance import bot as tg_bot
 
@@ -714,12 +733,12 @@ async def cmd_price_book(message: Message):
             chat_id=record["user_id"],
             text=(
                 f"📚 Your requested book is available!\n\n{record['url']}\n\n"
-                f"Price: ${price_usd:.2f} ({stars} Telegram Stars)\n\n"
-                "Tap below to accept and pay, or decline."
+                f"Price: ${price_usd:.2f}\n\n"
+                "Tap below to accept (you pay in the sales bot), or decline."
             ),
-            reply_markup=book_request_offer_kb(request_id, price_usd, stars),
+            reply_markup=book_request_offer_kb(request_id, price_usd),
         )
-        await message.answer(f"Quote sent to user {record['user_id']}: ${price_usd:.2f} ({stars} Stars).")
+        await message.answer(f"Quote sent to user {record['user_id']}: ${price_usd:.2f}.")
     except TelegramAPIError:
         logger.exception("Failed to send book quote to user %s", record["user_id"])
         await message.answer(f"Couldn't reach user {record['user_id']} (they may have blocked the bot).")
@@ -728,7 +747,9 @@ async def cmd_price_book(message: Message):
 @router.message(Command("deliverbook"))
 async def cmd_deliver_book(message: Message, state: FSMContext):
     """
-    /deliverbook <request_id> -- starts delivery of a PAID book request.
+    /deliverbook <request_id> -- starts delivery of a book request: one the
+    customer has paid for in the sales bot (status "quoted" -- check the
+    payment there first), or one paid with Stars before that ("paid").
     The admin's very next message must be the PDF document itself; see
     bot.py's handle_book_delivery_document for what happens once it
     arrives -- that handler lives on the Dispatcher directly (not this
@@ -750,8 +771,8 @@ async def cmd_deliver_book(message: Message, state: FSMContext):
     if record is None:
         await message.answer(f"No book request found with id {request_id}.")
         return
-    if record["status"] != "paid":
-        await message.answer(f"This request is '{record['status']}', not paid yet -- nothing to deliver.")
+    if record["status"] not in ("quoted", "paid"):
+        await message.answer(f"This request is '{record['status']}' -- nothing to deliver.")
         return
 
     await state.set_state(AdminStates.awaiting_book_delivery)

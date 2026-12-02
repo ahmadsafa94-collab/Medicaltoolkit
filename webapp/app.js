@@ -5854,14 +5854,66 @@ function openTelegramUser(username) {
   window.open(url, "_blank", "noopener");
 }
 
+// Every plan is bought in the sales bot -- no payments are taken in the app.
 function renderBuyButtons() {
-  const sellers = (me && me.account_sellers) || ["uptodate_admin", "MedicAccounts_bot"];
-  const labels = { uptodate_admin: "Contact the admin", MedicAccounts_bot: "Accounts bot" };
-  const html = sellers
-    .map((u) => `<button class="btn secondary buy-btn" data-buy="${escapeHtml(u)}">${ic(u.endsWith("bot") ? "message-circle" : "user")}` +
-      `<span><b>${escapeHtml(labels[u] || u)}</b><small>@${escapeHtml(u)}</small></span></button>`)
-    .join("");
+  const sb = (me && me.sales_bot) || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
+  const html = `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
+    `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>`;
   document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
+  const table = planTableHtml();
+  document.querySelectorAll("[data-plan-table]").forEach((box) => (box.innerHTML = table));
+}
+
+const PLAN_FEATURE_NAMES = {
+  questions: "AI questions", summaries: "Summaries", quizzes: "Quizzes", flashcards: "Flashcard sets",
+  interactions: "Interaction checks", books: "Book uploads",
+};
+
+function capText(n) {
+  return n == null ? "unlimited" : String(n);
+}
+
+// The three plans with prices and limits (me.plans, from config.TIERS).
+function planTableHtml() {
+  const plans = (me && me.plans) || [];
+  if (!plans.length) return "";
+  const current = me && me.plan && me.plan.tier;
+  const priceText = (prices) => Object.entries(prices)
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : `${Math.round(Number(days) / 30)} months`}</span>`)
+    .join("");
+  return plans.map((p) => {
+    const d = p.daily || {};
+    const extras = [p.multi_book && "ask several books at once", p.lexicomp && "Lexicomp", p.export && "PDF & Anki export"].filter(Boolean);
+    const lines = [
+      `${capText(d.questions)} AI questions a day`,
+      `${capText(d.summaries)} summaries, quizzes and flashcard sets a day`,
+      `${d.interactions == null ? "Unlimited" : d.interactions} interaction checks a day`,
+      `${capText((p.monthly || {}).books)} book uploads a month, ${p.shelf_books == null ? "unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
+      `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
+    ];
+    if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
+    return `<div class="plan-card${p.tier === current ? " is-current" : ""}">` +
+      `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
+      `<div class="plan-prices">${priceText(p.prices_usd || {})}</div>` +
+      `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></div>`;
+  }).join("");
+}
+
+// What the user has used of their plan today / this month.
+function planUsageHtml(plan) {
+  if (!plan || plan.tier === "admin") return "";
+  const rows = Object.entries(plan.limits || {}).map(([f, limit]) => {
+    const used = (plan.usage || {})[f] || 0;
+    const per = (plan.periods || {})[f] === "month" ? "this month" : "today";
+    const full = limit != null && used >= limit;
+    return `<div class="access-row${full ? " is-full" : ""}">${ic("activity")}<span>${escapeHtml(PLAN_FEATURE_NAMES[f] || f)} ${per}</span>` +
+      `<b>${limit == null ? `${used} · no limit` : `${used} / ${limit}`}</b></div>`;
+  });
+  const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
+    .map(([f]) => ({ multi_book: "asking several books at once", lexicomp: "Lexicomp", export: "PDF & Anki export" }[f] || f));
+  return `<div class="access-card">${rows.join("")}</div>` +
+    (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
 }
 
 function renderLanguageChoice() {
@@ -5992,17 +6044,22 @@ function openLoginSheet(note) {
   if (loggedIn) {
     document.getElementById("account-title").textContent =
       me.is_admin ? "Admin" : me.username ? `Logged in as ${me.username}` : "Premium";
+    const planLabel = (me.plan && me.plan.label) || "";
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.tier === "expired"
-        ? "Your access has ended, so guest limits apply for now. Renew it with one of the options below."
+        ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
         : me.username
-          ? "Full access. This account is linked to your Telegram account."
-          : "Full access through your Premium plan.";
+          ? `${planLabel} plan. This account is linked to your Telegram account.`
+          : `${planLabel} plan.`;
     document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
-    // An ended access (or Premium) can be renewed with the same two sellers.
+    const planBox = document.getElementById("account-plan");
+    planBox.innerHTML = planUsageHtml(me.plan);
+    planBox.hidden = !planBox.innerHTML;
+    // Renewing and upgrading both happen in the sales bot.
     const ended = me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0);
-    document.getElementById("account-renew").hidden = !ended;
+    document.getElementById("account-renew").hidden = !!me.is_admin;
+    document.getElementById("account-renew-title").textContent = ended ? "Renew your plan:" : "Buy or upgrade your plan:";
     renderSpecialtyChoice();
     document.getElementById("account-manage").hidden = !me.is_admin;
     document.getElementById("account-logout").hidden = !me.username;
@@ -6208,6 +6265,19 @@ async function openAccounts() {
 }
 
 let accQuery = "";
+let accTiers = [{ tier: "basic", label: "Basic" }, { tier: "pro", label: "Pro" }, { tier: "max", label: "Max" }];
+
+function tierLabel(t) {
+  const hit = accTiers.find((x) => x.tier === t);
+  return hit ? hit.label : t || "";
+}
+
+function fillTierSelects(selected) {
+  document.querySelectorAll(".tier-select").forEach((sel) => {
+    const keep = sel.id === "acc-tier" ? selected : sel.value || "pro";
+    sel.innerHTML = accTiers.map((t) => `<option value="${escapeHtml(t.tier)}" ${t.tier === keep ? "selected" : ""}>${escapeHtml(t.label)}</option>`).join("");
+  });
+}
 
 function accMatches(a, q) {
   if (!q) return true;
@@ -6216,10 +6286,13 @@ function accMatches(a, q) {
 
 async function loadAccounts() {
   try {
-    accList = (await api("/api/admin/accounts")).accounts;
+    const r = await api("/api/admin/accounts");
+    accList = r.accounts;
+    if (r.tiers && r.tiers.length) accTiers = r.tiers;
   } catch (e) {
     return alertMsg(e.message);
   }
+  fillTierSelects();
   renderAccountList();
 }
 
@@ -6230,7 +6303,9 @@ function renderAccountList() {
   document.getElementById("acc-list").innerHTML = shown.length
     ? shown
         .map((a) => {
-          const kind = a.access === "paid" ? `<span class="acc-tag paid">Premium (self-registered)</span>` : "";
+          const kind = a.access === "paid"
+            ? `<span class="acc-tag paid">Premium (self-registered)</span>`
+            : `<span class="acc-tag tier-tag tier-${escapeHtml(a.tier)}">${escapeHtml(tierLabel(a.tier))} · ${a.devices} device${a.devices === 1 ? "" : "s"}</span>`;
           const status = a.disabled
             ? `<span class="acc-tag off">${ic("ban")} Disabled</span>`
             : a.telegram_id
@@ -6245,6 +6320,7 @@ function renderAccountList() {
             ${a.email ? `<div class="muted acc-meta">${escapeHtml(a.email)}</div>` : ""}
             ${accessLine}
             <div class="acc-cost-line">${ic("activity")} Cost: <b>${money(a.cost_usd)}</b> total · ${money(a.cost_30d_usd)} in the last 30 days</div>
+            ${a.budget_usd != null ? `<div class="acc-cost-line${a.over_budget ? " is-over" : ""}">${ic("shield-check")} This month: <b>${money(a.cost_month_usd)}</b> of ${money(a.budget_usd)} budget${a.over_budget ? " · over: lighter AI model" : ""}</div>` : ""}
             <div class="muted acc-meta">${a.note ? escapeHtml(a.note) + " · " : ""}active ${fmtWhen(a.last_active)} · logged in ${fmtWhen(a.last_login)}</div>
             <div class="acc-actions">
               <button class="mini-btn" data-acc-log="${u}">${ic("activity")} Usage &amp; details</button>
@@ -6330,7 +6406,7 @@ document.getElementById("acc-create").addEventListener("click", async () => {
     const r = await api("/api/admin/accounts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password: password || null, note, email, days }),
+      body: JSON.stringify({ username, password: password || null, note, email, days, tier: document.getElementById("acc-new-tier").value }),
     });
     ["acc-new-user", "acc-new-pass", "acc-new-note", "acc-new-email", "acc-new-days-custom"].forEach((id) => (document.getElementById(id).value = ""));
     showCreated(r.username, r.password, "Account created.");
@@ -6391,9 +6467,16 @@ async function openAccountLog(username) {
   const isPaid = acct.access === "paid";
   document.getElementById("acc-access-info").innerHTML = isPaid
     ? `<p class="muted">Registered after paying with Telegram Stars: access follows the payer's Premium.</p>`
-    : accessDetailsHtml({ kind: "account", label: "Full access (given by you)", until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
+    : accessDetailsHtml({ kind: "account", label: `${tierLabel(acct.tier)} plan (given by you)`, until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
   document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => (b.hidden = isPaid));
   document.getElementById("acc-access-days").parentElement.hidden = isPaid;
+  fillTierSelects(acct.tier);
+  document.querySelector("#acc-log-pane .acc-tier-row").hidden = isPaid;
+  const b = data.budget;
+  document.getElementById("acc-budget").innerHTML = isPaid || !b ? "" :
+    `${escapeHtml(tierLabel(acct.tier))} plan · ${acct.devices} device${acct.devices === 1 ? "" : "s"} at a time · ` +
+    `AI cost this month <b>${money(b.spent_usd)}</b> of ${money(b.budget_usd)} budget` +
+    (b.budget_usd != null && b.spent_usd >= b.budget_usd ? " (over: answers use the lighter model until the month ends)" : "");
   const c = data.costs || { total_usd: 0, calls: 0, by_feature: {} };
   const feats = Object.entries(c.by_feature || {});
   const maxUsd = Math.max(0.0001, ...feats.map(([, v]) => v.usd));
@@ -6441,7 +6524,7 @@ async function openAccountLog(username) {
         (e.err ? `<span class="ev-err">${escapeHtml(e.err)}</span>` : "") + `</div>`;
     }
     const labels = { login: "Logged in", logout: "Logged out", login_failed: "Wrong password", login_refused: "Login refused (linked elsewhere)",
-      created: "Account created", registered: "Registered after paying", password_reset: "Password reset", unlinked: "Unlinked by admin", disabled: "Disabled", enabled: "Enabled" };
+      created: "Account created", registered: "Registered after paying", tier_changed: "Plan changed", password_reset: "Password reset", unlinked: "Unlinked by admin", disabled: "Disabled", enabled: "Enabled" };
     return `<div class="acc-event${/failed|refused/.test(e.kind) ? " bad" : ""}"><span class="ev-when">${when}</span>` +
       `<span class="ev-what">${escapeHtml(labels[e.kind] || e.kind)}${e.telegram_id ? ` · Telegram ${Number(e.telegram_id)}` : ""}</span></div>`;
   };
@@ -6484,6 +6567,22 @@ document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => {
       alertMsg(e.message);
     }
   });
+});
+
+document.getElementById("acc-tier-set").addEventListener("click", async () => {
+  if (!accLogUser) return;
+  const tier = document.getElementById("acc-tier").value;
+  if (!(await askConfirm(`Move ${accLogUser} to the ${tierLabel(tier)} plan?`))) return;
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/tier`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier }),
+    });
+    openAccountLog(accLogUser);
+  } catch (e) {
+    alertMsg(e.message);
+  }
 });
 
 document.getElementById("acc-email-edit").addEventListener("click", async () => {

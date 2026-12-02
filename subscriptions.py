@@ -1,7 +1,18 @@
 """
-Free/Premium plan tracking -- the foundation the admin panel, customer "My
-Plan" panel, Telegram Stars payments, and every AI-costing feature's quota
-check all sit on top of.
+Plan tracking -- guest limits, the Basic/Pro/Max tiers (config.TIERS) and
+every AI-costing feature's quota check sit on top of this. Plans are sold
+through the sales bot (config.SALES_BOT_USERNAME), never inside this bot.
+
+Who is on which tier (tier_of): the admin is unlimited; a logged-in account
+has the tier the admin gave it; a Telegram user with Premium days (an admin
+grant, or a Stars payment from before payments moved to the sales bot) has
+their premium_tier. Anyone else is a guest (the FREE_* limits). Anything
+made before tiers existed is on config.DEFAULT_TIER.
+
+Limits are per UTC day, except "books" (uploads / chapter divisions), which
+is per calendar month. On top of the visible caps, each tier has a hidden
+monthly AI budget: past it, answers come from a cheaper model
+(answer_model) until the month ends.
 
 Storage layout (small per-purpose JSON files, same pattern as library.py):
   STORAGE_DIR/{user_id}/subscription.json   -- one user's plan/usage
@@ -32,6 +43,12 @@ import time
 from config import (
     STORAGE_DIR,
     ADMIN_USER_IDS,
+    CLAUDE_MODEL,
+    BUDGET_FALLBACK_MODEL,
+    DEFAULT_TIER,
+    SALES_BOT_USERNAME,
+    TIER_ORDER,
+    TIERS,
     FREE_DAILY_SUMMARIES,
     FREE_DAILY_QUIZZES,
     FREE_DAILY_QUESTIONS,
@@ -50,7 +67,7 @@ logger = logging.getLogger(__name__)
 _ADMIN_DIR = os.path.join(STORAGE_DIR, "_admin")
 _INDEX_PATH = os.path.join(_ADMIN_DIR, "users_index.json")
 
-# Every free-tier cap is per UTC day, reset by usage_day (see _load).
+# Guest caps. Every cap is per UTC day except MONTHLY_FEATURES.
 FREE_LIMITS = {
     "summaries": FREE_DAILY_SUMMARIES,
     "quizzes": FREE_DAILY_QUIZZES,
@@ -58,59 +75,109 @@ FREE_LIMITS = {
     "books": FREE_DAILY_BOOK_PROCESSING,
     "flashcards": FREE_DAILY_FLASHCARD_SETS,
 }
+MONTHLY_FEATURES = ("books",)
 FEATURE_LABELS = {
     "summaries": "AI chapter summaries",
     "quizzes": "quizzes",
     "questions": "Ask-AI questions",
     "books": "book uploads/chapter splits",
     "flashcards": "flashcard sets",
+    "interactions": "drug interaction checks",
 }
+# Tier features that are on or off (config.TIERS), as customers read them.
+TIER_FEATURE_LABELS = {
+    "multi_book": "Asking several books at once",
+    "lexicomp": "The Lexicomp tab",
+    "export": "Exporting (PDF and Anki)",
+}
+
+SALES_BOT = f"@{SALES_BOT_USERNAME}"
+
+
+def tier_label(tier: str | None) -> str:
+    if tier == "admin":
+        return "Admin"
+    return TIERS[tier]["label"] if tier in TIERS else "Guest"
+
+
+def _upgrade_hint(tier: str | None) -> str:
+    """Which plan to buy next, for a limit message."""
+    if tier in TIER_ORDER and tier != TIER_ORDER[-1]:
+        nxt = TIER_ORDER[TIER_ORDER.index(tier) + 1]
+        return f"upgrade to {TIERS[nxt]['label']} at {SALES_BOT}"
+    return f"buy a plan at {SALES_BOT}"
 
 
 class QuotaExceeded(Exception):
-    """Raised when a FREE user has hit their cap on a Claude-token-heavy feature."""
+    """Raised when a user has hit their plan's cap on an AI-costing feature."""
 
-    def __init__(self, feature: str, needed: int = 1, remaining: int = 0):
+    def __init__(self, feature: str, needed: int = 1, remaining: int = 0, tier: str | None = None, limit: int | None = None):
         self.feature = feature
         label = FEATURE_LABELS.get(feature, feature)
-        if FREE_LIMITS.get(feature, 0) == 0:
-            msg = (
-                f"{label[0].upper() + label[1:]} aren't available in guest mode. Log in to your account "
-                "(profile button > Log in) for full access, or buy an account from @uptodate_admin or @MedicAccounts_bot."
-            )
+        monthly = feature in MONTHLY_FEATURES
+        when = "this month" if monthly else "today"
+        refill = "on the 1st of next month" if monthly else "tomorrow"
+        if tier is None:
+            limit = FREE_LIMITS.get(feature, 0) if limit is None else limit
+            if limit == 0:
+                msg = (
+                    f"{label[0].upper() + label[1:]} aren't available in guest mode. Log in to your account "
+                    f"(profile button > Log in) for full access, or buy an account at {SALES_BOT}."
+                )
+            elif needed > 1 and remaining > 0:
+                msg = (
+                    f"That needs {needed} of your free {label} for {when}, and you have {remaining} left. "
+                    f"Try a single chapter instead, buy an account at {SALES_BOT}, or come back {refill}."
+                )
+            else:
+                msg = (
+                    f"You've used all {limit} guest {label} for {when}. Log in to your account "
+                    f"(profile button > Log in) or buy an account at {SALES_BOT} for more, or come back {refill}."
+                )
         elif needed > 1 and remaining > 0:
-            # A multi-unit request (a whole-book summary is one unit per
-            # chapter) can fail with allowance left -- say so, rather than
-            # claiming it's all used up.
             msg = (
-                f"That needs {needed} of your free {label} for today, and you have {remaining} left. "
-                "Try a single chapter instead, buy an account from @uptodate_admin or @MedicAccounts_bot for unlimited access, "
-                "or come back tomorrow."
+                f"That needs {needed} {label}, and your {tier_label(tier)} plan has {remaining} left for {when}. "
+                f"Try a single chapter instead, {_upgrade_hint(tier)}, or come back {refill}."
             )
         else:
             msg = (
-                f"You've used all {FREE_LIMITS.get(feature, '?')} guest {label} for today. Log in to your "
-                "account (profile button > Log in) or buy an account from @uptodate_admin or @MedicAccounts_bot for full access, or come back tomorrow."
+                f"You've used all {limit} {label} your {tier_label(tier)} plan includes {when}. "
+                f"They refill {refill} -- or {_upgrade_hint(tier)} for more."
             )
+        super().__init__(msg)
+
+
+class FeatureNotInPlan(Exception):
+    """Raised when the user's tier doesn't include a feature (multi-book, Lexicomp, export)."""
+
+    def __init__(self, feature: str, tier: str | None):
+        self.feature = feature
+        what = TIER_FEATURE_LABELS.get(feature, feature)
+        plans = [TIERS[t]["label"] for t in TIER_ORDER if TIERS[t].get(feature)]
+        included = " and ".join(plans) if plans else "higher"
+        if tier is None:
+            msg = f"{what} isn't available in guest mode: it comes with the {included} plans ({SALES_BOT})."
+        else:
+            msg = f"{what} isn't part of the {tier_label(tier)} plan: it comes with {included} -- {_upgrade_hint(tier)}."
         super().__init__(msg)
 
 
 class ShelfLimitReached(Exception):
-    """Raised when a FREE user's 📚 Book Shelf is already at FREE_SHELF_BOOKS and they try to add another."""
+    """Raised when a user's 📚 Book Shelf is already at their plan's limit and they try to add another."""
 
-    def __init__(self, current_count: int):
+    def __init__(self, current_count: int, limit: int | None = None, tier: str | None = None):
         self.current_count = current_count
-        self.limit = FREE_SHELF_BOOKS
-        if FREE_SHELF_BOOKS == 0:
+        self.limit = FREE_SHELF_BOOKS if limit is None else limit
+        if tier is None and self.limit == 0:
             msg = ("Uploading books isn't available in guest mode. Log in to your account (profile button > Log in) "
-                   "or buy an account from @uptodate_admin or @MedicAccounts_bot to add your own books.")
+                   f"or buy an account at {SALES_BOT} to add your own books.")
+        elif tier is None:
+            msg = (f"Guests can keep {self.limit} books on the shelf, and you have {current_count}. "
+                   f"Log in to your account or buy an account at {SALES_BOT} for a bigger shelf.")
         else:
-            msg = (f"Guests can keep {FREE_SHELF_BOOKS} books on the shelf, and you have {current_count}. "
-                   "Log in to your account or buy an account from @uptodate_admin or @MedicAccounts_bot for an unlimited shelf.")
+            msg = (f"Your {tier_label(tier)} plan keeps {self.limit} books on the shelf, and you have {current_count}. "
+                   f"Delete one to make room, or {_upgrade_hint(tier)}.")
         super().__init__(msg)
-
-
-
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +193,9 @@ def _period_key(ts: float | None = None) -> str:
     return f"{t.tm_year:04d}-{t.tm_mon:02d}"
 
 
+_month_key = _period_key  # the reset boundary for MONTHLY_FEATURES
+
+
 def _day_key(ts: float | None = None) -> str:
     """UTC calendar day -- the reset boundary for every free-tier cap (see FREE_LIMITS)."""
     t = time.gmtime(ts if ts is not None else time.time())
@@ -139,7 +209,10 @@ def _default_sub(user_id: int) -> dict:
         "premium_until": None,
         "premium_source": None,
         "usage_day": _day_key(),
-        "usage": {"summaries": 0, "quizzes": 0, "questions": 0, "books": 0, "flashcards": 0},
+        "usage": {"summaries": 0, "quizzes": 0, "questions": 0, "flashcards": 0, "interactions": 0},
+        "usage_month": _month_key(),
+        "month_usage": {"books": 0},
+        "premium_tier": None,
         "trial_used": {"ecg": False, "lab": False},
         "language": "English",
         "referred_by": None,
@@ -170,6 +243,7 @@ def _load(user_id: int) -> dict:
     # written before caps went daily have no usage_day at all, and their
     # old counters must not be charged against today's allowance.
     stored_day = data.get("usage_day")
+    stored_month = data.get("usage_month")
     for k, v in default.items():
         data.setdefault(k, v)
     # usage/trial_used are nested dicts -- setdefault above only fills them in
@@ -177,12 +251,18 @@ def _load(user_id: int) -> dict:
     # one sub-field is missing (a newer field added to a still-existing record).
     for k, v in default["usage"].items():
         data["usage"].setdefault(k, v)
+    for k, v in default["month_usage"].items():
+        data["month_usage"].setdefault(k, v)
     for k, v in default["trial_used"].items():
         data["trial_used"].setdefault(k, v)
 
     if stored_day != _day_key():
         data["usage_day"] = _day_key()
         data["usage"] = dict(default["usage"])
+    if stored_month != _month_key():
+        data["usage_month"] = _month_key()
+        data["month_usage"] = dict(default["month_usage"])
+    data["usage"].pop("books", None)  # books moved to the monthly counter
     return data
 
 
@@ -221,33 +301,90 @@ def get_status(user_id: int) -> dict:
     return _load(user_id)
 
 
-def is_premium(user_id: int) -> bool:
+def clean_tier(tier) -> str:
+    """A stored tier name, or DEFAULT_TIER for anything missing or unknown (records from before tiers)."""
+    return tier if tier in TIERS else DEFAULT_TIER
+
+
+def tier_of(user_id: int) -> str | None:
     """
-    True if currently on an unexpired Premium plan, OR if this user is an
-    admin (config.ADMIN_USER_IDS) -- admins get full, unmetered access to
-    every Premium-gated feature with no subscription needed, since every
-    quota/trial check in this module (check_and_consume,
-    is_premium) funnels through this
-    one function. Auto-downgrades (and persists) an expired plan back to
-    free for everyone else.
+    "admin", a tier from config.TIERS, or None for a guest. Every quota,
+    shelf and feature check funnels through here.
+
+    A username/password account linked to this Telegram account (logged in
+    in the mini app) gives its tier: one the admin made until its end date;
+    one registered after a Stars payment while the payer's Premium lasts
+    (which may be a different Telegram account than the one logged in now).
+    Otherwise this account's own Premium days, if any.
     """
     if is_admin(user_id):
-        return True
-    # A username/password account linked to this Telegram account (logged in
-    # in the mini app): one the admin made has full access; one registered
-    # after a Stars payment has it while the payer's Premium lasts (which may
-    # be a different Telegram account than the one logged in now).
-    import accounts  # lazy: accounts imports nothing from here, but keep the import graph flat
+        return "admin"
+    import accounts  # lazy: keeps the import graph flat
     acct = accounts.linked_account(user_id)
     if acct:
         if acct["access"] == "full":
-            # An admin-made account has access until its end date, if it has one.
             if not acct.get("expires_at") or acct["expires_at"] > time.time():
-                return True
+                return clean_tier(acct.get("tier"))
         payer = acct.get("paid_by")
         if payer and int(payer) != int(user_id) and _own_premium(int(payer)):
-            return True
-    return _own_premium(user_id)
+            return clean_tier(_load(int(payer)).get("premium_tier"))
+    if _own_premium(user_id):
+        return clean_tier(_load(user_id).get("premium_tier"))
+    return None
+
+
+def is_premium(user_id: int) -> bool:
+    """True for anyone on a paid tier (or the admin); False for guests."""
+    return tier_of(user_id) is not None
+
+
+def has_feature(user_id: int, feature: str) -> bool:
+    """A tier on/off feature (multi_book, lexicomp, export). The admin has all; guests none."""
+    tier = tier_of(user_id)
+    if tier == "admin":
+        return True
+    return bool(tier in TIERS and TIERS[tier].get(feature))
+
+
+def require_feature(user_id: int, feature: str) -> None:
+    """Raise FeatureNotInPlan unless the user's tier includes `feature`."""
+    if not has_feature(user_id, feature):
+        raise FeatureNotInPlan(feature, tier_of(user_id))
+
+
+def _spend_ids(user_id: int) -> list[int]:
+    """Every user id whose AI spend counts toward this user's budget: the whole account (Telegram + website)."""
+    import accounts
+    username = accounts.username_for(user_id)
+    ids = accounts.account_user_ids(username) if username else []
+    return list({int(user_id), *ids})
+
+
+def budget_status(user_id: int) -> dict:
+    """{budget_usd (None = no budget), spent_usd, over} for this calendar month."""
+    import cost_ledger
+    tier = tier_of(user_id)
+    budget = TIERS[tier].get("monthly_budget_usd") if tier in TIERS else None
+    spent = cost_ledger.month_spend(_spend_ids(user_id))
+    return {"budget_usd": budget, "spent_usd": spent, "over": budget is not None and spent >= budget}
+
+
+def answer_model() -> str:
+    """
+    The Claude model for an answer made for the current user
+    (cost_ledger.current_user): the main model, or BUDGET_FALLBACK_MODEL
+    once their tier's monthly budget is used up. Never raises -- a failed
+    check just answers with the main model.
+    """
+    import cost_ledger
+    uid = cost_ledger.current_user.get()
+    if uid is None:
+        return CLAUDE_MODEL
+    try:
+        return BUDGET_FALLBACK_MODEL if budget_status(int(uid))["over"] else CLAUDE_MODEL
+    except Exception:
+        logger.exception("Budget check failed for user %s (answering with the main model)", uid)
+        return CLAUDE_MODEL
 
 
 def _own_premium(user_id: int) -> bool:
@@ -334,7 +471,7 @@ def get_username(user_id: int) -> str | None:
 # Plan management
 # ---------------------------------------------------------------------------
 
-def grant_premium(user_id: int, days: int, source: str = "admin") -> float:
+def grant_premium(user_id: int, days: int, source: str = "admin", tier: str | None = None) -> float:
     """
     Grant/extend Premium by `days`. If the user already has unexpired
     Premium, this EXTENDS from their current expiry rather than resetting
@@ -348,8 +485,19 @@ def grant_premium(user_id: int, days: int, source: str = "admin") -> float:
     sub["plan"] = "premium"
     sub["premium_until"] = base + days * 86400
     sub["premium_source"] = source
+    if tier is not None:
+        sub["premium_tier"] = clean_tier(tier)
     _save(user_id, sub)
     return sub["premium_until"]
+
+
+def set_premium_tier(user_id: int, tier: str) -> None:
+    """The tier this Telegram account's own Premium days are on."""
+    if tier not in TIERS:
+        raise ValueError(f"Unknown tier: {tier}")
+    sub = _load(user_id)
+    sub["premium_tier"] = tier
+    _save(user_id, sub)
 
 
 def revoke_premium(user_id: int) -> None:
@@ -388,8 +536,8 @@ def get_specialty(user_id: int) -> str | None:
 
 
 # Where accounts are sold (the mini app's "Get an account" buttons and the
-# limit messages above).
-ACCOUNT_SELLERS = ("uptodate_admin", "MedicAccounts_bot")
+# limit messages above): the sales bot only.
+ACCOUNT_SELLERS = (SALES_BOT_USERNAME,)
 
 
 def get_language(user_id: int) -> str:
@@ -405,12 +553,7 @@ def get_language(user_id: int) -> str:
 # ---------------------------------------------------------------------------
 
 def check_and_consume(user_id: int, feature: str) -> None:
-    """
-    feature in {"summaries", "quizzes", "questions"}. Premium users always
-    pass (their usage is still counted, for visibility on the admin/customer
-    dashboards, just never enforced). Free users get FREE_LIMITS[feature]
-    uses per UTC day; raises QuotaExceeded once that's used up.
-    """
+    """Take one unit of `feature` (see consume)."""
     consume(user_id, feature, 1)
 
 
@@ -420,22 +563,46 @@ def check_and_consume(user_id: int, feature: str) -> None:
 _usage_lock = threading.RLock()
 
 
+def _bucket(tier: str | None, feature: str) -> str:
+    # Guests' interaction checks share their "questions" allowance, as before tiers.
+    return "questions" if tier is None and feature == "interactions" else feature
+
+
+def limit_for(tier: str | None, feature: str) -> int | None:
+    """The cap on `feature` for this tier (per day, or per month for MONTHLY_FEATURES); None = no cap."""
+    if tier == "admin":
+        return None
+    if tier is None:
+        return FREE_LIMITS.get(feature, 0)
+    info = TIERS[tier]
+    caps = info["monthly"] if feature in MONTHLY_FEATURES else info["daily"]
+    return caps.get(feature)
+
+
+def _counters(sub: dict, feature: str) -> dict:
+    return sub["month_usage"] if feature in MONTHLY_FEATURES else sub["usage"]
+
+
 def consume(user_id: int, feature: str, units: int = 1) -> None:
     """
-    Take `units` from today's allowance for `feature`, or raise
-    QuotaExceeded if a free user doesn't have that many left. A whole-book
+    Take `units` from the user's allowance for `feature`, or raise
+    QuotaExceeded if their plan doesn't have that many left. A whole-book
     summary costs one unit per chapter, not one in total -- it is that many
     AI calls. Pair every consume with refund() on the failure path, so a
     request that fails (timeout, not found, AI error) costs the user nothing.
+    Uncapped features are still counted, for the usage panels.
     """
     units = max(1, int(units))
     with _usage_lock:
-        premium = is_premium(user_id)
-        sub = _load(user_id)  # after is_premium(), which may have auto-downgraded and saved
-        used = sub["usage"].get(feature, 0)
-        if not premium and used + units > FREE_LIMITS[feature]:
-            raise QuotaExceeded(feature, needed=units, remaining=max(0, FREE_LIMITS[feature] - used))
-        sub["usage"][feature] = used + units
+        tier = tier_of(user_id)
+        feature = _bucket(tier, feature)
+        sub = _load(user_id)  # after tier_of(), which may have auto-downgraded and saved
+        counters = _counters(sub, feature)
+        used = counters.get(feature, 0)
+        limit = limit_for(tier, feature)
+        if limit is not None and used + units > limit:
+            raise QuotaExceeded(feature, needed=units, remaining=max(0, limit - used), tier=tier, limit=limit)
+        counters[feature] = used + units
         _save(user_id, sub)
 
 
@@ -444,8 +611,10 @@ def refund(user_id: int, feature: str, units: int = 1) -> None:
     units = max(1, int(units))
     try:
         with _usage_lock:
+            feature = _bucket(tier_of(user_id), feature)
             sub = _load(user_id)
-            sub["usage"][feature] = max(0, sub["usage"].get(feature, 0) - units)
+            counters = _counters(sub, feature)
+            counters[feature] = max(0, counters.get(feature, 0) - units)
             _save(user_id, sub)
     except Exception:
         # A refund that fails must not turn the user's original error into
@@ -510,15 +679,23 @@ class shelf_slot:
         return False
 
 
+def _shelf_limit_for(tier: str | None) -> int | None:
+    if tier == "admin":
+        return None
+    if tier is None:
+        return FREE_SHELF_BOOKS
+    return TIERS[tier].get("shelf_books")
+
+
 def shelf_limit(user_id: int) -> int | None:
-    """How many books this user may keep on the shelf at once; None means unlimited (Premium/admin)."""
-    return None if is_premium(user_id) else FREE_SHELF_BOOKS
+    """How many books this user may keep on the shelf at once; None means unlimited."""
+    return _shelf_limit_for(tier_of(user_id))
 
 
 def check_shelf_capacity(user_id: int, current_count: int) -> None:
     """
-    Raise ShelfLimitReached if adding one more book would put a free user
-    over FREE_SHELF_BOOKS. Premium users always pass.
+    Raise ShelfLimitReached if adding one more book would put the user over
+    their plan's shelf size (unlimited plans always pass).
 
     Takes the count rather than reading it so this module stays free of an
     import of library.py (which would be a cycle risk, and would drag a
@@ -529,31 +706,53 @@ def check_shelf_capacity(user_id: int, current_count: int) -> None:
     is a standing limit on what's currently stored, re-evaluated from the
     live shelf each time, so deleting a book immediately frees the slot.
     """
-    if is_premium(user_id):
-        return
-    if current_count >= FREE_SHELF_BOOKS:
-        raise ShelfLimitReached(current_count)
+    tier = tier_of(user_id)
+    limit = _shelf_limit_for(tier)
+    if limit is not None and current_count >= limit:
+        raise ShelfLimitReached(current_count, limit=limit, tier=tier)
+
+
+PLAN_FEATURES = ("questions", "summaries", "quizzes", "flashcards", "interactions", "books")
 
 
 def usage_summary(user_id: int) -> dict:
-    """Free-tier usage counters plus each limit, for the 'My Plan' panel."""
+    """
+    The user's plan and what they've used of it, for 'My Plan' and the
+    profile: {tier, label, usage: {feature: n}, limits: {feature: cap|None},
+    periods: {feature: "day"|"month"}, features: {multi_book, ...},
+    shelf_limit}. Guests' interaction checks come out of "questions", so
+    they aren't listed separately for a guest.
+    """
+    tier = tier_of(user_id)
     sub = _load(user_id)
+    features = [f for f in PLAN_FEATURES if not (tier is None and f == "interactions")]
     return {
-        "usage": sub["usage"],
-        "limits": FREE_LIMITS,
+        "tier": tier,
+        "label": tier_label(tier),
+        "usage": {f: _counters(sub, f).get(f, 0) for f in features},
+        "limits": {f: limit_for(tier, f) for f in features},
+        "periods": {f: "month" if f in MONTHLY_FEATURES else "day" for f in features},
+        "features": {f: has_feature(user_id, f) for f in TIER_FEATURE_LABELS},
+        "shelf_limit": _shelf_limit_for(tier),
     }
 
 
+def tier_catalog() -> list[dict]:
+    """Every tier with its limits and prices, for the plan comparison customers see."""
+    return [{"tier": t, **{k: v for k, v in TIERS[t].items() if k != "monthly_budget_usd"},
+             "prices_usd": {str(d): p for d, p in TIERS[t]["prices_usd"].items()}} for t in TIER_ORDER]
+
+
 # ---------------------------------------------------------------------------
-# Payments (Telegram Stars)
+# Payment history. Plans are sold through the sales bot now; what's here is
+# the record of Telegram Stars payments made before that, which the admin
+# can still refund (customer_flow.py's /refund).
 # ---------------------------------------------------------------------------
 
 def record_payment(user_id: int, stars: int, days: int, source: str = "stars", charge_id: str | None = None) -> None:
     """
     Append a payment to the user's history WITHOUT granting anything or
-    checking for duplicates. Telegram Stars payments go through
-    apply_payment() instead, which does both; this stays for callers that
-    log a payment taken some other way.
+    checking for duplicates.
     """
     sub = _load(user_id)
     entry = {"stars": stars, "days": days, "source": source, "ts": time.time()}
@@ -575,44 +774,6 @@ def find_payment(user_id: int, charge_id: str) -> dict | None:
         if p.get("charge_id") == charge_id and p.get("source") != "refund":
             return p
     return None
-
-
-def apply_payment(user_id: int, charge_id: str, stars: int, days: int, source: str) -> bool:
-    """
-    Record a Telegram Stars payment and grant the Premium days it bought,
-    exactly once per telegram_payment_charge_id. Returns False (changing
-    nothing) when that charge is already on file.
-
-    Why this exists rather than grant_premium() + record_payment(): Telegram
-    re-delivers a successful_payment update if the bot didn't acknowledge
-    it (a crash or restart mid-handler), and each delivery used to grant
-    Premium again. The duplicate check, the premium extension and the
-    history entry happen here in ONE load/save, so there's no point at
-    which the grant has landed but the charge id that guards it hasn't.
-    The extension rule is grant_premium()'s: on top of unexpired Premium,
-    otherwise from now. `days` may be 0 (a 📚 Requested Book payment).
-
-    Held under _usage_lock because quota consumes in worker threads
-    read-modify-write this same file; without it a consume() that loaded
-    before this save would write back a record missing the payment.
-    """
-    with _usage_lock:
-        sub = _load(user_id)
-        for p in sub["payments"]:
-            if p.get("charge_id") == charge_id and p.get("source") != "refund":
-                return False
-        now = time.time()
-        if days > 0:
-            active = sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now
-            base = sub["premium_until"] if active else now
-            sub["plan"] = "premium"
-            sub["premium_until"] = base + days * 86400
-            sub["premium_source"] = "stars"
-        sub["payments"].append(
-            {"stars": stars, "days": days, "source": source, "charge_id": charge_id, "ts": now}
-        )
-        _save(user_id, sub)
-        return True
 
 
 def record_refund(user_id: int, charge_id: str) -> dict | None:

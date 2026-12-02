@@ -20,7 +20,7 @@ question rather than filling the gap with outside knowledge.
 import logging
 
 import cost_ledger
-from config import CLAUDE_MODEL
+import subscriptions
 from drug_lookup import DISCLAIMER, FIELDS
 from pdf_processor import client  # reuse the one Anthropic client instance
 
@@ -141,7 +141,7 @@ def answer_question(
 
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=subscriptions.answer_model(),
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},

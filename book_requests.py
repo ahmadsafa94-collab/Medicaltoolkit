@@ -1,8 +1,8 @@
 """
 📚 Request a Book: a customer sends a URL from the Book Shelf mini app, an
-admin quotes a price in USD, the customer pays via a Telegram Stars invoice
-(converted from that USD quote -- config.USD_TO_STARS_RATE), and once paid
-the admin delivers the PDF, which gets added to the customer's own Book
+admin quotes a price in USD, the customer accepts and pays for it in the
+sales bot (config.SALES_BOT_USERNAME -- no payments are taken in this bot),
+and once it's paid the admin delivers the PDF, which gets added to the customer's own Book
 Shelf and sent to their chat so they can download it directly.
 
 Storage: one shared JSON file (STORAGE_DIR/_admin/book_requests.json,
@@ -12,15 +12,15 @@ or library -- an admin needs to look these up by request_id regardless of
 which customer they belong to, and list every pending one.
 
 State machine (request["status"]):
-    pending -> quoted -> paid -> delivered
+    pending -> quoted -> delivered          (paid in the sales bot)
                   `-> declined
     paid | delivered -> refunded
 
-A paid (or delivered) request becomes "refunded" when the admin refunds
-its Stars payment with /refund (customer_flow.py). "charge_id" holds the
-telegram_payment_charge_id of the payment that moved it to "paid", which
-is what that refund needs and what makes a re-delivered successful_payment
-recognisable as the same payment.
+"paid" (with "charge_id") is how requests paid with Telegram Stars before
+payments moved to the sales bot were recorded; such a request becomes
+"refunded" when the admin refunds that Stars payment with /refund
+(customer_flow.py). A quoted request is delivered once the admin has seen
+the payment in the sales bot (/deliverbook).
 """
 
 import json
@@ -29,7 +29,7 @@ import os
 import time
 import uuid
 
-from config import STORAGE_DIR, USD_TO_STARS_RATE
+from config import STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +53,6 @@ def _save(requests: dict) -> None:
     with open(tmp_path, "w") as f:
         json.dump(requests, f)
     os.replace(tmp_path, _REQUESTS_PATH)
-
-
-def usd_to_stars(price_usd: float) -> int:
-    return max(1, round(price_usd * USD_TO_STARS_RATE))
 
 
 MAX_REQUESTS_PER_DAY = 5
@@ -113,7 +109,7 @@ def _update(request_id: str, **fields) -> dict | None:
 
 
 def set_quote(request_id: str, price_usd: float) -> dict | None:
-    return _update(request_id, status="quoted", price_usd=price_usd, stars=usd_to_stars(price_usd), quoted_at=time.time())
+    return _update(request_id, status="quoted", price_usd=price_usd, quoted_at=time.time())
 
 
 def set_declined(request_id: str) -> dict | None:

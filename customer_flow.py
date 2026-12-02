@@ -1,14 +1,12 @@
 """
-Customer-facing "⭐ My Plan" panel: current plan/usage, upgrading to Premium
-via Telegram Stars, a fallback "pay another way" path straight to the admin,
-payment history, referrals, and language preference.
+Customer-facing "⭐ My Plan" panel: current plan (Basic / Pro / Max, see
+config.TIERS) and what's left of it, where to buy or upgrade, payment
+history, referrals, and language preference.
 
-Stars payments use Telegram's native in-app invoice flow (sendInvoice with
-currency "XTR", no payment provider token needed) -- Telegram itself renders
-the payment UI (Apple/Google IAP on mobile, Telegram balance on desktop), so
-no card data or payment processor ever touches this bot's server. See the
-delivered roadmap doc for why Stars was chosen over Stripe/card checkout for
-this first version.
+No payments are taken in this bot: plans and 📚 Requested Books are bought
+through the sales bot (config.SALES_BOT_USERNAME), and the admin gives the
+access. Telegram Stars payments made before that are still on record and
+can still be refunded (/refund, /paysupport).
 """
 
 import asyncio
@@ -20,7 +18,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, LabeledPrice, Message, PreCheckoutQuery, WebAppInfo
+from aiogram.types import CallbackQuery, Message, PreCheckoutQuery
 
 import admin_log
 import book_requests
@@ -32,59 +30,88 @@ import ui_text
 from config import (
     ADMIN_USER_IDS,
     WEBAPP_URL,
-    PREMIUM_PLANS,
     REFERRAL_BONUS_DAYS,
+    SALES_BOT_NAME,
+    SALES_BOT_USERNAME,
+    TIER_ORDER,
+    TIERS,
 )
-from keyboards import cancel_kb, main_menu_kb, my_plan_kb, open_app_kb
+from keyboards import cancel_kb, main_menu_kb, my_plan_kb, open_app_kb, sales_bot_kb
 
 logger = logging.getLogger(__name__)
 
 router = Router(name="customer_flow")
 
-_PLANS_BY_PAYLOAD = {plan["payload"]: plan for plan in PREMIUM_PLANS}
+SALES_BOT = f"@{SALES_BOT_USERNAME}"
 
 
 class CustomerStates(StatesGroup):
-    awaiting_contact_admin_message = State()
     awaiting_feedback_message = State()
     awaiting_support_message = State()
     awaiting_paysupport_message = State()
 
 
+def _limit_text(limit) -> str:
+    return "unlimited" if limit is None else str(limit)
+
+
+def _plans_text() -> str:
+    """The three plans side by side, with prices -- what the sales bot sells."""
+    lines = ["*Plans* (buy or upgrade in " + md(SALES_BOT) + ")"]
+    for t in TIER_ORDER:
+        info = TIERS[t]
+        d = info["daily"]
+        prices = " · ".join(f"{days // 30} mo ${p}" if days < 365 else f"1 yr ${p}"
+                            for days, p in sorted(info["prices_usd"].items()))
+        extras = [label for key, label in (("multi_book", "multi-book"), ("lexicomp", "Lexicomp"), ("export", "export"))
+                  if info.get(key)]
+        lines.append(
+            f"\n*{info['label']}* -- {prices}\n"
+            f"  {_limit_text(d.get('questions'))} AI questions, {_limit_text(d.get('summaries'))} summaries/quizzes/flashcard sets a day; "
+            f"{_limit_text(info['monthly'].get('books'))} book uploads a month; "
+            f"shelf of {_limit_text(info.get('shelf_books'))} books; "
+            f"{info['devices']} device{'s' if info['devices'] != 1 else ''}"
+            + (f"; {', '.join(extras)}" if extras else "")
+        )
+    return "\n".join(lines)
+
+
 def _plan_summary_text(user_id: int) -> str:
     sub = subscriptions.get_status(user_id)
-    premium = subscriptions.is_premium(user_id)
-    usage = subscriptions.usage_summary(user_id)
+    summary = subscriptions.usage_summary(user_id)
+    tier = summary["tier"]
 
-    lines = ["⭐ *My Plan*", "", f"Plan: {'Premium ⭐' if premium else 'Free'}"]
-    if premium and sub.get("premium_until"):
+    lines = ["⭐ *My Plan*", "", f"Plan: {summary['label']}"]
+    if tier in TIERS and sub.get("plan") == "premium" and sub.get("premium_until"):
         until = time.strftime("%Y-%m-%d", time.gmtime(sub["premium_until"]))
-        lines.append(f"Renews/expires: {until}")
+        lines.append(f"Valid until: {until}")
+    if tier != "admin":
         lines.append("")
-        lines.append("Unlimited summaries, quizzes, Ask-AI, drug tools, and Book Shelf.")
-    else:
-        lines.append("")
-        lines.append("Usage today:")
-        for feature, limit in usage["limits"].items():
-            used = usage["usage"].get(feature, 0)
-            lines.append(f"  {subscriptions.FEATURE_LABELS[feature]}: {used}/{limit}")
-        # Listed apart from the block above because it isn't a monthly
-        # allowance: it's a standing cap on books currently on the shelf,
-        # so deleting one frees a slot immediately (see subscriptions.py).
-        # Paid 📚 Requested Books are excluded from the count, so this can
-        # read "1/2" on a shelf that visibly holds more than two books --
-        # spelled out below rather than leaving that looking like a bug.
-        shelf_cap = subscriptions.shelf_limit(user_id)
+        lines.append("Used so far:")
+        for feature, limit in summary["limits"].items():
+            used = summary["usage"].get(feature, 0)
+            per = "this month" if summary["periods"][feature] == "month" else "today"
+            cap = f"{used} (no limit)" if limit is None else f"{used}/{limit}"
+            lines.append(f"  {subscriptions.FEATURE_LABELS[feature]} {per}: {cap}")
+        # A standing cap on books currently on the shelf (deleting one frees
+        # a slot). Paid 📚 Requested Books don't count, so this can read
+        # "1/2" on a shelf that visibly holds more -- spelled out below.
+        shelf_cap = summary["shelf_limit"]
         if shelf_cap is not None:
             counted = library.count_toward_shelf_limit(user_id)
             lines.append("")
             lines.append(f"Book Shelf: {counted}/{shelf_cap} books")
             if len(library.own_books(user_id)) > counted:
                 lines.append("  (books you purchased don't count toward this)")
+        missing = [subscriptions.TIER_FEATURE_LABELS[f] for f, on in summary["features"].items() if not on]
+        if missing:
+            lines.append("")
+            lines.append("Not in your plan: " + ", ".join(m[0].lower() + m[1:] for m in missing) + ".")
+        lines.append("")
+        lines.append(_plans_text())
     lines.append("")
     lines.append(f"Language: {sub.get('language', 'English')}")
     return "\n".join(lines)
-
 
 
 async def _send_to_admin(tg_bot, **kwargs):
@@ -103,266 +130,36 @@ async def cmd_my_plan(message: Message):
 
 
 async def _show_plan(answer_fn, user_id: int):
-    premium = subscriptions.is_premium(user_id)
     await answer_fn(
         _plan_summary_text(user_id),
         parse_mode="Markdown",
-        reply_markup=my_plan_kb(premium, PREMIUM_PLANS),
+        reply_markup=my_plan_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
     )
 
 
 @router.callback_query(F.data.startswith("plan:buy:"))
 async def handle_buy_plan(callback: CallbackQuery):
+    """A Stars "buy" button in an old My Plan message: plans are sold in the sales bot now."""
     await callback.answer()
-    payload = callback.data.split(":", 2)[2]
-    plan = _PLANS_BY_PAYLOAD.get(payload)
-    if plan is None:
-        # Only reachable from a stale keyboard in an old message, sent when
-        # a plan that has since been removed was still on offer.
-        await callback.message.answer("That plan isn't available anymore -- open ⭐ My Plan for the current options.")
-        return
-    await _send_premium_invoice(
-        callback.message, plan["payload"], f"Premium -- {plan['label']}", plan["stars"]
+    await callback.message.answer(
+        f"Plans are sold in {SALES_BOT} now -- tap below to buy or upgrade.",
+        reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
     )
-
-
-async def _send_premium_invoice(message: Message, payload: str, title: str, stars: int):
-    from bot_instance import bot as tg_bot
-
-    try:
-        await tg_bot.send_invoice(
-            chat_id=message.chat.id,
-            title=f"Medical Student Toolkit -- {title}",
-            description="Unlimited AI summaries, quizzes, Ask-AI, drug tools, and Book Shelf.",
-            payload=payload,
-            currency="XTR",
-            prices=[LabeledPrice(label=title, amount=stars)],
-            provider_token="",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send Stars invoice")
-        await message.answer("Couldn't start the payment right now. Please try again in a moment.")
-
-
-def _checkout_error(payload: str, user_id: int, currency: str, total_amount: int) -> str | None:
-    """
-    Why a pre-checkout query must be refused, as the message Telegram shows
-    the user, or None to approve it.
-
-    pre_checkout_query is the last point at which the bot can stop Telegram
-    from charging, and anything that reaches successful_payment has already
-    taken the user's Stars. So everything that would make the payment
-    un-honourable is checked here: an invoice for a plan that's since been
-    removed or repriced, or a 📚 book request that isn't this user's, isn't
-    awaiting payment any more (already paid from a second invoice, declined,
-    refunded) or whose invoice amount doesn't match the quote.
-    """
-    if currency != "XTR":
-        return "This invoice isn't in Telegram Stars -- please start the payment again from ⭐ My Plan."
-
-    if payload.startswith("bookreq_"):
-        request_id = payload[len("bookreq_"):]
-        record = book_requests.get_request(request_id)
-        if record is None or record.get("user_id") != user_id:
-            return "This book request isn't available anymore -- you haven't been charged."
-        if record.get("status") != "quoted" or record.get("paid_at") or record.get("charge_id"):
-            return (
-                f"This book request is '{record.get('status')}', not awaiting payment -- "
-                "you haven't been charged."
-            )
-        if total_amount != record.get("stars"):
-            return "This invoice doesn't match the current quote -- please use ✅ Accept & Pay on the quote again."
-        return None
-
-    plan = _PLANS_BY_PAYLOAD.get(payload)
-    if plan is None:
-        return "That plan isn't available anymore -- open ⭐ My Plan for the current options."
-    if total_amount != plan["stars"]:
-        return "This plan's price has changed since the invoice was sent -- open ⭐ My Plan for a new one."
-    return None
 
 
 @router.pre_checkout_query()
 async def handle_pre_checkout(pre_checkout_query: PreCheckoutQuery):
     """
-    Telegram needs an answer within 10 seconds, so an unexpected error in
-    the checks is turned into a refusal (no charge) rather than left to
-    time out -- which also refuses, but with no explanation for the user.
+    No payments are taken in this bot any more. An invoice sent before that
+    change can still be tapped; refusing it here means Telegram charges
+    nothing.
     """
-    try:
-        error = _checkout_error(
-            pre_checkout_query.invoice_payload,
-            pre_checkout_query.from_user.id,
-            pre_checkout_query.currency,
-            pre_checkout_query.total_amount,
-        )
-    except Exception:
-        logger.exception("Pre-checkout validation failed for payload %s", pre_checkout_query.invoice_payload)
-        error = "Something went wrong checking this payment -- you haven't been charged. Please try again."
-
-    if error is None:
-        await pre_checkout_query.answer(ok=True)
-        return
-    logger.info(
-        "Refused pre-checkout from %s for %s: %s",
-        pre_checkout_query.from_user.id, pre_checkout_query.invoice_payload, error,
+    logger.info("Refused pre-checkout from %s for %s (payments moved to the sales bot)",
+                pre_checkout_query.from_user.id, pre_checkout_query.invoice_payload)
+    await pre_checkout_query.answer(
+        ok=False,
+        error_message=f"Payments aren't taken here any more -- you haven't been charged. Buy in {SALES_BOT}.",
     )
-    await pre_checkout_query.answer(ok=False, error_message=error)
-
-
-@router.message(F.successful_payment)
-async def handle_successful_payment(message: Message):
-    """
-    Grants what a Stars payment bought, once per telegram_payment_charge_id.
-
-    Telegram re-delivers this update if the bot didn't acknowledge it (e.g.
-    a restart mid-handler), so a charge id already in the user's payment
-    history is a re-delivery of a payment that's already been honoured: it's
-    acknowledged by simply returning, without granting again or messaging
-    the user a second "Thanks!". subscriptions.apply_payment() repeats the
-    check in the same write as the grant, so it holds even if two copies
-    arrive together.
-    """
-    payment = message.successful_payment
-    user_id = message.from_user.id
-    charge_id = payment.telegram_payment_charge_id
-    if subscriptions.find_payment(user_id, charge_id) is not None:
-        logger.info("Ignoring re-delivered successful_payment %s for user %s", charge_id, user_id)
-        return
-
-    if payment.invoice_payload.startswith("bookreq_"):
-        await _handle_book_payment(message, payment)
-        return
-
-    plan = _PLANS_BY_PAYLOAD.get(payment.invoice_payload)
-    days = plan["days"] if plan else None
-    if days is None:
-        logger.warning("Unknown invoice payload on successful_payment: %s", payment.invoice_payload)
-        # Still recorded (with its charge id) so the admin can see the
-        # money arrived and /refund it, and so a re-delivery stays quiet.
-        subscriptions.apply_payment(
-            user_id, charge_id, stars=payment.total_amount, days=0, source=f"unknown_{payment.invoice_payload}"
-        )
-        await message.answer(
-            "Payment received, but I didn't recognize what it was for -- please use /paysupport so the "
-            "admin can sort this out manually."
-        )
-        return
-
-    if not subscriptions.apply_payment(user_id, charge_id, stars=payment.total_amount, days=days, source="stars"):
-        logger.info("Ignoring duplicate successful_payment %s for user %s", charge_id, user_id)
-        return
-
-    # Credited on the first Premium purchase -- maybe_credit_referral pays out
-    # only once. (Gating on "first payment of any kind" meant an earlier
-    # book-request payment made a referred user's Premium purchase not count.)
-    referral_note = ""
-    credited_referrer = subscriptions.maybe_credit_referral(user_id, charge_id)
-    if credited_referrer is not None:
-        referral_note = "\n\n🎁 Your referral bonus (and your friend's) has also been applied."
-        try:
-            from bot_instance import bot as tg_bot
-            await tg_bot.send_message(
-                chat_id=credited_referrer,
-                text="🎁 Someone you referred just went Premium -- you've been credited a free month!",
-            )
-        except TelegramAPIError:
-            logger.warning("Failed to notify referrer %s of their bonus", credited_referrer)
-
-    # First Premium payment: offer the registration page, where they choose
-    # their own username and password for the app (accounts.register).
-    register_kb = None
-    try:
-        import accounts
-        if WEBAPP_URL and not accounts.paid_account_of(user_id) and not accounts.username_for(user_id):
-            sep = "&" if "?" in WEBAPP_URL else "?"
-            register_kb = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="👤 Create your account", web_app=WebAppInfo(url=f"{WEBAPP_URL}{sep}register=1"))
-            ]])
-    except Exception:
-        logger.exception("Couldn't offer account registration after a payment")
-    await message.answer(
-        f"✅ Thanks! You're now Premium for {days} days.{referral_note}"
-        + ("\n\nCreate your Medical Toolkit account now: choose a username and password to log in to the app."
-           if register_kb else ""),
-        reply_markup=register_kb,
-    )
-
-
-async def _handle_book_payment(message: Message, payment) -> None:
-    """
-    Second half of the 📚 Request a Book flow's Stars invoice (see
-    handle_book_accept below for the first half, and book_requests.py for
-    the full pending -> quoted -> paid -> delivered state machine). Doesn't
-    grant anything itself -- it just marks the request paid and tells the
-    admin to deliver it via /deliverbook.
-    """
-    request_id = payment.invoice_payload[len("bookreq_"):]
-    user_id = message.from_user.id
-    charge_id = payment.telegram_payment_charge_id
-    source = f"bookreq_{request_id}"
-    record = book_requests.get_request(request_id)
-    if record is None:
-        logger.warning("successful_payment for unknown book request %s", request_id)
-        subscriptions.apply_payment(user_id, charge_id, stars=payment.total_amount, days=0, source=source)
-        await message.answer(
-            "Payment received, but I couldn't find that book request -- please use /paysupport so the "
-            "admin can sort this out manually."
-        )
-        return
-
-    from bot_instance import bot as tg_bot
-
-    # The request is marked paid BEFORE the payment is recorded: if the bot
-    # dies between the two, the re-delivered update finds no payment entry
-    # (so isn't skipped as a duplicate) and this request already carrying
-    # its charge id, and just finishes the job below.
-    already_marked = record.get("charge_id") == charge_id
-    if not already_marked and record["status"] != "quoted":
-        # pre-checkout refuses this, but two invoices for the same request
-        # can both pass it before either completes. The money is taken
-        # either way, so record it and hand it to the admin to refund --
-        # the request itself stays with the payment that got there first.
-        if not subscriptions.apply_payment(user_id, charge_id, stars=payment.total_amount, days=0, source=source):
-            return
-        await message.answer(
-            "This book request was already paid, so this second payment will be refunded -- "
-            "the admin has been told. Use /paysupport if you have questions."
-        )
-        for admin_id in ADMIN_USER_IDS:
-            try:
-                await _send_to_admin(tg_bot, 
-                    chat_id=admin_id,
-                    text=(
-                        f"⚠️ Book request {request_id} (status '{record['status']}') was paid AGAIN "
-                        f"({payment.total_amount} Stars) by {record['who']} (id {user_id}).\n\n"
-                        f"Refund it with: /refund {user_id} {charge_id}"
-                    ),
-                )
-            except TelegramAPIError:
-                logger.warning("Failed to notify admin %s of double payment on %s", admin_id, request_id)
-        return
-
-    if not already_marked:
-        book_requests.set_paid(request_id, charge_id=charge_id)
-    if not subscriptions.apply_payment(user_id, charge_id, stars=payment.total_amount, days=0, source=source):
-        logger.info("Ignoring duplicate successful_payment %s for book request %s", charge_id, request_id)
-        return
-
-    await message.answer("✅ Paid! The admin will deliver your book here shortly.")
-
-    for admin_id in ADMIN_USER_IDS:
-        try:
-            await _send_to_admin(tg_bot, 
-                chat_id=admin_id,
-                text=(
-                    f"💰 Book request {request_id} was just paid ({payment.total_amount} Stars) by "
-                    f"{record['who']} (id {record['user_id']}).\n\n{record['url']}\n\n"
-                    f"Deliver it with: /deliverbook {request_id}"
-                ),
-            )
-        except TelegramAPIError:
-            logger.warning("Failed to notify admin %s of paid book request %s", admin_id, request_id)
 
 
 @router.callback_query(F.data.startswith("bookreq:accept:"))
@@ -377,21 +174,28 @@ async def handle_book_accept(callback: CallbackQuery):
         await callback.message.answer(f"This request is '{record['status']}', not awaiting payment.")
         return
 
+    # Bought in the sales bot; the admin delivers it here once it's paid
+    # (/deliverbook takes a quoted request too).
+    await callback.message.answer(
+        f"To buy this book (${record['price_usd']:.2f}), open {SALES_BOT} and give it this request id:\n\n"
+        f"{request_id}\n\nOnce it's paid, the admin delivers the book here.",
+        reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
+    )
+
     from bot_instance import bot as tg_bot
 
-    try:
-        await tg_bot.send_invoice(
-            chat_id=callback.from_user.id,
-            title="Requested book",
-            description=record["url"][:255],
-            payload=f"bookreq_{request_id}",
-            currency="XTR",
-            prices=[LabeledPrice(label="Requested book", amount=record["stars"])],
-            provider_token="",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send book-request Stars invoice for %s", request_id)
-        await callback.message.answer("Couldn't start the payment right now. Please try again in a moment.")
+    for admin_id in ADMIN_USER_IDS:
+        try:
+            await _send_to_admin(tg_bot,
+                chat_id=admin_id,
+                text=(
+                    f"🛒 {record['who']} (id {record['user_id']}) accepted the ${record['price_usd']:.2f} quote for "
+                    f"book request {request_id} and was sent to {SALES_BOT} to pay.\n\n"
+                    f"Once it's paid, deliver it with: /deliverbook {request_id}"
+                ),
+            )
+        except TelegramAPIError:
+            logger.warning("Failed to notify admin %s of accepted book request %s", admin_id, request_id)
 
 
 @router.callback_query(F.data.startswith("bookreq:decline:"))
@@ -422,55 +226,13 @@ async def handle_book_decline(callback: CallbackQuery):
 
 
 @router.callback_query(F.data == "plan:contact_admin")
-async def handle_contact_admin_prompt(callback: CallbackQuery, state: FSMContext):
+async def handle_contact_admin_prompt(callback: CallbackQuery):
+    """"Pay another way" in an old My Plan message: every purchase goes through the sales bot now."""
     await callback.answer()
-    if not ADMIN_USER_IDS:
-        await callback.message.answer("This bot doesn't have an admin contact configured yet -- please try Stars again later.")
-        return
-    await state.set_state(CustomerStates.awaiting_contact_admin_message)
     await callback.message.answer(
-        "Type a message describing how you'd like to pay (e.g. bank transfer, another app) and the admin "
-        "will get back to you here.",
-        reply_markup=cancel_kb(),
+        f"All plans are sold in {SALES_BOT} -- tap below to buy or upgrade.",
+        reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
     )
-
-
-@router.message(Command("cancel"), CustomerStates.awaiting_contact_admin_message)
-async def handle_contact_admin_cancel(message: Message, state: FSMContext):
-    await state.clear()
-    await message.answer("Cancelled.")
-
-
-@router.message(CustomerStates.awaiting_contact_admin_message)
-async def handle_contact_admin_send(message: Message, state: FSMContext):
-    await state.clear()
-    text = (message.text or "").strip()
-    if not text:
-        await message.answer("Empty message -- not sent.")
-        return
-
-    from bot_instance import bot as tg_bot
-
-    user = message.from_user
-    who = f"@{user.username}" if getattr(user, "username", None) else f"id {user.id}"
-    sent_to_any = False
-    for admin_id in ADMIN_USER_IDS:
-        try:
-            await _send_to_admin(tg_bot, 
-                chat_id=admin_id,
-                text=(
-                    f"💳 Payment request from {who} (id {user.id}):\n\n{text}\n\n"
-                    f"Reply with: /replyuser {user.id} <your message>"
-                ),
-            )
-            sent_to_any = True
-        except TelegramAPIError:
-            logger.warning("Failed to forward contact-admin message to admin %s", admin_id)
-
-    if sent_to_any:
-        await message.answer("Sent to the admin -- they'll message you here directly.")
-    else:
-        await message.answer("Couldn't reach the admin right now -- please try Stars instead, or try again later.")
 
 
 async def _prompt_feedback(answer_fn, state: FSMContext):
@@ -593,17 +355,19 @@ async def handle_support_send(message: Message, state: FSMContext):
 
 TERMS_TEXT = (
     "📄 Terms of Service\n\n"
-    "1. Premium is a digital subscription to this bot's features for the period you buy. It isn't "
-    "renewed automatically -- you buy each period yourself.\n"
-    "2. Payments are made in Telegram Stars through Telegram. This bot never sees your card or "
-    "payment details.\n"
+    "1. A plan (Basic, Pro or Max) is a digital subscription to this bot's features for the period "
+    "you buy, with the daily and monthly limits of that plan. It isn't renewed automatically -- you "
+    "buy each period yourself. Use is subject to fair use: very heavy use may be answered by a "
+    "lighter AI model until the month ends.\n"
+    f"2. Plans and requested books are bought only through @{SALES_BOT_USERNAME}. This bot takes no "
+    "payments and never sees your payment details.\n"
     "3. This bot is an AI study aid for medical students. Its summaries, quizzes, answers and "
     "calculators can be wrong, and they are NOT medical advice -- never use them to diagnose or "
     "treat a patient; check against authoritative sources and your supervisors.\n"
     "4. 📚 Requested Books are priced individually and delivered by the admin after payment.\n"
     "5. Refunds: if something went wrong with a purchase, ask through /paysupport within a "
-    "reasonable time (ideally within 14 days). Refunds are given at the admin's discretion and are "
-    "returned as Stars to your Telegram account; refunded Premium time is removed.\n"
+    "reasonable time (ideally within 14 days). Refunds are given at the admin's discretion; refunded "
+    "plan time is removed.\n"
     "6. Access may be suspended for abuse of the service.\n\n"
     "Questions about a payment? Use /paysupport."
 )
@@ -629,7 +393,7 @@ async def cmd_pay_support(message: Message, state: FSMContext):
     await message.answer(
         "💳 Payment support\n\n"
         "Describe the problem with your payment in one message -- what you bought, roughly when, and "
-        "what went wrong (e.g. paid but Premium didn't activate, charged twice, want a refund). "
+        "what went wrong (e.g. paid but your plan didn't activate, charged twice, want a refund). "
         "The admin will read it and reply to you here.\n\n"
         "Refund rules are in /terms.",
         reply_markup=cancel_kb(),

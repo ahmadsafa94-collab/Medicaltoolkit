@@ -236,31 +236,76 @@ FREE_DAILY_BOOK_PROCESSING = 0
 # a book, so nobody loses a book they already uploaded.
 FREE_SHELF_BOOKS = 0  # guests can't upload (books already on a shelf stay)
 
-# Telegram Stars pricing (currency code "XTR" in sendInvoice), in the order
-# the plans are offered in ⭐ My Plan. 1 Star was roughly $0.016 to purchase
-# as of Sept 2026, so these land near $5.60 / $12 / $24 / $40.
-#
-# "payload" is what Telegram echoes back to us on successful_payment, and it
-# is the ONLY thing that tells us how many days to grant -- so once a plan
-# has been sold under a payload, that string must never change or be reused
-# for a different duration. The 1-month and 1-year payloads deliberately
-# keep their original "premium_month"/"premium_year" spelling from when
-# those were the only two plans: an invoice opened before a deploy can be
-# paid after it, and a renamed payload would land such a payment in
-# handle_successful_payment's "unrecognized" branch -- charging the user
-# and granting them nothing.
-PREMIUM_PLANS = [
-    {"payload": "premium_month", "label": "1 month", "days": 30, "stars": 350},
-    {"payload": "premium_3month", "label": "3 months", "days": 90, "stars": 750},
-    {"payload": "premium_6month", "label": "6 months", "days": 180, "stars": 1500},
-    {"payload": "premium_year", "label": "1 year", "days": 365, "stars": 2500},
-]
+# Where every purchase happens: plans and 📚 Requested Books are bought
+# through this bot only (no payments are taken inside this bot). Shown on
+# every "get an account / upgrade" button and limit message. No leading "@".
+SALES_BOT_USERNAME = os.environ.get("SALES_BOT_USERNAME", "MedicAccounts_bot").lstrip("@").strip()
+SALES_BOT_NAME = "Medic SalesBot"
 
-# Same $0.016/Star rate as above (1 / 0.016 = 62.5), used by book_requests.py
-# to convert an admin's USD quote for a 📚 Requested Book into a Stars
-# invoice amount -- the one other place in the bot where a price is set ad
-# hoc in dollars rather than being one of the two fixed Premium prices.
-USD_TO_STARS_RATE = 62.5
+# --- Subscription tiers -------------------------------------------------
+# Every account (and every Premium grant) is on one of these tiers. What a
+# tier allows:
+#   daily        per-UTC-day caps (None = no cap). "interactions" are drug
+#                interaction checks; "questions" covers Ask, Drug LookUp,
+#                Lexicomp, Explain and flashcards-from-selection.
+#   monthly      per-calendar-month (UTC) caps: "books" = book uploads and
+#                chapter divisions.
+#   shelf_books  books kept on the shelf at once (None = unlimited)
+#   multi_book   asking several books in one question
+#   lexicomp     the Lexicomp tab
+#   export       PDF / Anki exports
+#   devices      devices signed in at once (the Telegram account counts as
+#                one); signing in on one more signs the oldest out
+#   monthly_budget_usd
+#                hidden fair-use budget of AI spend per calendar month. Past
+#                it, answers switch to BUDGET_FALLBACK_MODEL (about a fifth
+#                of the cost) until the month ends -- nothing stops working.
+#   prices_usd   what the plan sells for, by days (shown to customers; the
+#                sale itself happens in the sales bot above)
+TIERS = {
+    "basic": {
+        "label": "Basic",
+        "daily": {"questions": 20, "summaries": 3, "quizzes": 3, "flashcards": 3, "interactions": 5},
+        "monthly": {"books": 3},
+        "shelf_books": 5,
+        "multi_book": False,
+        "lexicomp": False,
+        "export": False,
+        "devices": 1,
+        "monthly_budget_usd": 2.0,
+        "prices_usd": {90: 9, 180: 16, 365: 29},
+    },
+    "pro": {
+        "label": "Pro",
+        "daily": {"questions": 60, "summaries": 15, "quizzes": 15, "flashcards": 15, "interactions": None},
+        "monthly": {"books": 15},
+        "shelf_books": 30,
+        "multi_book": True,
+        "lexicomp": True,
+        "export": True,
+        "devices": 2,
+        "monthly_budget_usd": 4.0,
+        "prices_usd": {90: 19, 180: 34, 365: 59},
+    },
+    "max": {
+        "label": "Max",
+        "daily": {"questions": 150, "summaries": 40, "quizzes": 40, "flashcards": 40, "interactions": None},
+        "monthly": {"books": 50},
+        "shelf_books": None,
+        "multi_book": True,
+        "lexicomp": True,
+        "export": True,
+        "devices": 3,
+        "monthly_budget_usd": 9.0,
+        "prices_usd": {90: 39, 180: 69, 365: 119},
+    },
+}
+TIER_ORDER = ("basic", "pro", "max")
+# Accounts and Premium grants made before tiers existed are on this tier,
+# so nobody loses a feature they already had.
+DEFAULT_TIER = "pro"
+# What answers switch to once a user is past their tier's monthly budget.
+BUDGET_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
 
 # Both sides of a referral get this many bonus days of Premium once the
 # REFERRED user completes their first successful Stars payment.
@@ -271,6 +316,11 @@ REFERRAL_BONUS_DAYS = 30
 # Update these if Anthropic/Voyage change their published rates.
 CLAUDE_INPUT_PRICE_PER_MILLION_USD = 2.0
 CLAUDE_OUTPUT_PRICE_PER_MILLION_USD = 10.0
+# Per-model prices (input, output) by model-name prefix; a model not listed
+# uses the two values above.
+CLAUDE_MODEL_PRICES_USD = {
+    "claude-haiku-4-5": (1.0, 5.0),
+}
 VOYAGE_PRICE_PER_MILLION_USD = 0.12         # voyage-context-4
 VOYAGE_RERANK_PRICE_PER_MILLION_USD = 0.05  # rerank-2.5
 

@@ -1058,3 +1058,17 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .acc-pw-find summary .ic { width: 16px; height: 16px; }
 .acc-pw-find .drug-input { flex: 1; width: auto; }
 #acc-pw-result { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* Plans (Basic / Pro / Max): the table buyers compare, and the profile's usage card */
+.plan-table { display: grid; gap: 8px; margin-top: 10px; }
+.plan-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 8px 12px; background: var(--bg); }
+.plan-card.is-current { border-color: var(--ok, #2fb36d); }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-prices { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; margin: 4px 0; }
+.plan-card ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.plan-card li { margin: 1px 0; }
+.access-row.is-full b { color: #c0392b; }
+.acc-cost-line.is-over { color: #c0392b; }
+.tier-tag { display: block; margin-top: 2px; }
+.acc-tier-row { margin-top: 8px; }
+#acc-budget { font-size: 13px; margin-top: 6px; }
