@@ -3445,6 +3445,33 @@ async def admin_account_create(request: Request):
     return JSONResponse({"username": name, "password": password})
 
 
+async def shop_account_create(request: Request):
+    """The sales bot (@MedicAccounts_bot) registers an account a customer paid for. Not a user call: it carries the
+    shared key SHOP_API_KEY in X-Shop-Key. Without that variable set the endpoint is off (404)."""
+    import hmac
+
+    key = os.environ.get("SHOP_API_KEY", "").strip()
+    if not key:
+        raise ApiError(status_code=404, detail="Not found.")
+    if not hmac.compare_digest(request.headers.get("X-Shop-Key", "").encode(), key.encode()):
+        raise ApiError(status_code=403, detail="Wrong key.")
+    body = await _json_body(request)
+    if not body.get("password"):
+        raise ApiError(status_code=400, detail="A password is needed.")
+    note = _text(body, "note", 200)
+    try:
+        existing = accounts.account(accounts.clean_username(body.get("username")))
+    except accounts.AccountError:
+        existing = None
+    if existing and note and existing.get("note") == note:   # the same order sent again (a timed-out try): done
+        return JSONResponse({"username": accounts.clean_username(body.get("username")), "again": True})
+    name, password = await asyncio.to_thread(
+        _account_call, accounts.create_account, body.get("username"), str(body.get("password")),
+        note, body.get("email"), body.get("days"),
+    )
+    return JSONResponse({"username": name})
+
+
 async def admin_account_access(request: Request):
     """Extend, reset or remove the end date of an account's access."""
     _require_admin(request)
@@ -3564,6 +3591,7 @@ routes = [
     Route("/api/account/register", register_endpoint, methods=["POST"]),
     Route("/api/admin/accounts", admin_accounts_list, methods=["GET"]),
     Route("/api/admin/accounts", admin_account_create, methods=["POST"]),
+    Route("/api/shop/account", shop_account_create, methods=["POST"]),
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
