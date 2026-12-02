@@ -3649,8 +3649,29 @@ _WEBAPP_CSP = "; ".join([
 ])
 
 
+class WwwRedirectMiddleware:
+    """www.<domain> -> <domain>, same path: the site has one address (and one set of saved logins)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1").split(":")[0].lower()
+            if host.startswith("www."):
+                path = scope.get("raw_path") or scope.get("path", "/").encode()
+                query = scope.get("query_string") or b""
+                location = f"https://{host[4:]}{path.decode('latin-1')}" + (f"?{query.decode('latin-1')}" if query else "")
+                await RedirectResponse(location, status_code=301)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 app = Starlette(
     routes=routes,
     exception_handlers={HTTPException: _api_error_handler},
-    middleware=[Middleware(AccountLogMiddleware), Middleware(BodySizeLimitMiddleware), Middleware(NoCacheStaticMiddleware)],
+    middleware=[
+        Middleware(WwwRedirectMiddleware), Middleware(AccountLogMiddleware),
+        Middleware(BodySizeLimitMiddleware), Middleware(NoCacheStaticMiddleware),
+    ],
 )

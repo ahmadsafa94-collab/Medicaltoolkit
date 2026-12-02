@@ -23,6 +23,26 @@ OPENFDA_API_KEY = os.environ.get("OPENFDA_API_KEY", "").strip()
 # HTTPS URL; it will not open a plain http:// or localhost address.
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "")
 
+
+def web_origins() -> list[str]:
+    """
+    Every address the app is opened from: WEBAPP_URL's, Railway's own
+    domain (old Telegram links and buttons still point there), and any in
+    EXTRA_WEB_ORIGINS (comma-separated, e.g. "https://www.medicaltoolkit.app").
+    The book bucket accepts direct uploads from all of them.
+    """
+    from urllib.parse import urlsplit
+
+    out = []
+    if WEBAPP_URL:
+        u = urlsplit(WEBAPP_URL)
+        out.append(f"{u.scheme}://{u.netloc}")
+    railway = os.environ.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
+    if railway:
+        out.append(f"https://{railway}")
+    out += [o.strip().rstrip("/") for o in os.environ.get("EXTRA_WEB_ORIGINS", "").split(",") if o.strip()]
+    return list(dict.fromkeys(out))
+
 # Port the merged bot+webapp process listens on. Hosting platforms that
 # assign a dynamic port (Heroku, Render, etc.) set $PORT themselves.
 PORT = int(os.environ.get("PORT", 8000))

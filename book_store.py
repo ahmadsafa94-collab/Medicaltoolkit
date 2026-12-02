@@ -470,11 +470,11 @@ def start_background_sync() -> None:
         try:
             from urllib.parse import urlsplit
 
-            from config import WEBAPP_URL
+            from config import web_origins
 
-            if WEBAPP_URL:
-                u = urlsplit(WEBAPP_URL)
-                configure_cors([f"{u.scheme}://{u.netloc}"])
+            origins = web_origins()
+            if origins:
+                configure_cors(origins)
             sync_existing(all_book_paths())
             logger.info("Book store: %s", status())
         except Exception:
