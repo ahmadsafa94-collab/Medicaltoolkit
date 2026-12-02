@@ -179,6 +179,12 @@ function syncTabBar(activeId) {
 }
 
 function goBack() {
+  if (viewStack.length <= 1) {
+    // Opened straight on an inner screen (a link): back means the shelf.
+    const current = document.querySelector("section.view:not([hidden])");
+    if (current && !ROOT_VIEWS.includes(current.id)) showView("view-shelf");
+    return;
+  }
   if (viewStack.length > 1) {
     if (viewStack[viewStack.length - 1] === "view-web") webClose();
     viewStack.pop();
@@ -186,6 +192,24 @@ function goBack() {
     showView(prev, { pushHistory: false });
     if (prev === "view-shelf") setShelfTab(shelfTab);
   }
+}
+
+// A visible Back button on every screen reached from a tab (Telegram's own
+// header button is easy to miss, and the website has none).
+const NO_BACK_VIEWS = ["view-upload"];   // an upload in progress finishes by itself
+function addBackButtons() {
+  document.querySelectorAll("section.view").forEach((view) => {
+    if (ROOT_VIEWS.includes(view.id) || NO_BACK_VIEWS.includes(view.id)) return;
+    const bar = view.querySelector("header.topbar");
+    if (!bar || bar.querySelector(".app-back")) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "app-back";
+    btn.setAttribute("aria-label", "Back");
+    btn.innerHTML = `${ic("chevron-left")}<span>Back</span>`;
+    btn.addEventListener("click", () => goBack());
+    bar.prepend(btn);
+  });
 }
 
 function updateBackButton() {
@@ -4790,6 +4814,7 @@ function wireAskTab() {
       return;
     }
   }
+  addBackButtons();
   wireDrugsTab();
   wireAskTab();
   wireWebSources();
@@ -5870,13 +5895,17 @@ document.getElementById("account-specialty").addEventListener("change", async (e
 
 function renderAccountUI() {
   if (!me) return;
-  const btn = document.getElementById("btn-account");
-  if (me.can_register) btn.innerHTML = `${ic("user-check")} <span>Create account</span>`;
-  else if (me.tier === "guest") btn.innerHTML = `${ic("log-in")} <span>Log in</span>`;
-  else if (me.is_admin) btn.innerHTML = `${ic("shield-check")} <span>Admin</span>`;
-  else if (me.username) btn.innerHTML = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
-  else btn.innerHTML = `${ic("user-check")} <span>Premium</span>`;
-  btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired" || !!me.can_register);
+  // The profile button is on every tab (Shelf, Ask, Drugs, Users): all kept the same.
+  let html;
+  if (me.can_register) html = `${ic("user-check")} <span>Create account</span>`;
+  else if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
+  else if (me.is_admin) html = `${ic("shield-check")} <span>Admin</span>`;
+  else if (me.username) html = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
+  else html = `${ic("user-check")} <span>Premium</span>`;
+  document.querySelectorAll("[data-account]").forEach((btn) => {
+    btn.innerHTML = html;
+    btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired" || !!me.can_register);
+  });
   document.getElementById("tab-users").hidden = !me.is_admin;  // User management: the admin's own tab
   const banner = document.getElementById("guest-banner");
   banner.hidden = me.tier !== "guest" && me.tier !== "expired";
@@ -5999,7 +6028,7 @@ async function doLogin() {
   }
 }
 
-document.getElementById("btn-account").addEventListener("click", () => openLoginSheet());
+document.querySelectorAll("[data-account]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
 document.querySelectorAll("[data-open-login]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
 document.getElementById("login-go").addEventListener("click", doLogin);
 document.getElementById("login-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doLogin(); } });

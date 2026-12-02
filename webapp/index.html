@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=56" />
-  <link rel="stylesheet" href="fonts.css?v=56" />
-  <link rel="stylesheet" href="themes.css?v=56" />
+  <link rel="stylesheet" href="style.css?v=57" />
+  <link rel="stylesheet" href="fonts.css?v=57" />
+  <link rel="stylesheet" href="themes.css?v=57" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=56"></script>
+  <script src="theme.js?v=57"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=56"></script>
+  <script src="splash.js?v=57"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -42,7 +42,7 @@
       <h1><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Book Shelf</h1>
       <div class="topbar-actions">
         <button id="btn-bookmarks" class="link-btn icon-only" title="Bookmarks" aria-label="Bookmarks"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg></button>
-        <button id="btn-account" class="link-btn account-btn"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button>
+        <button id="btn-account" class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button>
       </div>
     </header>
     <div class="subtabs shelf-tabs">
@@ -80,7 +80,7 @@
 
   <!-- ============ DRUGS (root, second tab) ============ -->
   <section id="view-drugs" class="view" hidden>
-    <header class="topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg> Drugs Info</h1></header>
+    <header class="topbar shelf-topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg> Drugs Info</h1><div class="topbar-actions"><button class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button></div></header>
 
     <div class="subtabs">
       <button class="subtab is-active" data-drugtab="interactions"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left-right"/></svg> Interactions</button>
@@ -201,7 +201,7 @@
 
   <!-- ============ ASK (root, third tab): several books at once ============ -->
   <section id="view-ask" class="view" hidden>
-    <header class="topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg> Ask your books</h1></header>
+    <header class="topbar shelf-topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg> Ask your books</h1><div class="topbar-actions"><button class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button></div></header>
 
     <!-- Page 1: choose resources (opened from the chat page's button) -->
     <div id="ask-pick" hidden>
@@ -610,7 +610,7 @@
 
   <!-- ============ ACCOUNTS (admin) ============ -->
   <section id="view-accounts" class="view" hidden>
-    <header class="topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> User management</h1></header>
+    <header class="topbar shelf-topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Users</h1><div class="topbar-actions"><button class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button></div></header>
     <div id="acc-list-pane">
       <div class="panel">
         <p><strong>Add a user</strong></p>
@@ -685,6 +685,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=56"></script>
+  <script src="app.js?v=57"></script>
 </body>
 </html>
