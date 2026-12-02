@@ -3430,9 +3430,16 @@ async def shop_account_create(request: Request):
     body = await _json_body(request)
     if not body.get("password"):
         raise ApiError(status_code=400, detail="A password is needed.")
+    note = _text(body, "note", 200)
+    try:
+        existing = accounts.account(accounts.clean_username(body.get("username")))
+    except accounts.AccountError:
+        existing = None
+    if existing and note and existing.get("note") == note:   # the same order sent again (a timed-out try): done
+        return JSONResponse({"username": accounts.clean_username(body.get("username")), "again": True})
     name, password = await asyncio.to_thread(
         _account_call, accounts.create_account, body.get("username"), str(body.get("password")),
-        _text(body, "note", 200), body.get("email"), body.get("days"),
+        note, body.get("email"), body.get("days"),
     )
     return JSONResponse({"username": name})
 
