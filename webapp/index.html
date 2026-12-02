@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=59" />
+  <link rel="stylesheet" href="style.css?v=60" />
   <link rel="stylesheet" href="fonts.css?v=58" />
   <link rel="stylesheet" href="themes.css?v=58" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -85,7 +85,6 @@
     <div class="subtabs">
       <button class="subtab is-active" data-drugtab="interactions"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left-right"/></svg> Interactions</button>
       <button class="subtab" data-drugtab="lookup"><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg> Drug LookUp</button>
-      <button class="subtab" data-drugtab="lexi" hidden><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg> Lexicomp</button>
       <button class="subtab" data-drugtab="web" hidden><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg> Websites</button>
     </div>
 
@@ -171,32 +170,6 @@
       </div>
     </div>
 
-    <!-- ---- Lexicomp / Lexidrug (read off the cloud phone) ---- -->
-    <div id="drugs-pane-lexi" class="drugs-pane" hidden>
-      <div class="panel">
-        <p class="muted">
-          Pick a drug, then ask about it. The monograph is opened in the Lexidrug app on our
-          cloud phone and read from there, so the first question on a new drug can take up to a
-          minute. Follow-ups are quick.
-        </p>
-        <p id="lexi-offline" class="muted" hidden>Lexicomp isn't connected right now.</p>
-        <div class="name-editor drug-add-row">
-          <input id="lexi-drug-input" type="text" placeholder="Drug name, e.g. vancomycin"
-                 autocomplete="off" enterkeyhint="done" />
-          <button id="lexi-drug-set" class="btn">Open</button>
-        </div>
-        <p id="lexi-current" class="muted" hidden></p>
-      </div>
-      <div id="lexi-thread" class="qa-thread"></div>
-      <div class="panel" id="lexi-ask-panel" hidden>
-        <textarea id="lexi-question" rows="3"
-                  placeholder="e.g. Dose adjustment for CrCl 30?"></textarea>
-        <div class="flash-review-row" style="margin-top:10px;">
-          <button id="lexi-ask" class="btn">Ask</button>
-          <button id="lexi-reset" class="btn secondary">New drug</button>
-        </div>
-      </div>
-    </div>
   </section>
 
   <!-- ============ ASK (root, third tab): several books at once ============ -->
@@ -721,6 +694,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=59"></script>
+  <script src="app.js?v=60"></script>
 </body>
 </html>

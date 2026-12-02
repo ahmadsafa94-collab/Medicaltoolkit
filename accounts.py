@@ -669,7 +669,6 @@ AI_ENDPOINTS = [
     (re.compile(r"^/api/books/:id/(ask|qa)"), "Ask a book"),
     (re.compile(r"^/api/drugs/ask$"), "Drug LookUp"),
     (re.compile(r"^/api/drugs/interactions$"), "Interactions"),
-    (re.compile(r"^/api/lexidrug/ask$"), "Lexicomp"),
     (re.compile(r"^/api/books/:id/explain$"), "Explain"),
     (re.compile(r"^/api/books/:id/summar"), "Summaries"),
     (re.compile(r"^/api/books/:id/quiz"), "Quizzes"),

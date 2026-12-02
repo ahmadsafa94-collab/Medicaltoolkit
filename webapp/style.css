@@ -552,7 +552,7 @@ body.has-tabbar { padding-bottom: 60px; }
 
 .qa-thread:empty { display: none; }
 
-#lookup-thread .qa-msg, #lexi-thread .qa-msg, #ask-thread .qa-msg { white-space: pre-wrap; }
+#lookup-thread .qa-msg, #ask-thread .qa-msg { white-space: pre-wrap; }
 #interaction-result .qa-msg { white-space: pre-wrap; max-width: 100%; }
 
 
@@ -610,7 +610,7 @@ body.has-tabbar { padding-bottom: 60px; }
 .rich .gap { min-height: 0.6em; }
 .rich .cite-marker { unicode-bidi: isolate; cursor: pointer; }
 .rich strong { font-weight: 700; }
-#ask-thread .qa-msg.a, #lookup-thread .qa-msg.a, #lexi-thread .qa-msg.a, #qa-log .qa-msg.a, #interaction-result .qa-msg { white-space: normal; }
+#ask-thread .qa-msg.a, #lookup-thread .qa-msg.a, #qa-log .qa-msg.a, #interaction-result .qa-msg { white-space: normal; }
 .qa-msg.q { unicode-bidi: plaintext; text-align: start; }
 .quiz-question, .quiz-option, .flash-front, .flash-back { unicode-bidi: plaintext; text-align: start; }
 .qa-sources .src-line { cursor: pointer; }

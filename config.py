@@ -247,12 +247,11 @@ SALES_BOT_NAME = "Medic SalesBot"
 # tier allows:
 #   daily        per-UTC-day caps (None = no cap). "interactions" are drug
 #                interaction checks; "questions" covers Ask, Drug LookUp,
-#                Lexicomp, Explain and flashcards-from-selection.
+#                Explain and flashcards-from-selection.
 #   monthly      per-calendar-month (UTC) caps: "books" = book uploads and
 #                chapter divisions.
 #   shelf_books  books kept on the shelf at once (None = unlimited)
 #   multi_book   asking several books in one question
-#   lexicomp     the Lexicomp tab
 #   export       PDF / Anki exports
 #   devices      devices signed in at once (the Telegram account counts as
 #                one); signing in on one more signs the oldest out. 1 on
@@ -271,7 +270,6 @@ TIERS = {
         "monthly": {"books": 3},
         "shelf_books": 5,
         "multi_book": False,
-        "lexicomp": False,
         "export": False,
         "devices": 1,
         "monthly_budget_usd": 2.0,
@@ -283,7 +281,6 @@ TIERS = {
         "monthly": {"books": 15},
         "shelf_books": 30,
         "multi_book": True,
-        "lexicomp": True,
         "export": True,
         "devices": 1,
         "monthly_budget_usd": 4.0,
@@ -295,7 +292,6 @@ TIERS = {
         "monthly": {"books": 50},
         "shelf_books": None,
         "multi_book": True,
-        "lexicomp": True,
         "export": True,
         "devices": 1,
         "monthly_budget_usd": 9.0,
@@ -332,24 +328,3 @@ MAX_RECENT_ERRORS = 50
 MAX_RECENT_REPORTS = 100
 
 
-# --- Lexicomp / Lexidrug via a VMOS Cloud phone -------------------------
-# The 📘 Lexicomp tab reads monographs off the Lexidrug app installed on a
-# VMOS Cloud phone (see lexidrug.py / vmos_client.py). Keys come from the
-# VMOS console: Developer -> API. The pad code is the phone's instance id
-# (e.g. AC32010601132). Leave the keys blank and the tab says it's offline.
-VMOS_ACCESS_KEY = os.environ.get("VMOS_ACCESS_KEY", "").strip()
-VMOS_SECRET_KEY = os.environ.get("VMOS_SECRET_KEY", "").strip()
-VMOS_PAD_CODE = os.environ.get("VMOS_PAD_CODE", "").strip()
-VMOS_API_BASE = os.environ.get("VMOS_API_BASE", "https://api.vmoscloud.com").strip()
-VMOS_CMD_MODE = os.environ.get("VMOS_CMD_MODE", "auto").strip().lower()  # auto | sync | async
-
-# Android package of the Lexidrug app on the phone. Find it with /lexitest
-# packages (lists installed packages matching "lexi").
-LEXIDRUG_PACKAGE = os.environ.get("LEXIDRUG_PACKAGE", "com.lexi.android.core").strip()
-# Optional resource-id (or its suffix, e.g. "search_src_text") of the app's
-# search box. Blank = use the first text field / "Search" element on screen.
-LEXIDRUG_SEARCH_ID = os.environ.get("LEXIDRUG_SEARCH_ID", "").strip()
-LEXIDRUG_LAUNCH_WAIT_SECONDS = float(os.environ.get("LEXIDRUG_LAUNCH_WAIT_SECONDS", "4"))
-LEXIDRUG_RESULT_WAIT_SECONDS = float(os.environ.get("LEXIDRUG_RESULT_WAIT_SECONDS", "2.5"))
-LEXIDRUG_MAX_SCROLLS = int(os.environ.get("LEXIDRUG_MAX_SCROLLS", "30"))
-LEXIDRUG_CACHE_TTL_SECONDS = int(os.environ.get("LEXIDRUG_CACHE_TTL_DAYS", "14")) * 86400

@@ -877,9 +877,9 @@ const APP_VERSION = (() => {
 // Something the user would lose on a reload: an upload or a question in
 // flight, or text typed into a question box.
 function userIsBusy() {
-  if (uploadsInFlight > 0 || askBusy || drugsBusy || (typeof lexiBusy !== "undefined" && lexiBusy)) return true;
+  if (uploadsInFlight > 0 || askBusy || drugsBusy) return true;
   if (!document.getElementById("view-web").hidden) return true;  // a reload would drop the live browser
-  return ["ask-question", "lookup-question", "lexi-question", "web-live"].some((id) => {
+  return ["ask-question", "lookup-question", "web-live"].some((id) => {
     const el = document.getElementById(id);
     return el && el.value.trim();
   });
@@ -3140,9 +3140,7 @@ function drugsTab(name) {
   });
   document.getElementById("drugs-pane-interactions").hidden = name !== "interactions";
   document.getElementById("drugs-pane-lookup").hidden = name !== "lookup";
-  document.getElementById("drugs-pane-lexi").hidden = name !== "lexi";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
-  if (name === "lexi") checkLexiStatus();
   if (name === "web") loadWebSites();
 }
 
@@ -3565,134 +3563,6 @@ async function askLookup() {
   }
 }
 
-// --- Lexicomp / Lexidrug (read off the cloud phone) -------------------
-//
-// Same thread shape as Drug LookUp, but the source document is the
-// Lexidrug monograph the server reads off the VMOS cloud phone rather than
-// an FDA label. Opening a drug is its own step because it is the slow one
-// (the phone has to search, open and scroll the monograph); the server
-// caches the result, so every question after that is a normal Claude call.
-// There is no autocomplete or "did you mean" here: the app's own search is
-// the authority on names, and the server reports back the title Lexidrug
-// actually opened so a wrong match is visible before anyone asks.
-
-let lexiDrug = null;
-let lexiThread = [];
-let lexiBusy = false;
-let lexiStatusChecked = false;
-
-async function checkLexiStatus() {
-  if (lexiStatusChecked) return;
-  lexiStatusChecked = true;
-  try {
-    const { enabled } = await api("/api/lexidrug/status");
-    document.getElementById("lexi-offline").hidden = !!enabled;
-  } catch (_) {
-    lexiStatusChecked = false; // try again next time the tab is opened
-  }
-}
-
-function renderLexiState() {
-  const label = document.getElementById("lexi-current");
-  if (lexiDrug) {
-    label.hidden = false;
-    label.textContent = `Lexidrug monograph: ${lexiDrug}`;
-  } else {
-    label.hidden = true;
-  }
-  document.getElementById("lexi-ask-panel").hidden = !lexiDrug;
-  const box = document.getElementById("lexi-thread");
-  box.innerHTML = lexiThread
-    .map((t) => `<div class="qa-msg q" dir="auto">${escapeHtml(t.q)}</div><div class="qa-msg a">${richText(t.a)}</div>`)
-    .join("");
-  box.scrollTop = box.scrollHeight;
-}
-
-async function openLexiDrug(name) {
-  const clean = (name || "").trim();
-  if (!clean || lexiBusy) return;
-  const input = document.getElementById("lexi-drug-input");
-  const setBtn = document.getElementById("lexi-drug-set");
-  const label = document.getElementById("lexi-current");
-  lexiBusy = true;
-  input.disabled = true;
-  setBtn.disabled = true;
-  label.hidden = false;
-  label.textContent = `Opening "${clean}" in Lexidrug on the cloud phone…`;
-  try {
-    const { drug } = await api("/api/lexidrug/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drug: clean }),
-    });
-    if (!lexiDrug || drug.toLowerCase() !== lexiDrug.toLowerCase()) lexiThread = [];
-    lexiDrug = drug;
-    input.value = clean;
-  } catch (e) {
-    alertMsg(e.message);
-  } finally {
-    input.disabled = false;
-    setBtn.disabled = false;
-    lexiBusy = false;
-    renderLexiState();
-  }
-}
-
-async function askLexi() {
-  if (lexiBusy) return;
-  const input = document.getElementById("lexi-question");
-  const question = input.value.trim();
-  if (!lexiDrug) return alertMsg("Open a drug first.");
-  if (!question) return;
-
-  lexiBusy = true;
-  const askBtn = document.getElementById("lexi-ask");
-  askBtn.disabled = true;
-  const thread = lexiThread;
-  const turn = { q: question, a: "…reading the Lexidrug monograph…" };
-  const history = thread.map((t) => ({ question: t.q, answer: t.a }));
-  thread.push(turn);
-  input.value = "";
-  renderLexiState();
-  try {
-    const { answer } = await api("/api/lexidrug/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drug: lexiDrug, question, history }),
-    });
-    turn.a = answer;
-  } catch (e) {
-    const i = thread.indexOf(turn);
-    if (i >= 0) thread.splice(i, 1); // never replay an error as history
-    if (thread === lexiThread && !input.value) input.value = question;
-    alertMsg(e.message);
-  } finally {
-    lexiBusy = false;
-    askBtn.disabled = false;
-    renderLexiState();
-  }
-}
-
-function wireLexiPane() {
-  document.getElementById("lexi-drug-set").addEventListener("click", () =>
-    openLexiDrug(document.getElementById("lexi-drug-input").value)
-  );
-  document.getElementById("lexi-drug-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      openLexiDrug(e.target.value);
-    }
-  });
-  document.getElementById("lexi-ask").addEventListener("click", askLexi);
-  document.getElementById("lexi-reset").addEventListener("click", () => {
-    lexiDrug = null;
-    lexiThread = [];
-    document.getElementById("lexi-drug-input").value = "";
-    renderLexiState();
-  });
-  renderLexiState();
-}
-
 function wireDrugsTab() {
   document.querySelectorAll("#tabbar .tab").forEach((t) => {
     t.addEventListener("click", () => {
@@ -3810,14 +3680,6 @@ function wireDrugsTab() {
 
   renderInteractionChips();
   renderLookupState();
-  wireLexiPane();
-  // The Lexicomp tab only exists for users while the cloud phone is
-  // connected; otherwise it would be a tab that can only say "offline".
-  api("/api/lexidrug/status")
-    .then(({ enabled }) => {
-      document.querySelector('#view-drugs .subtab[data-drugtab="lexi"]').hidden = !enabled;
-    })
-    .catch(() => {});
 }
 
 
@@ -5884,7 +5746,7 @@ function planTableHtml() {
     .join("");
   return plans.map((p) => {
     const d = p.daily || {};
-    const extras = [p.multi_book && "ask several books at once", p.lexicomp && "Lexicomp", p.export && "PDF & Anki export"].filter(Boolean);
+    const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
     const lines = [
       `${capText(d.questions)} AI questions a day`,
       `${capText(d.summaries)} summaries, quizzes and flashcard sets a day`,
@@ -5911,7 +5773,7 @@ function planUsageHtml(plan) {
       `<b>${limit == null ? `${used} · no limit` : `${used} / ${limit}`}</b></div>`;
   });
   const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
-    .map(([f]) => ({ multi_book: "asking several books at once", lexicomp: "Lexicomp", export: "PDF & Anki export" }[f] || f));
+    .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
   return `<div class="access-card">${rows.join("")}</div>` +
     (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
 }

@@ -86,7 +86,6 @@ FEATURE_LABELS = {
 # Tier features that are on or off (config.TIERS), as customers read them.
 TIER_FEATURE_LABELS = {
     "multi_book": "Asking several books at once",
-    "lexicomp": "The Lexicomp tab",
     "export": "Exporting (PDF and Anki)",
 }
 
@@ -147,7 +146,7 @@ class QuotaExceeded(Exception):
 
 
 class FeatureNotInPlan(Exception):
-    """Raised when the user's tier doesn't include a feature (multi-book, Lexicomp, export)."""
+    """Raised when the user's tier doesn't include a feature (multi-book, export)."""
 
     def __init__(self, feature: str, tier: str | None):
         self.feature = feature
@@ -335,7 +334,7 @@ def is_premium(user_id: int) -> bool:
 
 
 def has_feature(user_id: int, feature: str) -> bool:
-    """A tier on/off feature (multi_book, lexicomp, export). The admin has all; guests none."""
+    """A tier on/off feature (multi_book, export). The admin has all; guests none."""
     tier = tier_of(user_id)
     if tier == "admin":
         return True

@@ -75,7 +75,6 @@ import drug_qa
 import interaction_ai
 import pubmed
 import web_sources
-import lexidrug
 import name_resolver
 from bot_instance import bot as tg_bot
 from chapter_flow import build_chapter_ai_kb
@@ -1853,7 +1852,7 @@ def has_full_access(user_id: int) -> bool:
 
 
 def _plan_only(endpoint, feature: str):
-    """The endpoint needs a tier feature (config.TIERS: multi_book, lexicomp, export): 403 with what to buy otherwise."""
+    """The endpoint needs a tier feature (config.TIERS: multi_book, export): 403 with what to buy otherwise."""
     async def guarded(request: Request):
         user = require_user(request)
         try:
@@ -2113,114 +2112,6 @@ async def drug_websites(request: Request):
         {"id": s["book_id"], "title": s["title"]} for s in web_sources.ask_sources()
     ]
     return JSONResponse({"sites": sites, "is_admin": subscriptions.is_admin(user["id"])})
-
-
-# ---------------------------------------------------------------------
-# Lexicomp / Lexidrug (read off the VMOS cloud phone -- see lexidrug.py)
-# ---------------------------------------------------------------------
-# Opening a drug is the slow step (the phone searches, opens and scrolls
-# the monograph), so it is its own endpoint with its own budget, kept under
-# the ~110s a proxy in front of us is assumed to wait. Asking then reads the
-# cached monograph and is an ordinary Claude call.
-
-_LEXI_OPEN_BUDGET_SECONDS = 100
-
-
-async def lexidrug_status(request: Request):
-    require_user(request)
-    return JSONResponse({"enabled": lexidrug.is_enabled()})
-
-
-async def _lexi_monograph(drug: str) -> dict:
-    try:
-        return await asyncio.wait_for(lexidrug.get_monograph(drug), timeout=_LEXI_OPEN_BUDGET_SECONDS)
-    except lexidrug.LexidrugError as e:
-        raise ApiError(status_code=502, detail=str(e))
-    except asyncio.TimeoutError:
-        raise ApiError(
-            status_code=504,
-            detail="The cloud phone took too long to open that monograph. Please try again -- "
-            "it is often quicker the second time.",
-        )
-    except Exception:
-        logger.exception("Lexidrug fetch failed unexpectedly for %r", drug)
-        raise ApiError(status_code=502, detail="Couldn't read Lexidrug on the cloud phone. Please try again shortly.")
-
-
-_LEXI_OPENS_PER_HOUR = 10
-_lexi_opens: dict[int, list[float]] = {}
-
-
-async def lexidrug_open(request: Request):
-    user = require_user(request)
-    body = await _json_body(request)
-    drug = _text(body, "drug", 200)
-    if not drug:
-        raise ApiError(status_code=400, detail="Type a drug name first.")
-    if len(drug) > 80:
-        raise ApiError(status_code=400, detail="That drug name is too long.")
-    # Opening an uncached drug drives the one cloud phone for up to 100 s,
-    # for everyone: limited per user (cached ones are free and instant).
-    if lexidrug._cache_get(drug) is None and not subscriptions.is_admin(user["id"]):
-        now = time.time()
-        recent = [t for t in _lexi_opens.get(user["id"], []) if now - t < 3600]
-        if len(recent) >= _LEXI_OPENS_PER_HOUR:
-            raise ApiError(status_code=429, detail="That's a lot of new drugs in an hour -- please try again a little later.")
-        _lexi_opens[user["id"]] = recent + [now]
-    entry = await _lexi_monograph(drug)
-    return JSONResponse({"drug": entry["title"], "fetched_at": entry["fetched_at"]})
-
-
-async def lexidrug_ask(request: Request):
-    user = require_user(request)
-    body = await _json_body(request)
-    drug = _text(body, "drug", 200)
-    question = _text(body, "question", 4000)
-    if not drug:
-        raise ApiError(status_code=400, detail="Which drug is the question about?")
-    if not question:
-        raise ApiError(status_code=400, detail="Question can't be empty.")
-
-    raw_history = body.get("history") or []
-    if not isinstance(raw_history, list):
-        raise ApiError(status_code=400, detail="Invalid history.")
-    history = []
-    for turn in raw_history[-lexidrug.MAX_HISTORY_TURNS:]:
-        if not isinstance(turn, dict) or not isinstance(turn.get("question"), str) or not isinstance(turn.get("answer"), str):
-            raise ApiError(status_code=400, detail="Invalid history entry.")
-        history.append({"question": turn["question"][:_HISTORY_Q_CHARS], "answer": turn["answer"][:_HISTORY_A_CHARS]})
-
-    if len(drug) > 80:
-        raise ApiError(status_code=400, detail="That drug name is too long.")
-    # Only from the cache: opening a drug is /open's job (rate-limited there).
-    entry = lexidrug._cache_get(drug)
-    if entry is None:
-        raise ApiError(status_code=409, detail="Open the drug first (tap Open), then ask.")
-
-    try:
-        with subscriptions.metered(user["id"], "questions"):
-            answer = await asyncio.wait_for(
-                asyncio.to_thread(
-                    lexidrug.answer_question,
-                    entry["title"],
-                    entry["text"],
-                    question,
-                    history,
-                    subscriptions.get_language(user["id"]),
-                ),
-                timeout=_DRUG_ANSWER_TIMEOUT_SECONDS,
-            )
-    except subscriptions.QuotaExceeded as e:
-        raise ApiError(status_code=402, detail=str(e))
-    except asyncio.TimeoutError:
-        raise ApiError(status_code=504, detail="That question took too long to answer. Please try again.")
-    except lexidrug.LexidrugError as e:
-        raise ApiError(status_code=502, detail=str(e))
-    except Exception:
-        logger.exception("Lexidrug Q&A failed for %r", drug)
-        raise ApiError(status_code=500, detail="Couldn't answer that just now (not counted). Please try again.")
-
-    return JSONResponse({"answer": answer, "drug": entry["title"]})
 
 
 # ---------------------------------------------------------------------------
@@ -3649,9 +3540,6 @@ routes = [
     Route("/api/uploads/appeal", upload_appeal, methods=["POST"]),
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
-    Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),
-    Route("/api/lexidrug/open", _plan_only(lexidrug_open, "lexicomp"), methods=["POST"]),
-    Route("/api/lexidrug/ask", _plan_only(lexidrug_ask, "lexicomp"), methods=["POST"]),
     # The website's front door: the app itself lives under /webapp/.
     Route("/", lambda request: RedirectResponse("/webapp/", status_code=302), methods=["GET"]),
     Mount("/webapp", app=StaticFiles(directory=_WEBAPP_DIR, html=True), name="webapp"),

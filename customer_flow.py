@@ -62,7 +62,7 @@ def _plans_text() -> str:
         d = info["daily"]
         prices = " · ".join(f"{days // 30} mo ${p}" if days < 365 else f"1 yr ${p}"
                             for days, p in sorted(info["prices_usd"].items()))
-        extras = [label for key, label in (("multi_book", "multi-book"), ("lexicomp", "Lexicomp"), ("export", "export"))
+        extras = [label for key, label in (("multi_book", "multi-book"), ("export", "export"))
                   if info.get(key)]
         lines.append(
             f"\n*{info['label']}* -- {prices}\n"
