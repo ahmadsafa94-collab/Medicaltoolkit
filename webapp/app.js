@@ -1769,7 +1769,15 @@ async function _renderReaderPage(pdf, num) {
   const wrapWidth = document.getElementById("reader-canvas-wrap").clientWidth || window.innerWidth;
   const containerWidth = Math.min(wrapWidth, document.documentElement.clientWidth || window.innerWidth) - 16;
   const baseViewport = page.getViewport({ scale: 1 });
-  const fitScale = Math.max(0.5, containerWidth / baseViewport.width);
+  let fitScale = Math.max(0.5, containerWidth / baseViewport.width);
+  if (readerFullscreen) {
+    // Full screen: the whole page fits the screen (width and height).
+    const cs = getComputedStyle(document.documentElement);
+    const inset = (name) => parseFloat(cs.getPropertyValue(name)) || 0;
+    const availH = window.innerHeight - 8 - inset("--tg-safe-area-inset-top") - inset("--tg-content-safe-area-inset-top")
+      - inset("--tg-safe-area-inset-bottom");
+    fitScale = Math.min(fitScale, Math.max(0.2, availH / baseViewport.height));
+  }
   const displayScale = fitScale * readerState.zoomFactor;
   // This is the CSS-pixel-sized viewport: used for the canvas's ON-SCREEN
   // size and for the text layer, which is positioned in CSS pixels.
@@ -1956,27 +1964,35 @@ function setReaderFullscreen(on) {
   document.body.classList.toggle("reader-fs", on);
   document.getElementById("reader-fs-bar").hidden = !on;
   readerClosePanels();
-  // True full screen where the platform allows it: Telegram (8.0+) hides its
-  // own header; a browser hides its address bar. Elsewhere the reader still
-  // fills the app's whole window.
-  try {
-    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
-      if (on) tg.requestFullscreen(); else tg.exitFullscreen();
-    } else if (!tg) {
-      if (on && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
-      if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
-    }
-  } catch (_) { /* not supported: the in-app full screen is enough */ }
-  readerLastWidth = -1;  // the page width changes: refit it
-  setTimeout(() => renderReaderPage(), 150);
+  // The app's own full screen: everything but the page goes away and the
+  // page is fitted to the whole screen. The system's full screen isn't used:
+  // Android puts up its own "drag from top to exit" notice over the page.
+  readerLastWidth = -1;  // the page size changes: refit it
+  if (on) showFsBar();
+  setTimeout(() => renderReaderPage(), 60);
+}
+
+// The floating bar fades after a moment so the page has the whole screen; a
+// tap on the page brings it back.
+let fsBarTimer = null;
+function showFsBar() {
+  const bar = document.getElementById("reader-fs-bar");
+  bar.classList.remove("is-faded");
+  clearTimeout(fsBarTimer);
+  fsBarTimer = setTimeout(() => bar.classList.add("is-faded"), 2800);
 }
 
 document.getElementById("reader-fullscreen").addEventListener("click", () => setReaderFullscreen(true));
 document.getElementById("reader-fs-exit").addEventListener("click", () => setReaderFullscreen(false));
 document.getElementById("reader-fs-prev").addEventListener("click", () => document.getElementById("reader-prev").click());
 document.getElementById("reader-fs-next").addEventListener("click", () => document.getElementById("reader-next").click());
-// Leaving the browser's full screen (Back / swipe) leaves the reader's too.
-document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && readerFullscreen && !tg) setReaderFullscreen(false); });
+document.getElementById("reader-canvas-wrap").addEventListener("click", (e) => {
+  if (!readerFullscreen || readerHlMode || e.target.closest("mark[data-hl]")) return;
+  const sel = window.getSelection();
+  if (sel && !sel.isCollapsed) return;
+  const bar = document.getElementById("reader-fs-bar");
+  if (bar.classList.contains("is-faded")) showFsBar(); else bar.classList.add("is-faded");
+});
 
 // Tapping the percentage snaps back to fit the page to the screen.
 document.getElementById("reader-zoom-label").addEventListener("click", () => {
@@ -2088,6 +2104,10 @@ readerCanvasWrap.addEventListener(
   (e) => {
     // Anything but a single finger (i.e. the start of a pinch) cancels the
     // swipe outright, so lifting out of a pinch can't register as one.
+    if (readerHlMode) {  // the highlighter has the finger: no page turning
+      swipeState = null;
+      return;
+    }
     if (e.touches.length !== 1) {
       swipeState = null;
       return;
@@ -5489,6 +5509,8 @@ function showSelBar(editId) {
   const bar = document.getElementById("reader-selbar");
   readerSelEdit = editId || null;
   bar.querySelector('[data-sel="delete"]').hidden = !editId;
+  // A tap on a highlight: copy, unhighlight or change its colour. New text: explain, flashcard, note too.
+  ["explain", "card", "note"].forEach((k) => { bar.querySelector(`[data-sel="${k}"]`).hidden = !!editId; });
   const h = editId && (readerState.highlights || []).find((x) => x.id === editId);
   bar.querySelectorAll(".selbar-color").forEach((b) => b.classList.toggle("is-current", !!h && b.dataset.color === h.color));
   bar.hidden = false;
@@ -5506,6 +5528,7 @@ document.addEventListener("selectionchange", () => {
   selTimer = setTimeout(() => {
     if (document.getElementById("view-reader").hidden) return;
     const sel = currentSelection();
+    if (sel && readerHlMode) return;  // the highlighter saves it on release
     if (sel) {
       readerSel = sel;
       showSelBar(null);
@@ -5516,15 +5539,19 @@ document.addEventListener("selectionchange", () => {
   }, 220);
 });
 
-// A tap on a highlight: change its colour, remove it, or use its text.
+// A tap on a highlight: copy it, unhighlight it, or change its colour.
+function openHighlightMenu(mark) {
+  const h = (readerState.highlights || []).find((x) => x.id === mark.dataset.hl);
+  if (!h) return;
+  window.getSelection().removeAllRanges();
+  readerSel = { page: h.page, text: h.text, anchor: h.anchor };
+  showSelBar(h.id);
+}
 document.getElementById("reader-text-layer").addEventListener("click", (e) => {
   const mark = e.target.closest("mark[data-hl]");
   const sel = window.getSelection();
   if (!mark || (sel && !sel.isCollapsed)) return;
-  const h = (readerState.highlights || []).find((x) => x.id === mark.dataset.hl);
-  if (!h) return;
-  readerSel = { page: h.page, text: h.text, anchor: h.anchor };
-  showSelBar(h.id);
+  openHighlightMenu(mark);
 });
 
 let toastTimer = null;
@@ -5549,7 +5576,8 @@ async function addHighlight(color) {
     window.getSelection().removeAllRanges();
     hideSelBar();
     applyReaderMarks();
-    readerToast("Highlighted");
+    if (color !== hlColor) rememberHlColor(color);
+    if (!readerHlMode) readerToast("Highlighted");
   } catch (e) {
     alertMsg(e.message);
   }
@@ -5566,7 +5594,7 @@ async function recolorHighlight(id, color) {
     if (i >= 0) readerState.highlights[i] = h;
     hideSelBar();
     applyReaderMarks();
-    renderHighlightsPanel();
+    rememberHlColor(color);
   } catch (e) {
     alertMsg(e.message);
   }
@@ -5581,7 +5609,7 @@ async function deleteHighlight(id) {
   readerState.highlights = readerState.highlights.filter((x) => x.id !== id);
   hideSelBar();
   applyReaderMarks();
-  renderHighlightsPanel();
+  readerToast("Unhighlighted");
 }
 
 function readerClosePanels(except) {
@@ -5687,6 +5715,15 @@ async function noteFromText(page, text) {
     if (!btn || !sel) return;
     const what = btn.dataset.sel;
     if (what === "delete" && readerSelEdit) return deleteHighlight(readerSelEdit);
+    if (what === "copy") {
+      const text = sel.text;
+      window.getSelection().removeAllRanges();
+      hideSelBar();
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject())
+        .then(() => readerToast("Copied"))
+        .catch(() => alertMsg(text));
+      return;
+    }
     window.getSelection().removeAllRanges();
     hideSelBar();
     if (what === "explain") explainSelection(sel);
@@ -5725,9 +5762,93 @@ function renderHighlightsPanel() {
     : `<p class="muted">No highlights yet. Long-press text on a page to select it, then pick a colour.</p>`;
 }
 
-document.getElementById("reader-hl-btn").addEventListener("click", () => {
-  if (readerOpenPanel("reader-hl-panel")) renderHighlightsPanel();
-});
+// ---- Highlighter: while it's on, a finger dragged over text highlights it
+// (in the last colour used) instead of turning the page.
+let readerHlMode = false;
+let hlColor = "yellow";
+try { hlColor = localStorage.getItem("mtk_hl_color") || "yellow"; } catch (_) {}
+function rememberHlColor(color) {
+  hlColor = color;
+  try { localStorage.setItem("mtk_hl_color", color); } catch (_) {}
+  updateHlButton();
+}
+
+function updateHlButton() {
+  const btn = document.getElementById("reader-hl-btn");
+  btn.classList.toggle("is-on", readerHlMode);
+  btn.innerHTML = `${ic("highlighter")}<span>${readerHlMode ? "Highlighting" : "Highlighter"}</span>` +
+    (readerHlMode ? `<i class="hl-swatch hl-${hlColor}"></i>` : "");
+  document.getElementById("reader-canvas-wrap").classList.toggle("is-hl-mode", readerHlMode);
+}
+
+function setHlMode(on) {
+  readerHlMode = on;
+  hideSelBar();
+  updateHlButton();
+  if (on) readerToast("Highlighter on: drag your finger over text. Tap Highlighting again to stop.");
+}
+
+document.getElementById("reader-hl-btn").addEventListener("click", () => setHlMode(!readerHlMode));
+
+// The caret (text node and offset) under a point, inside the page's text layer only.
+function caretAt(x, y) {
+  let node = null, offset = 0;
+  if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    if (r) { node = r.startContainer; offset = r.startOffset; }
+  } else if (document.caretPositionFromPoint) {
+    const p = document.caretPositionFromPoint(x, y);
+    if (p) { node = p.offsetNode; offset = p.offset; }
+  }
+  const layer = document.getElementById("reader-text-layer");
+  return node && layer.contains(node) && node !== layer ? { node, offset } : null;
+}
+
+let hlDrag = null;   // {start: caret}
+(() => {
+  const wrap = document.getElementById("reader-canvas-wrap");
+  const select = (a, b) => {
+    const sel = window.getSelection();
+    const r = document.createRange();
+    r.setStart(a.node, a.offset);
+    r.setEnd(b.node, b.offset);
+    if (r.collapsed) { r.setStart(b.node, b.offset); r.setEnd(a.node, a.offset); }  // dragged backwards
+    sel.removeAllRanges();
+    sel.addRange(r);
+  };
+  wrap.addEventListener("touchstart", (e) => {
+    if (!readerHlMode || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    hlDrag = { start: caretAt(t.clientX, t.clientY), last: null, mark: e.target.closest && e.target.closest("mark[data-hl]") };
+    e.preventDefault();
+  }, { passive: false });
+  wrap.addEventListener("touchmove", (e) => {
+    if (!readerHlMode || !hlDrag || e.touches.length !== 1) return;
+    e.preventDefault();
+    const t = e.touches[0];
+    const here = caretAt(t.clientX, t.clientY);
+    if (!here) return;
+    if (!hlDrag.start) hlDrag.start = here;
+    hlDrag.last = here;
+    try { select(hlDrag.start, here); } catch (_) {}
+  }, { passive: false });
+  wrap.addEventListener("touchend", () => {
+    if (!readerHlMode || !hlDrag) return;
+    const drag = hlDrag;
+    hlDrag = null;
+    if (!drag.last && drag.mark) return openHighlightMenu(drag.mark);  // a tap on a highlight, not a stroke
+    finishHlStroke();
+  });
+  // A mouse (the website on a computer): drag-select as usual, then it's highlighted on release.
+  wrap.addEventListener("mouseup", () => { if (readerHlMode) setTimeout(finishHlStroke, 0); });
+})();
+
+function finishHlStroke() {
+  const sel = currentSelection();
+  if (!sel) return;
+  readerSel = sel;
+  addHighlight(hlColor);
+}
 document.getElementById("reader-hl-list").addEventListener("click", (e) => {
   const del = e.target.closest("[data-hl-del]");
   if (del) return deleteHighlight(del.dataset.hlDel);
