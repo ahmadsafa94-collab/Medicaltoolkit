@@ -1591,7 +1591,7 @@ async function sendChapterFilesToChat() {
 // working sensibly across pages/devices with different fit-width scales.
 let readerState = { pdf: null, pageNum: 1, rendering: false, zoomFactor: 1, notes: [], highlights: [] };
 const ZOOM_STEP = 0.2;
-const ZOOM_MIN = 0.5;
+const ZOOM_MIN = 1;   // 100% = the whole page fitted to the screen; zooming in reflows the text (see reflowTextLayer)
 const ZOOM_MAX = 3;
 
 // Large books (1,000 pages, 100+ MB) on mobile: pdf.js by default keeps
@@ -1774,11 +1774,16 @@ async function _renderReaderPage(pdf, num) {
     // Full screen: the whole page fits the screen (width and height).
     const cs = getComputedStyle(document.documentElement);
     const inset = (name) => parseFloat(cs.getPropertyValue(name)) || 0;
-    const availH = window.innerHeight - 8 - inset("--tg-safe-area-inset-top") - inset("--tg-content-safe-area-inset-top")
+    const availH = window.innerHeight - 56 - inset("--tg-safe-area-inset-top") - inset("--tg-content-safe-area-inset-top")
       - inset("--tg-safe-area-inset-bottom");
     fitScale = Math.min(fitScale, Math.max(0.2, availH / baseViewport.height));
   }
-  const displayScale = fitScale * readerState.zoomFactor;
+  // Zoomed in, the page reads like an e-book: its text, rewrapped to the
+  // screen at the zoomed size (reflowTextLayer). The page picture itself is
+  // only drawn at 100%, fitted to the screen.
+  const reflow = readerState.zoomFactor > 1.001;
+  const displayScale = reflow ? fitScale : fitScale * readerState.zoomFactor;
+  document.getElementById("reader-page-container").classList.toggle("is-reflow", reflow);
   // This is the CSS-pixel-sized viewport: used for the canvas's ON-SCREEN
   // size and for the text layer, which is positioned in CSS pixels.
   const viewport = page.getViewport({ scale: displayScale });
@@ -1799,12 +1804,12 @@ async function _renderReaderPage(pdf, num) {
   canvas.style.width = `${viewport.width}px`;
   canvas.style.height = `${viewport.height}px`;
 
-  await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+  if (!reflow) await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
   // The page is on screen: say so now. The selectable text layer below can
   // take a moment on a dense page, and the reader used to show "Loading…"
   // until it was done.
   document.getElementById("reader-page-label").textContent = `Page ${num} / ${pdf.numPages}`;
-  document.getElementById("reader-fs-label").textContent = `${num} / ${pdf.numPages}`;
+  document.getElementById("reader-fs-label").textContent = `/ ${pdf.numPages}`;
   syncPageScrubbers(num, pdf.numPages);
 
   // Text layer: an invisible but selectable text overlay positioned over
@@ -1813,6 +1818,8 @@ async function _renderReaderPage(pdf, num) {
   // a <canvas> render on its own is just an image with no selectable text.
   const textLayerDiv = document.getElementById("reader-text-layer");
   textLayerDiv.innerHTML = "";
+  textLayerDiv.classList.remove("reflow");
+  textLayerDiv.style.fontSize = "";
   textLayerDiv.style.width = `${viewport.width}px`;
   textLayerDiv.style.height = `${viewport.height}px`;
   // pdf.js sizes and places every text piece by this value: without it the
@@ -1830,6 +1837,13 @@ async function _renderReaderPage(pdf, num) {
     }
   }
 
+  if (reflow && !reflowTextLayer(textLayerDiv, readerState.zoomFactor)) {
+    // No text on this page (a scan or a picture): show the page itself.
+    document.getElementById("reader-page-container").classList.remove("is-reflow");
+    await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+    readerToast("This page is a picture, so it's shown as it is.");
+  }
+
   showReaderSource();
   highlightSourceOnPage();
   applyReaderMarks();
@@ -1837,6 +1851,64 @@ async function _renderReaderPage(pdf, num) {
   updateBookmarkButton();
   updateNotesButton();
   if (!document.getElementById("reader-notes-panel").hidden) renderNotesPanel();
+}
+
+// The page's text pieces (the same spans pdf.js laid over the page, so
+// highlights, the highlighter, selection and search keep working) turned
+// into ordinary wrapping text: words on a line joined by spaces, a line
+// break inside a paragraph read as a space, a bigger gap as a new paragraph,
+// headings kept larger. Returns false when the page has no text.
+function reflowTextLayer(layer, zoom) {
+  const spans = Array.from(layer.children).filter((el) => el.tagName === "SPAN");
+  const geo = spans.map((sp) => { const r = sp.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height }; });
+  if (!spans.some((sp) => sp.textContent.trim())) return false;
+  const heights = geo.map((g) => g.h).filter((h) => h > 0).sort((a, b) => a - b);
+  const body = heights[Math.floor(heights.length / 2)] || 10;
+  layer.querySelectorAll("br").forEach((br) => br.remove());
+  layer.classList.add("reflow");
+  layer.style.fontSize = `${Math.round(16 * zoom)}px`;
+  let prev = null, prevSpan = null;
+  spans.forEach((sp, i) => {
+    const g = geo[i];
+    const big = g.h > body * 1.35;
+    if (big) {
+      sp.style.setProperty("font-size", `${Math.min(1.8, g.h / body).toFixed(2)}em`, "important");
+      sp.classList.add("rf-head");
+    }
+    if (prev && g.h > 0) {
+      const sameLine = Math.abs(g.top - prev.top) < Math.max(prev.h, 1) * 0.5;
+      const t0 = prevSpan.textContent, t1 = sp.textContent;
+      let joint = null;
+      if (sameLine) {
+        if (g.left - prev.right > prev.h * 0.15 && !/\s$/.test(t0) && !/^\s/.test(t1)) joint = " ";
+      } else if (g.top - prev.bottom > Math.max(prev.h, g.h) * 0.8 || big || prevSpan.classList.contains("rf-head")) {
+        joint = "para";
+      } else if (!/-$/.test(t0) && !/\s$/.test(t0)) {
+        joint = " ";
+      }
+      if (joint === "para") {
+        const gap = document.createElement("div");
+        gap.className = "rf-p";
+        layer.insertBefore(gap, sp);
+      } else if (joint) {
+        layer.insertBefore(document.createTextNode(joint), sp);
+      }
+    }
+    if (g.h > 0) { prev = g; prevSpan = sp; }
+  });
+  layer.style.width = "";
+  layer.style.height = "";
+  return true;
+}
+
+let reflowHintShown = false;
+function zoomChanged() {
+  updateZoomLabel();
+  if (readerState.zoomFactor > 1.001 && !reflowHintShown) {
+    reflowHintShown = true;
+    readerToast("Zoomed in: the text wraps to your screen. Pictures and tables show at 100%.");
+  }
+  renderReaderPage();
 }
 
 function updateZoomLabel() {
@@ -2017,13 +2089,11 @@ window.addEventListener("resize", () => {
 
 document.getElementById("reader-zoom-in").addEventListener("click", () => {
   readerState.zoomFactor = Math.min(ZOOM_MAX, +(readerState.zoomFactor + ZOOM_STEP).toFixed(2));
-  updateZoomLabel();
-  renderReaderPage();
+  zoomChanged();
 });
 document.getElementById("reader-zoom-out").addEventListener("click", () => {
   readerState.zoomFactor = Math.max(ZOOM_MIN, +(readerState.zoomFactor - ZOOM_STEP).toFixed(2));
-  updateZoomLabel();
-  renderReaderPage();
+  zoomChanged();
 });
 
 // ---------------------------------------------------------------------
@@ -2075,9 +2145,8 @@ function endPinch() {
   if (!pinchState) return;
   document.getElementById("reader-page-container").style.transform = "";
   if (pinchState.liveZoom != null && pinchState.liveZoom !== readerState.zoomFactor) {
-    readerState.zoomFactor = +pinchState.liveZoom.toFixed(2);
-    updateZoomLabel();
-    renderReaderPage();
+    readerState.zoomFactor = Math.max(ZOOM_MIN, +pinchState.liveZoom.toFixed(2));
+    zoomChanged();
   }
   pinchState = null;
 }
@@ -5811,7 +5880,11 @@ function syncPageScrubbers(num, total) {
     r.max = String(total);
     if (!r.matches(":active")) r.value = String(num);
   });
-  document.getElementById("reader-scrub-label").textContent = num;
+  ["reader-scrub-input", "reader-fs-input"].forEach((id) => {
+    const inp = document.getElementById(id);
+    inp.max = String(total);
+    if (document.activeElement !== inp) inp.value = String(num);
+  });
   document.getElementById("reader-scrub-total").textContent = total;
 }
 
@@ -5820,13 +5893,31 @@ function syncPageScrubbers(num, total) {
   // While dragging: show the page it would open; on release: open it.
   r.addEventListener("input", () => {
     const n = parseInt(r.value, 10);
-    const total = readerState.pdf ? readerState.pdf.numPages : n;
-    document.getElementById("reader-scrub-label").textContent = n;
-    document.getElementById("reader-fs-label").textContent = `${n} / ${total}`;
+    document.getElementById("reader-scrub-input").value = String(n);
+    document.getElementById("reader-fs-input").value = String(n);
     if (readerFullscreen) showFsBar();
   });
   r.addEventListener("change", () => readerGoToPage(parseInt(r.value, 10)));
 });
+
+// Jump to page: type a number in the scroller's page box (or the full-screen bar's) and press Go.
+["reader-scrub-input", "reader-fs-input"].forEach((id) => {
+  const inp = document.getElementById(id);
+  const go = () => {
+    const total = readerState.pdf ? readerState.pdf.numPages : 1;
+    const n = parseInt(inp.value, 10);
+    if (!(n >= 1 && n <= total)) {
+      inp.value = String(readerState.pageNum);
+      return readerToast(`Type a page from 1 to ${total}.`);
+    }
+    inp.blur();
+    if (n !== readerState.pageNum) readerGoToPage(n);
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+  inp.addEventListener("change", go);
+  inp.addEventListener("focus", () => { inp.select(); if (readerFullscreen) showFsBar(); });
+});
+document.getElementById("reader-fs-exit-top").addEventListener("click", () => setReaderFullscreen(false));
 
 document.getElementById("reader-hl-btn").addEventListener("click", () => setHlMode(!readerHlMode));
 
