@@ -3683,6 +3683,29 @@ class BodySizeLimitMiddleware:
         await send({"type": "http.response.body", "body": body})
 
 
+_IMMUTABLE_PREFIXES = ("/webapp/vendor/", "/webapp/fonts/", "/webapp/icons/")
+
+
+class WebappGZipMiddleware:
+    """
+    Compress the app's own files (HTML, JS, CSS, the PDF engine) -- about a
+    quarter of their size over a phone connection. Only /webapp/: the API's
+    PDF range responses and uploads must go through untouched.
+    """
+
+    def __init__(self, app):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=1024)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path", "").startswith("/webapp/"):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 class NoCacheStaticMiddleware(BaseHTTPMiddleware):
     """
     Forces every /webapp/* response (index.html, style.css, app.js) to be
@@ -3708,7 +3731,15 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
-        if request.url.path.startswith("/webapp/") or request.url.path == "/webapp":
+        path = request.url.path
+        if path.startswith(_IMMUTABLE_PREFIXES):
+            # The PDF engine (1.4 MB), fonts and icons never change under the
+            # same name, so the phone keeps them: with no-store they were
+            # downloaded again on every visit, and the PDF engine again for
+            # every book opened. A new version must get a new file name.
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            response.headers["Content-Security-Policy"] = _WEBAPP_CSP
+        elif path.startswith("/webapp/") or path == "/webapp":
             response.headers["Cache-Control"] = "no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             # Scripts only from this server and Telegram's SDK, and no eval:
@@ -3757,7 +3788,7 @@ app = Starlette(
     routes=routes,
     exception_handlers={HTTPException: _api_error_handler},
     middleware=[
-        Middleware(WwwRedirectMiddleware), Middleware(AccountLogMiddleware),
+        Middleware(WwwRedirectMiddleware), Middleware(WebappGZipMiddleware), Middleware(AccountLogMiddleware),
         Middleware(BodySizeLimitMiddleware), Middleware(NoCacheStaticMiddleware),
     ],
 )

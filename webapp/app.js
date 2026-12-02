@@ -1334,6 +1334,7 @@ async function openBook(bookId) {
     return false;
   }
   currentBook = book;
+  prefetchBook(bookId, book.bookmark_page || 1);
   panelSeq++;
   flashcardChapterFilter = null;  // a chapter index from a previously-open book wouldn't mean anything here
   renderBookHeader();
@@ -1572,12 +1573,61 @@ const ZOOM_MAX = 3;
 // dropped connection -- or a server restart during a deploy -- failed the
 // reader with "Failed to fetch". Now it fetches only the pages being read
 // (disableAutoFetch), in 1 MB pieces, and a failed open is retried.
+// One PDF engine (pdf.js worker) for the whole visit: it used to be loaded
+// and started again for every book, which was most of the wait on a phone.
+let pdfWorker = null;
+function getPdfWorker() {
+  if (!pdfWorker && window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
+    pdfWorker = new pdfjsLib.PDFWorker({ name: "reader" });
+  }
+  return pdfWorker;
+}
+
+// A book's page opens -> its PDF starts loading in the background (only the
+// few parts needed, see openPdfWithRetry), with the page it will open on,
+// so "Read" shows the page almost at once.
+let pdfPrefetch = null;   // {bookId, promise}
+
+function prefetchBook(bookId, page) {
+  if (pdfPrefetch && pdfPrefetch.bookId === bookId) return;
+  dropPrefetch();
+  const entry = { bookId, used: false };
+  entry.promise = openPdfWithRetry(`/api/books/${bookId}/file`, 1).then((pdf) => {
+    if (pdfPrefetch !== entry && !entry.used) { pdf.destroy(); return null; }
+    pdf.getPage(Math.min(Math.max(1, page || 1), pdf.numPages)).catch(() => {});  // warm the first page too
+    return pdf;
+  });
+  entry.promise.catch(() => {});
+  pdfPrefetch = entry;
+}
+
+function dropPrefetch() {
+  const old = pdfPrefetch;
+  pdfPrefetch = null;
+  if (old && !old.used) old.promise.then((pdf) => { if (pdf && !old.used) pdf.destroy(); }).catch(() => {});
+}
+
+// The prefetched document for this book, if there is one (null otherwise).
+async function takePrefetched(bookId) {
+  const entry = pdfPrefetch;
+  if (!entry || entry.bookId !== bookId) return null;
+  entry.used = true;
+  pdfPrefetch = null;
+  try {
+    return await entry.promise;
+  } catch (_) {
+    return null;  // a failed prefetch: the reader just loads it again
+  }
+}
+
 async function openPdfWithRetry(url, attempts = 3) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try {
       const task = pdfjsLib.getDocument({
         url,
+        worker: getPdfWorker(),
         httpHeaders: authHeaders(),
         disableAutoFetch: true,
         disableStream: true,
@@ -1612,9 +1662,11 @@ async function openReader(targetPage) {
   showView("view-reader");
   document.getElementById("reader-page-label").textContent = "Loading…";
   document.getElementById("reader-goto-row").hidden = true;
+  // Notes and highlights load alongside the PDF, not after it.
+  const notesP = api(`/api/books/${bookId}/notes`).then((r) => r.notes).catch(() => []);
+  const highlightsP = api(`/api/books/${bookId}/highlights`).then((r) => r.highlights || []).catch(() => []);
   try {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
-    const pdf = await openPdfWithRetry(`/api/books/${bookId}/file`);
+    const pdf = (await takePrefetched(bookId)) || (await openPdfWithRetry(`/api/books/${bookId}/file`));
     if (seq !== readerSeq) {  // another book was opened meanwhile
       pdf.destroy();
       return;
@@ -1626,17 +1678,8 @@ async function openReader(targetPage) {
     readerState.zoomFactor = 1;
     updateZoomLabel();
     document.getElementById("reader-notes-panel").hidden = true;
-    try {
-      const result = await api(`/api/books/${bookId}/notes`);
-      readerState.notes = result.notes;
-    } catch (_) {
-      readerState.notes = [];  // non-fatal -- the reader still works without notes loaded
-    }
-    try {
-      readerState.highlights = (await api(`/api/books/${bookId}/highlights`)).highlights || [];
-    } catch (_) {
-      readerState.highlights = [];
-    }
+    // Non-fatal either way: the reader works without notes or highlights loaded.
+    [readerState.notes, readerState.highlights] = await Promise.all([notesP, highlightsP]);
     readerSearchTerm = "";
     document.getElementById("reader-search-results").innerHTML = "";
     document.getElementById("reader-search-status").textContent = "";
@@ -1723,6 +1766,10 @@ async function _renderReaderPage(pdf, num) {
   canvas.style.height = `${viewport.height}px`;
 
   await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+  // The page is on screen: say so now. The selectable text layer below can
+  // take a moment on a dense page, and the reader used to show "Loading…"
+  // until it was done.
+  document.getElementById("reader-page-label").textContent = `Page ${num} / ${pdf.numPages}`;
 
   // Text layer: an invisible but selectable text overlay positioned over
   // the canvas, matching every glyph pdf.js just drew as pixels -- this is
@@ -1759,7 +1806,9 @@ function updateZoomLabel() {
 function updateBookmarkButton() {
   const btn = document.getElementById("reader-bookmark");
   const isBookmarked = currentBook.bookmark_page === readerState.pageNum;
-  btn.innerHTML = `${ic("bookmark", isBookmarked ? " ic-fill" : "")} ${isBookmarked ? "Bookmarked (tap to remove)" : "Bookmark this page"}`;
+  btn.innerHTML = `${ic("bookmark", isBookmarked ? " ic-fill" : "")}<span>${isBookmarked ? "Bookmarked" : "Bookmark"}</span>`;
+  btn.title = isBookmarked ? "Bookmarked: tap to remove" : "Bookmark this page";
+  btn.classList.toggle("is-on", isBookmarked);
 }
 
 // ---------------------------------------------------------------------
@@ -1775,7 +1824,7 @@ function notesForCurrentPage() {
 function updateNotesButton() {
   const btn = document.getElementById("reader-notes");
   const count = notesForCurrentPage().length;
-  btn.innerHTML = `${ic("notebook-pen")} Notes${count ? ` (${count})` : ""}`;
+  btn.innerHTML = `${ic("notebook-pen")}<span>Notes${count ? ` (${count})` : ""}</span>`;
 }
 
 function renderNotesPanel() {
@@ -5726,7 +5775,7 @@ function readerNightOn() {
 function readerApplyNight() {
   const on = readerNightOn();
   document.getElementById("view-reader").classList.toggle("is-night", on);
-  document.getElementById("reader-night-btn").innerHTML = on ? `${ic("sun")} Day` : `${ic("moon")} Night`;
+  document.getElementById("reader-night-btn").innerHTML = on ? `${ic("sun")}<span>Day</span>` : `${ic("moon")}<span>Night</span>`;
 }
 document.getElementById("reader-night-btn").addEventListener("click", () => {
   try { localStorage.setItem("readerNight", readerNightOn() ? "0" : "1"); } catch (_) {}

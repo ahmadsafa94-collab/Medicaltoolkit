@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=55" />
-  <link rel="stylesheet" href="fonts.css?v=55" />
-  <link rel="stylesheet" href="themes.css?v=55" />
+  <link rel="stylesheet" href="style.css?v=56" />
+  <link rel="stylesheet" href="fonts.css?v=56" />
+  <link rel="stylesheet" href="themes.css?v=56" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=55"></script>
+  <script src="theme.js?v=56"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=55"></script>
+  <script src="splash.js?v=56"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -417,16 +417,22 @@
       <button id="reader-next" class="pager-btn">›</button>
     </header>
     <div class="reader-toolbar">
-      <button id="reader-zoom-out" class="tool-btn" title="Zoom out">−</button>
-      <span id="reader-zoom-label" class="muted" title="Tap to fit the page">100%</span>
-      <button id="reader-zoom-in" class="tool-btn" title="Zoom in">+</button>
-      <button id="reader-goto" class="tool-btn" title="Jump to page"><svg class="ic" aria-hidden="true"><use href="#i-hash"/></svg> Go to page</button>
-      <button id="reader-bookmark" class="tool-btn" title="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg> Bookmark</button>
-      <button id="reader-notes" class="tool-btn" title="Notes on this page"><svg class="ic" aria-hidden="true"><use href="#i-notebook-pen"/></svg> Notes</button>
-      <button id="reader-search-btn" class="tool-btn" title="Search in this book"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg> Search</button>
-      <button id="reader-chapters-btn" class="tool-btn" title="Chapters"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg> Chapters</button>
-      <button id="reader-hl-btn" class="tool-btn" title="Your highlights in this book"><svg class="ic" aria-hidden="true"><use href="#i-highlighter"/></svg> Highlights</button>
-      <button id="reader-night-btn" class="tool-btn" title="Night reading"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg> Night</button>
+      <div class="tool-row">
+        <div class="zoom-group">
+          <button id="reader-zoom-out" class="zoom-btn" title="Zoom out" aria-label="Zoom out">−</button>
+          <span id="reader-zoom-label" class="muted" title="Tap to fit the page">100%</span>
+          <button id="reader-zoom-in" class="zoom-btn" title="Zoom in" aria-label="Zoom in">+</button>
+        </div>
+        <button id="reader-goto" class="tool-btn" title="Jump to page"><svg class="ic" aria-hidden="true"><use href="#i-hash"/></svg><span>Go to</span></button>
+        <button id="reader-bookmark" class="tool-btn" title="Bookmark this page"><svg class="ic" aria-hidden="true"><use href="#i-bookmark"/></svg><span>Bookmark</span></button>
+        <button id="reader-notes" class="tool-btn" title="Notes on this page"><svg class="ic" aria-hidden="true"><use href="#i-notebook-pen"/></svg><span>Notes</span></button>
+      </div>
+      <div class="tool-row">
+        <button id="reader-search-btn" class="tool-btn" title="Search in this book"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><span>Search</span></button>
+        <button id="reader-chapters-btn" class="tool-btn" title="Chapters"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg><span>Chapters</span></button>
+        <button id="reader-hl-btn" class="tool-btn" title="Your highlights in this book"><svg class="ic" aria-hidden="true"><use href="#i-highlighter"/></svg><span>Highlights</span></button>
+        <button id="reader-night-btn" class="tool-btn" title="Night reading"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg><span>Night</span></button>
+      </div>
     </div>
     <div id="reader-source" class="reader-source" hidden>
       <div class="reader-source-head"><strong id="reader-source-label"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg> Source</strong><button id="reader-source-close" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
@@ -679,6 +685,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=55"></script>
+  <script src="app.js?v=56"></script>
 </body>
 </html>

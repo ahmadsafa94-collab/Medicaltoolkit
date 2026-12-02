@@ -354,15 +354,23 @@ body {
 .reader-topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; }
 .pager-btn { border: none; background: var(--secondary-bg); color: var(--text); font-size: 22px; width: 40px; height: 40px; border-radius: 50%; }
 
-.reader-toolbar {
-  display: flex; align-items: center; gap: 6px; padding: 0 14px 8px;
-  overflow-x: auto; white-space: nowrap;
-}
+/* Every reader tool visible at once: two rows that share the width, each
+   tool an icon over a short label (the single scrolling row hid half of them). */
+.reader-toolbar { display: flex; flex-direction: column; gap: 6px; padding: 0 10px 8px; }
+.tool-row { display: flex; gap: 6px; align-items: stretch; }
 .tool-btn {
-  border: none; background: var(--secondary-bg); color: var(--text);
-  font-size: 13px; padding: 8px 12px; border-radius: 10px; flex-shrink: 0;
+  flex: 1 1 0; min-width: 0; border: none; background: var(--secondary-bg); color: var(--text);
+  border-radius: 10px; padding: 6px 2px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 3px; font: inherit; font-size: 11px; line-height: 1.15; cursor: pointer;
 }
-#reader-zoom-label { flex-shrink: 0; font-size: 12px; }
+.tool-btn .ic { width: 18px; height: 18px; flex-shrink: 0; }
+.tool-btn span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.zoom-group {
+  flex: 1.35 1 0; min-width: 0; display: flex; align-items: center; justify-content: space-between;
+  background: var(--secondary-bg); border-radius: 10px; padding: 0 2px;
+}
+.zoom-btn { border: none; background: none; color: var(--text); font-size: 20px; width: 34px; height: 100%; min-height: 40px; cursor: pointer; }
+#reader-zoom-label { flex-shrink: 0; font-size: 12px; text-align: center; }
 
 /* #reader-canvas-wrap scrolls (overflow:auto) rather than the canvas being
    capped at max-width:100% -- that cap was the actual zoom bug: it let the
@@ -1017,3 +1025,4 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .cost-calls { font-size: 12px; }
 .account-spec-hint { margin: 4px 0 10px; font-size: 13px; }
 #account-specialty { width: 100%; margin: 4px 0 0; }
+.tool-btn.is-on { color: var(--link); background: color-mix(in srgb, var(--button) 14%, var(--secondary-bg)); }
