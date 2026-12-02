@@ -376,6 +376,17 @@ def set_language(user_id: int, language: str) -> None:
     _save(user_id, sub)
 
 
+def set_specialty(user_id: int, specialty: str | None) -> None:
+    """The user's own specialty (profile): the specialty book lists open on it. None = no preference."""
+    sub = _load(user_id)
+    sub["specialty"] = specialty or None
+    _save(user_id, sub)
+
+
+def get_specialty(user_id: int) -> str | None:
+    return _load(user_id).get("specialty") or None
+
+
 def get_language(user_id: int) -> str:
     # Normalized on read so a language later dropped from the offered list
     # resolves to English everywhere at once -- every AI prompt, every

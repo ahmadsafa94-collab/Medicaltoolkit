@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=54" />
-  <link rel="stylesheet" href="fonts.css?v=54" />
-  <link rel="stylesheet" href="themes.css?v=54" />
+  <link rel="stylesheet" href="style.css?v=55" />
+  <link rel="stylesheet" href="fonts.css?v=55" />
+  <link rel="stylesheet" href="themes.css?v=55" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=54"></script>
+  <script src="theme.js?v=55"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=54"></script>
+  <script src="splash.js?v=55"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -592,6 +592,9 @@
         <h2 id="account-title"></h2>
         <p id="account-sub" class="muted"></p>
         <div id="account-access" class="account-access"></div>
+        <label class="vol-label" for="account-specialty">My specialty</label>
+        <select id="account-specialty" class="ask-select"></select>
+        <p class="muted account-spec-hint">Specialty books open on it. Leave it empty to choose each time.</p>
         <button id="account-manage" class="btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Manage accounts</button>
         <button id="account-logout" class="btn secondary" hidden><svg class="ic" aria-hidden="true"><use href="#i-log-out"/></svg> Log out</button>
       </div>
@@ -676,6 +679,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=54"></script>
+  <script src="app.js?v=55"></script>
 </body>
 </html>

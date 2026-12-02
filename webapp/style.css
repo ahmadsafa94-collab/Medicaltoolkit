@@ -1015,3 +1015,5 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .cost-bar { height: 8px; border-radius: 4px; background: rgba(128,128,128,0.15); overflow: hidden; }
 .cost-bar i { display: block; height: 100%; background: var(--button); border-radius: 4px; }
 .cost-calls { font-size: 12px; }
+.account-spec-hint { margin: 4px 0 10px; font-size: 13px; }
+#account-specialty { width: 100%; margin: 4px 0 0; }

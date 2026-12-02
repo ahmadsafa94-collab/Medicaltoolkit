@@ -292,6 +292,16 @@ function renderShelf(grid, books, { shared = false } = {}) {
 
 let shelfTab = "mine";
 let shelfSpecialty = null;
+// The specialty lists (Specialty books, the Ask picker) open on the user's
+// own specialty from their profile, until they pick another in the list --
+// then that one stays for the rest of the visit.
+let shelfSpecChosen = false;
+let askSpecChosen = false;
+
+function preferredSpecialty(names) {
+  const want = me && me.specialty ? me.specialty.toLowerCase() : null;
+  return want ? names.find((n) => n.toLowerCase() === want) || null : null;
+}
 let shelfCatalog = null;
 
 function setShelfTab(tab) {
@@ -345,6 +355,7 @@ async function loadSpecialtyShelf() {
   }
   const select = document.getElementById("shelf-specialty");
   const names = shelfCatalog.map((x) => x.name);
+  if (!shelfSpecChosen && preferredSpecialty(names)) shelfSpecialty = preferredSpecialty(names);
   if (!names.includes(shelfSpecialty)) shelfSpecialty = askSpecialty && names.includes(askSpecialty) ? askSpecialty : names[0] || null;
   select.hidden = !names.length;
   select.innerHTML = shelfCatalog
@@ -3778,6 +3789,7 @@ async function loadAskLibrary({ quiet = false } = {}) {
   const askable = new Set(askAllBooks().filter((b) => b.qa_indexed).map((b) => b.book_id));
   askSelected.forEach((id) => { if (!askable.has(id)) askSelected.delete(id); });
   const names = askLib.specialties.map((s) => s.name);
+  if (!askSpecChosen && preferredSpecialty(names)) askSpecialty = preferredSpecialty(names);
   if (!names.includes(askSpecialty)) askSpecialty = names[0] || null;
   // A background refresh must not rebuild the list under a title being typed.
   if (!(quiet && askEditingId)) renderAskLibrary();
@@ -4492,6 +4504,7 @@ function wireAskTab() {
 
   document.getElementById("ask-specialty").addEventListener("change", (e) => {
     askSpecialty = e.target.value;
+    askSpecChosen = true;
     document.getElementById("ask-admin-shelf").hidden = true;
     renderAskLibrary();
   });
@@ -4737,6 +4750,7 @@ function wireAskTab() {
   );
   document.getElementById("shelf-specialty").addEventListener("change", (e) => {
     shelfSpecialty = e.target.value;
+    shelfSpecChosen = true;
     renderSpecialtyShelf();
   });
   // "?tab=ask" is how the chat's "Ask several books" button lands here.
@@ -5751,10 +5765,59 @@ async function loadMe({ prompt = false } = {}) {
     return;
   }
   renderAccountUI();
+  applyPreferredSpecialty();
   const wantsRegister = new URLSearchParams(window.location.search).get("register") === "1";
   if (me.can_register && (wantsRegister || prompt)) openLoginSheet();
   else if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
 }
+
+function renderSpecialtyChoice() {
+  const sel = document.getElementById("account-specialty");
+  if (!sel || !me) return;
+  const names = me.specialties || [];
+  sel.innerHTML = `<option value="">— None —</option>` +
+    names.map((n) => `<option value="${escapeHtml(n)}" ${me.specialty === n ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
+}
+
+// The profile's specialty arrived (or changed): lists not picked by hand yet open on it now.
+function applyPreferredSpecialty() {
+  if (!shelfSpecChosen && shelfCatalog) {
+    const pick = preferredSpecialty(shelfCatalog.map((x) => x.name));
+    if (pick && pick !== shelfSpecialty) {
+      shelfSpecialty = pick;
+      const sel = document.getElementById("shelf-specialty");
+      if (sel) sel.value = pick;
+      renderSpecialtyShelf();
+    }
+  }
+  if (!askSpecChosen && askLib) {
+    const pick = preferredSpecialty(askLib.specialties.map((x) => x.name));
+    if (pick && pick !== askSpecialty) {
+      askSpecialty = pick;
+      renderAskLibrary();
+    }
+  }
+}
+
+document.getElementById("account-specialty").addEventListener("change", async (e) => {
+  const value = e.target.value || null;
+  try {
+    const r = await api("/api/me/specialty", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ specialty: value }),
+    });
+    me.specialty = r.specialty;
+    // A new choice here wins over a pick made in the lists earlier.
+    shelfSpecChosen = false;
+    askSpecChosen = false;
+    applyPreferredSpecialty();
+    shelfToast(r.specialty ? `Specialty books will open on ${r.specialty}.` : "No specialty chosen.");
+  } catch (err) {
+    alertMsg(err.message);
+    renderSpecialtyChoice();
+  }
+});
 
 function renderAccountUI() {
   if (!me) return;
@@ -5808,6 +5871,7 @@ function openLoginSheet(note) {
           ? "Full access. This account is linked to your Telegram account."
           : "Full access through your Premium plan.";
     document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
+    renderSpecialtyChoice();
     document.getElementById("account-manage").hidden = !me.is_admin;
     document.getElementById("account-logout").hidden = !me.username;
   }

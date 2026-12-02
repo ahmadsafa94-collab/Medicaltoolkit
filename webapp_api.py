@@ -3275,6 +3275,28 @@ def _access_details(uid: int, admin: bool, username: str | None) -> dict:
     return {"kind": "guest", "label": "Guest: free daily limits", "until": None, "start": None, "days": None}
 
 
+def _current_specialty(uid: int) -> str | None:
+    """The saved specialty, as the library spells it now (or None if it was removed)."""
+    saved = subscriptions.get_specialty(uid)
+    if not saved:
+        return None
+    return next((n for n in shared_library.list_specialties() if n.lower() == saved.lower()), None)
+
+
+async def set_my_specialty(request: Request):
+    """Profile: choose your specialty (or none). The specialty book lists open on it by default."""
+    user = require_user(request)
+    body = await _json_body(request)
+    raw = str(body.get("specialty") or "").strip()
+    if raw:
+        match = next((n for n in shared_library.list_specialties() if n.lower() == raw.lower()), None)
+        if match is None:
+            raise ApiError(status_code=400, detail="That specialty isn't in the library.")
+        raw = match
+    await asyncio.to_thread(subscriptions.set_specialty, user["id"], raw or None)
+    return JSONResponse({"specialty": raw or None})
+
+
 async def me_endpoint(request: Request):
     user = require_user(request)
     uid = user["id"]
@@ -3293,7 +3315,8 @@ async def me_endpoint(request: Request):
     )
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
            "can_register": can_register and not user.get("web"), "web": bool(user.get("web")),
-           "access": _access_details(uid, admin, username)}
+           "access": _access_details(uid, admin, username),
+           "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties()}
     if not full:
         summary = subscriptions.usage_summary(uid)
         out["guest"] = {
@@ -3505,6 +3528,7 @@ routes = [
     Route("/api/shared/books/{book_id}/library", shared_book_library_toggle, methods=["POST"]),
     Route("/api/account/login", login_endpoint, methods=["POST"]),
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),
+    Route("/api/me/specialty", set_my_specialty, methods=["POST"]),
     Route("/api/web/logout", web_logout_endpoint, methods=["POST"]),
     Route("/api/account/logout", logout_endpoint, methods=["POST"]),
     Route("/api/account/register", register_endpoint, methods=["POST"]),
