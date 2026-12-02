@@ -327,6 +327,36 @@ _WELCOME_ANIMATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), "b
 _welcome_file_id: str | None = None
 
 
+BOT_DISPLAY_NAME = "Medical Toolkit"
+_OLD_NAMES = ("Medic Toolkit",)
+
+
+async def _sync_bot_profile() -> None:
+    """
+    The bot's public name, and its descriptions, follow the app's name
+    without a trip to @BotFather. Only changed when they differ (Telegram
+    rate-limits these calls), and an old name inside the descriptions is
+    replaced in place, keeping the rest of the text.
+    """
+    try:
+        if (await bot.get_my_name()).name != BOT_DISPLAY_NAME:
+            await bot.set_my_name(name=BOT_DISPLAY_NAME)
+            logger.info("Bot name set to %r", BOT_DISPLAY_NAME)
+        desc = (await bot.get_my_description()).description or ""
+        short = (await bot.get_my_short_description()).short_description or ""
+        for old in _OLD_NAMES:
+            if old in desc:
+                desc = desc.replace(old, BOT_DISPLAY_NAME)
+                await bot.set_my_description(description=desc)
+                logger.info("Bot description: renamed %r", old)
+            if old in short:
+                short = short.replace(old, BOT_DISPLAY_NAME)
+                await bot.set_my_short_description(short_description=short)
+                logger.info("Bot short description: renamed %r", old)
+    except Exception:
+        logger.exception("Couldn't update the bot's name/description (non-fatal)")
+
+
 async def _send_welcome(message: Message, text: str, keyboard) -> None:
     global _welcome_file_id
     if os.path.exists(_WELCOME_ANIMATION):
@@ -1731,6 +1761,7 @@ async def main():
             )
         except TelegramAPIError:
             logger.exception("Failed to set the chat menu button to the Book Shelf web app.")
+    asyncio.create_task(_sync_bot_profile())
     # Top up the translation cache for every language already in use, in
     # the background. A deploy that adds or reworks a message would
     # otherwise leave it untranslated until some user happened to be the
