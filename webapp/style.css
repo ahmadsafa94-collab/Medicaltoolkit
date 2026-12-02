@@ -1058,3 +1058,28 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .acc-pw-find summary .ic { width: 16px; height: 16px; }
 .acc-pw-find .drug-input { flex: 1; width: auto; }
 #acc-pw-result { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+/* ---- Reader full screen: only the page, plus a small floating bar ---- */
+.reader-topbar .fs-btn .ic { width: 20px; height: 20px; }
+body.reader-fs .reader-topbar,
+body.reader-fs .reader-toolbar,
+body.reader-fs #tabbar,
+body.reader-fs .reader-source,
+body.reader-fs .reader-notes-panel,
+body.reader-fs #reader-goto-row,
+body.reader-fs .reader-selbar { display: none !important; }
+body.reader-fs #reader-canvas-wrap {
+  padding: calc(4px + var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px)) 4px 72px;
+  min-height: 100vh; box-sizing: border-box;
+}
+.reader-fs-bar {
+  position: fixed; left: 50%; transform: translateX(-50%); z-index: 90;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px) + var(--tg-safe-area-inset-bottom, 0px));
+  display: flex; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 999px;
+  background: rgba(12, 21, 36, 0.78); color: #fff; box-shadow: 0 6px 18px rgba(0,0,0,0.25);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.reader-fs-bar[hidden] { display: none; }
+#reader-fs-label { font-size: 13px; min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+.fs-pager { border: none; background: rgba(255,255,255,0.12); color: #fff; width: 40px; height: 40px; border-radius: 50%; font-size: 22px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.fs-pager .ic { width: 18px; height: 18px; }

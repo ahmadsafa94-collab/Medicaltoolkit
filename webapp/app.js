@@ -155,6 +155,7 @@ const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-accounts"];
 let viewStack = ["view-shelf"];
 
 function showView(id, { pushHistory = true } = {}) {
+  if (id !== "view-reader" && typeof readerFullscreen !== "undefined" && readerFullscreen) setReaderFullscreen(false);
   views.forEach((v) => (document.getElementById(v).hidden = v !== id));
   if (pushHistory) {
     if (ROOT_VIEWS.includes(id)) viewStack = [id];
@@ -179,6 +180,7 @@ function syncTabBar(activeId) {
 }
 
 function goBack() {
+  if (readerFullscreen) return setReaderFullscreen(false);  // Back first leaves full screen
   if (viewStack.length <= 1) {
     // Opened straight on an inner screen (a link): back means the shelf.
     const current = document.querySelector("section.view:not([hidden])");
@@ -1794,6 +1796,7 @@ async function _renderReaderPage(pdf, num) {
   // take a moment on a dense page, and the reader used to show "Loading…"
   // until it was done.
   document.getElementById("reader-page-label").textContent = `Page ${num} / ${pdf.numPages}`;
+  document.getElementById("reader-fs-label").textContent = `${num} / ${pdf.numPages}`;
 
   // Text layer: an invisible but selectable text overlay positioned over
   // the canvas, matching every glyph pdf.js just drew as pixels -- this is
@@ -1803,6 +1806,10 @@ async function _renderReaderPage(pdf, num) {
   textLayerDiv.innerHTML = "";
   textLayerDiv.style.width = `${viewport.width}px`;
   textLayerDiv.style.height = `${viewport.height}px`;
+  // pdf.js sizes and places every text piece by this value: without it the
+  // text layer (and the highlights and search marks drawn on it) only lined
+  // up with the page near 100% and drifted at any other zoom.
+  textLayerDiv.style.setProperty("--scale-factor", String(viewport.scale));
   if (typeof pdfjsLib.renderTextLayer === "function") {
     try {
       const textContent = await page.getTextContent();
@@ -1939,6 +1946,37 @@ function flipPage(delta) {
 document.getElementById("reader-page-label").addEventListener("click", () => renderReaderPage());
 document.getElementById("reader-prev").addEventListener("click", () => flipPage(-1));
 document.getElementById("reader-next").addEventListener("click", () => flipPage(1));
+
+// ---- Full screen: only the page, with a small floating bar (‹ page › exit) ----
+let readerFullscreen = false;
+
+function setReaderFullscreen(on) {
+  if (on === readerFullscreen) return;
+  readerFullscreen = on;
+  document.body.classList.toggle("reader-fs", on);
+  document.getElementById("reader-fs-bar").hidden = !on;
+  readerClosePanels();
+  // True full screen where the platform allows it: Telegram (8.0+) hides its
+  // own header; a browser hides its address bar. Elsewhere the reader still
+  // fills the app's whole window.
+  try {
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("8.0")) {
+      if (on) tg.requestFullscreen(); else tg.exitFullscreen();
+    } else if (!tg) {
+      if (on && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {});
+      if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+    }
+  } catch (_) { /* not supported: the in-app full screen is enough */ }
+  readerLastWidth = -1;  // the page width changes: refit it
+  setTimeout(() => renderReaderPage(), 150);
+}
+
+document.getElementById("reader-fullscreen").addEventListener("click", () => setReaderFullscreen(true));
+document.getElementById("reader-fs-exit").addEventListener("click", () => setReaderFullscreen(false));
+document.getElementById("reader-fs-prev").addEventListener("click", () => document.getElementById("reader-prev").click());
+document.getElementById("reader-fs-next").addEventListener("click", () => document.getElementById("reader-next").click());
+// Leaving the browser's full screen (Back / swipe) leaves the reader's too.
+document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && readerFullscreen && !tg) setReaderFullscreen(false); });
 
 // Tapping the percentage snaps back to fit the page to the screen.
 document.getElementById("reader-zoom-label").addEventListener("click", () => {
