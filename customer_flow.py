@@ -1,7 +1,7 @@
 """
 Customer-facing "⭐ My Plan" panel: current plan (Basic / Pro / Max, see
 config.TIERS) and what's left of it, where to buy or upgrade, payment
-history, referrals, and language preference.
+history, and language preference.
 
 No payments are taken in this bot: plans and 📚 Requested Books are bought
 through the sales bot (config.SALES_BOT_USERNAME), and the admin gives the
@@ -30,7 +30,6 @@ import ui_text
 from config import (
     ADMIN_USER_IDS,
     WEBAPP_URL,
-    REFERRAL_BONUS_DAYS,
     SALES_BOT_NAME,
     SALES_BOT_USERNAME,
     TIER_ORDER,
@@ -546,27 +545,8 @@ async def cmd_refund(message: Message):
 
 @router.callback_query(F.data == "plan:referral")
 async def handle_referral(callback: CallbackQuery):
-    await callback.answer()
-    user_id = callback.from_user.id
-    payload = subscriptions.get_referral_link_payload(user_id)
-
-    from bot_instance import bot as tg_bot
-    bot_info = await tg_bot.get_me()
-
-    link = f"https://t.me/{bot_info.username}?start={payload}"
-    stats = subscriptions.get_referral_stats(user_id)
-    await callback.message.answer(
-        "🤝 *Affiliate Program*\n\n"
-        f"Share your link: {md(link)}\n\n"
-        f"Every friend who signs up through it and becomes Premium for the first time earns you BOTH "
-        f"{REFERRAL_BONUS_DAYS} free days of Premium -- no limit on how many times this can happen, so "
-        "the more people you bring in, the more free Premium you build up.\n\n"
-        "📊 *Your stats*\n"
-        f"Joined via your link: {stats['referred_count']}\n"
-        f"Converted to Premium: {stats['converted_count']}\n"
-        f"Bonus days earned so far: {stats['bonus_days_earned']}",
-        parse_mode="Markdown",
-    )
+    """The 🤝 Affiliate Program button in an old My Plan message: the program has ended."""
+    await callback.answer("The affiliate program has ended.", show_alert=True)
 
 
 @router.callback_query(F.data == "plan:history")

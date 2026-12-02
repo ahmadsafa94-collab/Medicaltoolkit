@@ -309,9 +309,6 @@ DEFAULT_TIER = "pro"
 # What answers switch to once a user is past their tier's monthly budget.
 BUDGET_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
 
-# Both sides of a referral get this many bonus days of Premium once the
-# REFERRED user completes their first successful Stars payment.
-REFERRAL_BONUS_DAYS = 30
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend
 # for the admin cost dashboard (cost_ledger.py) -- NOT sent to either API.

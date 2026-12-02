@@ -476,7 +476,6 @@ def my_plan_kb(sales_username: str, sales_name: str) -> InlineKeyboardMarkup:
     # menu. customer_flow still handles the old "plan:language" callback, so
     # the button in any My Plan message already sitting in a user's chat
     # history keeps working instead of going silently dead.
-    rows.append([InlineKeyboardButton(text="🤝 Affiliate Program", callback_data="plan:referral")])
     rows.append([InlineKeyboardButton(text="🧾 Payment history", callback_data="plan:history")])
     rows.append([InlineKeyboardButton(text="🆘 Payment help / refunds", callback_data="plan:paysupport")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -496,7 +495,6 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="🧪 Test functionality", callback_data="admin:test")],
             [InlineKeyboardButton(text="🪵 Recent errors", callback_data="admin:errors")],
             [InlineKeyboardButton(text="🐞 Reported problems", callback_data="admin:reports")],
-            [InlineKeyboardButton(text="🤝 Top Referrers", callback_data="admin:referrals")],
             [InlineKeyboardButton(text="📚 Book Requests", callback_data="admin:bookrequests")],
             [InlineKeyboardButton(text="🏥 Specialty libraries", callback_data="admin:shlib")],
         ]

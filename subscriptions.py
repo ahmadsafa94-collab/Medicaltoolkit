@@ -55,7 +55,6 @@ from config import (
     FREE_DAILY_BOOK_PROCESSING,
     FREE_DAILY_FLASHCARD_SETS,
     FREE_SHELF_BOOKS,
-    REFERRAL_BONUS_DAYS,
 )
 
 
@@ -215,9 +214,6 @@ def _default_sub(user_id: int) -> dict:
         "premium_tier": None,
         "trial_used": {"ecg": False, "lab": False},
         "language": "English",
-        "referred_by": None,
-        "referral_credited": False,
-        "referral_credits": [],
         "blocked": False,
         "payments": [],
         "created_at": time.time(),
@@ -443,9 +439,6 @@ def touch_user(user_id: int, username: str | None = None) -> bool:
     last_seen fresh on every subscription write regardless of username.
 
     Returns True if this was the user's FIRST ever contact with the bot.
-    /start uses that to decide whether a referral deep link counts: the
-    index is the only record written for a user who has merely started the
-    bot, so it's the one dependable "have we seen you before?" signal.
     """
     return _touch_index(user_id, username)
 
@@ -475,8 +468,8 @@ def grant_premium(user_id: int, days: int, source: str = "admin", tier: str | No
     """
     Grant/extend Premium by `days`. If the user already has unexpired
     Premium, this EXTENDS from their current expiry rather than resetting
-    the clock to now -- a renewal payment (or a referral bonus landing on
-    top of a paid plan) should always add on top, never shorten what they
+    the clock to now -- a renewal (or another grant landing on top of a
+    paid plan) should always add on top, never shorten what they
     already had. Returns the new premium_until timestamp.
     """
     sub = _load(user_id)
@@ -826,19 +819,18 @@ def record_refund(user_id: int, charge_id: str) -> dict | None:
                 "ts": now,
             }
         )
-        # The payment that earned a referral bonus is refunded: both bonuses
-        # go too (they used to stay -- two accounts and one refund were 60
-        # free days).
+        # The payment that earned a referral bonus (from the affiliate
+        # program this bot used to run) is refunded: both bonuses go too.
         referrer_id = sub.get("referred_by")
         if (
             original is not None and charge_id and sub.get("referral_credit_charge") == charge_id
             and not sub.get("referral_clawed_back")
         ):
-            _shorten_premium(sub, REFERRAL_BONUS_DAYS, now)
+            _shorten_premium(sub, _PAST_REFERRAL_BONUS_DAYS, now)
             sub["referral_clawed_back"] = True
             if referrer_id:
                 referrer = _load(referrer_id)
-                _shorten_premium(referrer, REFERRAL_BONUS_DAYS, now)
+                _shorten_premium(referrer, _PAST_REFERRAL_BONUS_DAYS, now)
                 _save(referrer_id, referrer)
         _save(user_id, sub)
         return dict(original) if original is not None else None
@@ -856,86 +848,9 @@ def has_ever_paid(user_id: int) -> bool:
     return bool(_load(user_id).get("payments"))
 
 
-# ---------------------------------------------------------------------------
-# Referrals
-# ---------------------------------------------------------------------------
-
-def get_referral_link_payload(user_id: int) -> str:
-    """
-    The bot's own Telegram id doubles as its referral code -- no separate
-    opaque-code registry needed. bot.py builds the full t.me/<bot>?start=...
-    deep link around this payload.
-    """
-    return f"ref_{user_id}"
-
-
-def register_referral(new_user_id: int, referrer_id: int) -> bool:
-    """
-    Called from /start when a brand-new user arrives via a ?start=ref_<id>
-    deep link. Only takes effect for a genuinely NEW user -- an existing
-    user re-tapping a referral link doesn't retroactively get a referrer,
-    and self-referral is rejected. Returns True if the referral was
-    recorded.
-
-    The subscription-file check below is NOT sufficient on its own to prove
-    a user is new: someone who has only ever tapped /start has no
-    subscription file at all (touch_user writes the users index, and it's
-    _save that creates the file), so this check alone would let such a user
-    be retroactively claimed by whoever's referral link they next tapped --
-    miscrediting the referrer and skewing the admin's signup-source split.
-    Callers must therefore gate on touch_user()'s "first ever contact"
-    return value; this stays as a second line of defense.
-    """
-    if referrer_id == new_user_id:
-        return False
-    # Only a real user of this bot can be a referrer: any integer in the link
-    # used to be accepted (a never-seen id got Premium and a phantom record,
-    # and a group id the bot is in received the credit message).
-    if not isinstance(referrer_id, int) or referrer_id <= 0 or referrer_id not in set(all_user_ids()):
-        return False
-    if os.path.exists(_sub_path(new_user_id)):
-        return False
-    sub = _default_sub(new_user_id)
-    sub["referred_by"] = referrer_id
-    _save(new_user_id, sub)
-    return True
-
-
-def maybe_credit_referral(user_id: int, charge_id: str | None = None) -> int | None:
-    """
-    Call right after a user's FIRST successful Stars payment. If they were
-    referred and haven't been credited yet, grants REFERRAL_BONUS_DAYS of
-    Premium to BOTH the referrer and this user, on top of whatever plan they
-    just bought. Returns the referrer's user_id if a credit was granted,
-    else None (not referred, or already credited).
-
-    The credit is also logged onto the REFERRER's own record
-    (referral_credits) -- not just applied via grant_premium -- so
-    get_referral_stats()/get_referral_leaderboard() have an exact, permanent
-    history of who each affiliate actually converted and how many bonus
-    days they've earned, independent of whatever REFERRAL_BONUS_DAYS is
-    configured to today.
-    """
-    sub = _load(user_id)
-    if sub.get("referral_credited") or not sub.get("referred_by"):
-        return None
-
-    referrer_id = sub["referred_by"]
-    grant_premium(referrer_id, REFERRAL_BONUS_DAYS, source="referral")
-    grant_premium(user_id, REFERRAL_BONUS_DAYS, source="referral")
-
-    referrer_sub = _load(referrer_id)
-    referrer_sub.setdefault("referral_credits", []).append(
-        {"ts": time.time(), "days": REFERRAL_BONUS_DAYS, "referred_user_id": user_id}
-    )
-    _save(referrer_id, referrer_sub)
-
-    sub = _load(user_id)
-    sub["referral_credited"] = True
-    # Remembered so that refunding this payment takes both bonuses back.
-    sub["referral_credit_charge"] = charge_id
-    _save(user_id, sub)
-    return referrer_id
+# Bonus days the old affiliate program gave each side of a referral -- only
+# needed now to take them back when the payment that earned them is refunded.
+_PAST_REFERRAL_BONUS_DAYS = 30
 
 
 def _shorten_premium(sub: dict, days: int, now: float) -> None:
@@ -949,55 +864,6 @@ def _shorten_premium(sub: dict, days: int, now: float) -> None:
             sub["premium_until"] = new_until
 
 
-def get_referral_stats(user_id: int) -> dict:
-    """
-    Rolled-up numbers for the 🤝 Affiliate Program panel (customer_flow.py's
-    handle_referral): how many people signed up via this user's link,
-    how many of those went on to convert (first Premium payment, crediting
-    the bonus), and the total bonus days earned from referrals so far.
-    referred_count scans every user's record the same way get_bot_stats/
-    get_revenue_stats already do -- fine at this bot's scale, and keeps this
-    consistent with those rather than needing a separate reverse-index.
-    """
-    referred_count = 0
-    for uid in all_user_ids():
-        if uid == user_id:
-            continue
-        if _load(uid).get("referred_by") == user_id:
-            referred_count += 1
-
-    credits = _load(user_id).get("referral_credits", [])
-    return {
-        "referred_count": referred_count,
-        "converted_count": len(credits),
-        "bonus_days_earned": sum(c.get("days", 0) for c in credits),
-    }
-
-
-def get_referral_leaderboard(limit: int = 10) -> list[dict]:
-    """
-    Top affiliates by converted referrals, for the admin panel's
-    "🤝 Top Referrers" view -- who's actually driving paying signups, not
-    just link clicks (referred_count without a conversion is free to fake
-    by spamming the link; converted_count means a real Premium purchase
-    happened).
-    """
-    rows = []
-    for uid in all_user_ids():
-        credits = _load(uid).get("referral_credits", [])
-        if not credits:
-            continue
-        rows.append(
-            {
-                "user_id": uid,
-                "converted_count": len(credits),
-                "bonus_days_earned": sum(c.get("days", 0) for c in credits),
-            }
-        )
-    rows.sort(key=lambda r: r["converted_count"], reverse=True)
-    return rows[:limit]
-
-
 # ---------------------------------------------------------------------------
 # Admin stats
 # ---------------------------------------------------------------------------
@@ -1007,15 +873,10 @@ def get_bot_stats() -> dict:
     ids = all_user_ids()
     now = time.time()
     premium_count = 0
-    referred_signups = 0
-    referral_conversions = 0
     for uid in ids:
         sub = _load(uid)
         if sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now:
             premium_count += 1
-        if sub.get("referred_by"):
-            referred_signups += 1
-        referral_conversions += len(sub.get("referral_credits", []))
 
     idx = _load_index()
     active_7d = sum(1 for e in idx.values() if now - e.get("last_seen", 0) <= 7 * 86400)
@@ -1026,14 +887,6 @@ def get_bot_stats() -> dict:
         "premium_users": premium_count,
         "active_7d": active_7d,
         "active_30d": active_30d,
-        # How each user arrived. There are exactly two routes into the bot:
-        # a "?start=ref_<id>" referral deep link (register_referral stamps
-        # referred_by), or anything else -- the plain t.me/<bot> link, a
-        # search, a forward. So "direct" is the remainder by definition, not
-        # a separately-tracked signal, and the two always sum to total_users.
-        "referred_signups": referred_signups,
-        "direct_signups": len(ids) - referred_signups,
-        "referral_conversions": referral_conversions,
     }
 
 

@@ -198,7 +198,7 @@ register_book_qa_handlers(dp)
 admin_flow.register_admin_handlers(dp)
 
 # Customer "My Plan" panel: plan and usage, buying in the sales bot
-# contact-admin flow, referrals, payment history, language -- see customer_flow.py.
+# payment history, language -- see customer_flow.py.
 customer_flow.register_customer_handlers(dp)
 
 # Drugs Info -> Drug LookUp (free-form Q&A grounded in a single drug's FDA
@@ -286,31 +286,11 @@ async def cmd_start(message: Message):
     instead, so the keyboard itself IS the menu. /help still has the full
     rundown for anyone who wants the details on what each button does.
 
-    Also: records this user in the global index (touch_user -- captures
-    their @username too, which subscriptions._save() alone never does), and
-    parses a "?start=ref_<id>" deep-link payload (see customer_flow.py's
-    handle_referral for how that link is generated) so a brand-new user who
-    arrived via a friend's referral link gets credited once they later pay
-    -- see subscriptions.register_referral/maybe_credit_referral.
+    Also records this user in the global index (touch_user -- captures
+    their @username too, which subscriptions._save() alone never does).
     """
     user_id = message.from_user.id
-    # Whether this is their first-ever contact is what decides if a referral
-    # link counts, and only the users index records it -- a user who has just
-    # tapped /start has no subscription record for register_referral to see.
-    # Taken from touch_user itself so the answer can't depend on the order
-    # these two calls happen to be written in.
-    is_new_user = subscriptions.touch_user(user_id, message.from_user.username)
-
-    args = message.text.split(maxsplit=1)
-    if is_new_user and len(args) > 1:
-        payload = args[1].strip()
-        if payload.startswith("ref_"):
-            try:
-                referrer_id = int(payload[len("ref_"):])
-            except ValueError:
-                referrer_id = None
-            if referrer_id is not None:
-                subscriptions.register_referral(user_id, referrer_id)
+    subscriptions.touch_user(user_id, message.from_user.username)
 
     text = (
         "Welcome to the Medical Toolkit bot 👋\n\n"
