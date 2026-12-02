@@ -20,11 +20,11 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=53" />
-  <link rel="stylesheet" href="fonts.css?v=53" />
-  <link rel="stylesheet" href="themes.css?v=53" />
+  <link rel="stylesheet" href="style.css?v=54" />
+  <link rel="stylesheet" href="fonts.css?v=54" />
+  <link rel="stylesheet" href="themes.css?v=54" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="theme.js?v=53"></script>
+  <script src="theme.js?v=54"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
   <script src="vendor/pdf.min.js"></script>
 </head>
@@ -34,7 +34,7 @@
 
   <!-- Welcome splash (splash.js): plays over the app while it loads, then dissolves. -->
   <div id="splash"></div>
-  <script src="splash.js?v=53"></script>
+  <script src="splash.js?v=54"></script>
 
   <!-- ============ SHELF (root) ============ -->
   <section id="view-shelf" class="view">
@@ -591,6 +591,7 @@
       <div id="account-pane" hidden>
         <h2 id="account-title"></h2>
         <p id="account-sub" class="muted"></p>
+        <div id="account-access" class="account-access"></div>
         <button id="account-manage" class="btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Manage accounts</button>
         <button id="account-logout" class="btn secondary" hidden><svg class="ic" aria-hidden="true"><use href="#i-log-out"/></svg> Log out</button>
       </div>
@@ -600,26 +601,67 @@
 
   <!-- ============ ACCOUNTS (admin) ============ -->
   <section id="view-accounts" class="view" hidden>
-    <header class="topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Accounts</h1></header>
+    <header class="topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> User management</h1></header>
     <div id="acc-list-pane">
       <div class="panel">
-        <p><strong>New account</strong></p>
+        <p><strong>Add a user</strong></p>
         <p class="muted">Leave the password empty to generate one. It is shown once: send it to the person with the username.</p>
+        <input id="acc-new-email" class="drug-input" type="email" autocapitalize="off" spellcheck="false" placeholder="Email (optional)" />
         <input id="acc-new-user" class="drug-input" type="text" autocapitalize="off" spellcheck="false" placeholder="Username, e.g. dr.sara" />
         <input id="acc-new-pass" class="drug-input" type="text" autocapitalize="off" spellcheck="false" placeholder="Password (optional)" />
+        <label class="vol-label" for="acc-new-days">Access</label>
+        <div class="acc-days-row">
+          <select id="acc-new-days" class="ask-select">
+            <option value="7">1 week</option>
+            <option value="30" selected>1 month (30 days)</option>
+            <option value="90">3 months</option>
+            <option value="180">6 months</option>
+            <option value="365">1 year</option>
+            <option value="custom">Custom number of days…</option>
+            <option value="unlimited">No end date</option>
+          </select>
+          <input id="acc-new-days-custom" class="drug-input" type="number" min="1" max="3650" inputmode="numeric" placeholder="Days" hidden />
+        </div>
         <input id="acc-new-note" class="drug-input" type="text" maxlength="200" placeholder="Note, e.g. name or group (optional)" />
         <button id="acc-create" class="btn ask-send-btn"><svg class="ic" aria-hidden="true"><use href="#i-user-check"/></svg> Create account</button>
         <div id="acc-created" class="acc-created" hidden></div>
       </div>
       <div class="panel">
-        <div class="reader-panel-head"><strong>All accounts</strong><span id="acc-count" class="muted"></span></div>
+        <div class="reader-panel-head"><strong>All users</strong><span id="acc-count" class="muted"></span></div>
         <div id="acc-list" class="acc-list"></div>
       </div>
     </div>
     <div id="acc-log-pane" hidden>
       <div class="panel">
         <div class="reader-panel-head"><strong id="acc-log-title"></strong>
-          <button id="acc-log-back" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg> All accounts</button></div>
+          <button id="acc-log-back" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg> All users</button></div>
+        <div id="acc-log-account"></div>
+      </div>
+      <div class="panel">
+        <p><strong><svg class="ic" aria-hidden="true"><use href="#i-key-round"/></svg> Access</strong></p>
+        <div id="acc-access-info"></div>
+        <div class="acc-days-row">
+          <select id="acc-access-days" class="ask-select">
+            <option value="7">1 week</option>
+            <option value="30" selected>1 month</option>
+            <option value="90">3 months</option>
+            <option value="180">6 months</option>
+            <option value="365">1 year</option>
+          </select>
+        </div>
+        <div class="acc-actions">
+          <button class="mini-btn" data-access-mode="extend"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Extend by this</button>
+          <button class="mini-btn" data-access-mode="set"><svg class="ic" aria-hidden="true"><use href="#i-rotate-cw"/></svg> Restart from today</button>
+          <button class="mini-btn" data-access-mode="unlimited">No end date</button>
+          <button class="mini-btn" id="acc-email-edit"><svg class="ic" aria-hidden="true"><use href="#i-pencil"/></svg> Email</button>
+        </div>
+      </div>
+      <div class="panel">
+        <p><strong><svg class="ic" aria-hidden="true"><use href="#i-activity"/></svg> Usage and cost</strong></p>
+        <div id="acc-cost"></div>
+      </div>
+      <div class="panel">
+        <p><strong>Activity</strong></p>
         <div id="acc-log-stats"></div>
       </div>
       <div class="panel"><p><strong><svg class="ic" aria-hidden="true"><use href="#i-triangle-alert"/></svg> Errors</strong></p><div id="acc-log-errors" class="acc-events"></div></div>
@@ -631,8 +673,9 @@
     <button class="tab is-active" data-tab="view-shelf"><span><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg></span><small>Shelf</small></button>
     <button class="tab" data-tab="view-ask"><span><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg></span><small>Ask your books</small></button>
     <button class="tab" data-tab="view-drugs"><span><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span><small>Drugs</small></button>
+    <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=53"></script>
+  <script src="app.js?v=54"></script>
 </body>
 </html>

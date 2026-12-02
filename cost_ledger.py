@@ -17,6 +17,7 @@ with defaults throughout so an older/stubbed response object without a
 `.usage` attribute just logs nothing instead of raising.
 """
 
+import contextvars
 import json
 import logging
 import os
@@ -34,6 +35,17 @@ logger = logging.getLogger(__name__)
 
 _ADMIN_DIR = os.path.join(STORAGE_DIR, "_admin")
 _LOG_PATH = os.path.join(_ADMIN_DIR, "cost_log.jsonl")
+
+# Who the work is for: set once per request (webapp_api.require_user) or per
+# Telegram update (bot.py's middleware), so every AI call made while serving
+# it -- in that coroutine, its worker threads (asyncio.to_thread copies the
+# context) and background jobs it starts -- is charged to that user without
+# every call site passing a user id along.
+current_user: contextvars.ContextVar = contextvars.ContextVar("cost_user", default=None)
+
+
+def _who(user_id):
+    return user_id if user_id is not None else current_user.get()
 
 
 def _append(entry: dict) -> None:
@@ -66,7 +78,7 @@ def record_claude_response(feature: str, response, user_id: int | None = None) -
             "ts": time.time(),
             "kind": "claude",
             "feature": feature,
-            "user_id": user_id,
+            "user_id": _who(user_id),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "usd": usd,
@@ -85,7 +97,7 @@ def record_voyage_tokens(feature: str, total_tokens: int, user_id: int | None = 
             "ts": time.time(),
             "kind": "voyage",
             "feature": feature,
-            "user_id": user_id,
+            "user_id": _who(user_id),
             "tokens": total_tokens,
             "usd": usd,
         }
@@ -130,3 +142,65 @@ def summarize_costs(days: int = 30) -> dict:
         logger.exception("Failed to read cost ledger")
 
     return {"total_usd": total, "calls": calls, "by_feature": by_feature}
+
+
+def user_costs(user_ids, days: int | None = None) -> dict:
+    """
+    What these user ids (an account's Telegram id and website id) have cost:
+    {"total_usd", "calls", "by_feature": {feature: {"usd", "calls"}},
+     "last_30d_usd", "since": first ts or None}. Calls logged before the
+    user was recorded on every call are not included.
+    """
+    ids = {int(u) for u in user_ids if u}
+    out = {"total_usd": 0.0, "calls": 0, "by_feature": {}, "last_30d_usd": 0.0, "since": None}
+    if not ids or not os.path.exists(_LOG_PATH):
+        return out
+    now = time.time()
+    cutoff = now - days * 86400 if days else 0
+    try:
+        with open(_LOG_PATH) as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                uid = entry.get("user_id")
+                if uid is None or int(uid) not in ids or entry.get("ts", 0) < cutoff:
+                    continue
+                usd = float(entry.get("usd") or 0.0)
+                feat = entry.get("feature") or "other"
+                row = out["by_feature"].setdefault(feat, {"usd": 0.0, "calls": 0})
+                row["usd"] += usd
+                row["calls"] += 1
+                out["total_usd"] += usd
+                out["calls"] += 1
+                if entry.get("ts", 0) >= now - 30 * 86400:
+                    out["last_30d_usd"] += usd
+                if out["since"] is None or entry.get("ts", now) < out["since"]:
+                    out["since"] = entry.get("ts")
+    except OSError:
+        logger.exception("Failed to read cost ledger")
+    out["by_feature"] = dict(sorted(out["by_feature"].items(), key=lambda kv: -kv[1]["usd"]))
+    return out
+
+
+def costs_by_user(days: int | None = None) -> dict:
+    """{user_id: usd} for every user in the log (one pass), for the accounts list."""
+    totals: dict[int, float] = {}
+    if not os.path.exists(_LOG_PATH):
+        return totals
+    cutoff = time.time() - days * 86400 if days else 0
+    try:
+        with open(_LOG_PATH) as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                uid = entry.get("user_id")
+                if uid is None or entry.get("ts", 0) < cutoff:
+                    continue
+                totals[int(uid)] = totals.get(int(uid), 0.0) + float(entry.get("usd") or 0.0)
+    except OSError:
+        logger.exception("Failed to read cost ledger")
+    return totals

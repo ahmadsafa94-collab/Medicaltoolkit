@@ -241,7 +241,9 @@ def is_premium(user_id: int) -> bool:
     acct = accounts.linked_account(user_id)
     if acct:
         if acct["access"] == "full":
-            return True
+            # An admin-made account has access until its end date, if it has one.
+            if not acct.get("expires_at") or acct["expires_at"] > time.time():
+                return True
         payer = acct.get("paid_by")
         if payer and int(payer) != int(user_id) and _own_premium(int(payer)):
             return True

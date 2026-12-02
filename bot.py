@@ -110,6 +110,7 @@ import ui_text
 import pdf_export
 import session_cache
 import subscriptions
+import cost_ledger
 import user_history
 from bot_instance import bot
 
@@ -137,6 +138,8 @@ async def _block_gate(handler, event, data):
     blocked, so an accidental self-block can't lock anyone out of /admin.
     """
     user = data.get("event_from_user")
+    if user is not None:
+        cost_ledger.current_user.set(user.id)  # AI calls while handling this update are charged to them
     if user is None or subscriptions.is_admin(user.id) or not subscriptions.is_blocked(user.id):
         return await handler(event, data)
     # Money already taken must still be recorded (and be refundable with its

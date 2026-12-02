@@ -125,7 +125,8 @@ def linked_account(telegram_id: int) -> dict | None:
             for name, a in _load().items():
                 if a.get("disabled"):
                     continue
-                entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by")}
+                entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by"),
+                         "expires_at": a.get("expires_at")}
                 # The website identity of an account never used in Telegram
                 # (see web_session) counts as linked too.
                 for key in ("web_id", "telegram_id"):
@@ -251,25 +252,124 @@ def list_accounts() -> list[dict]:
             "note": a.get("note") or "",
             "access": a.get("access") or "full",
             "paid_by": a.get("paid_by"),
+            "email": a.get("email"),
+            "access_start": a.get("access_start") or a.get("created"),
+            "access_days": a.get("access_days"),
+            "expires_at": a.get("expires_at"),
+            "user_ids": [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)],
         })
     return out
 
 
-def create_account(username, password: str | None = None, note: str = "") -> tuple[str, str]:
-    """Returns (username, password): the password is shown to the admin once, then only its hash is kept."""
+EMAIL_RE = re.compile(r"[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,24}")
+MAX_ACCESS_DAYS = 3650
+
+
+def clean_email(raw) -> str | None:
+    email = str(raw or "").strip()
+    if not email:
+        return None
+    if not EMAIL_RE.fullmatch(email):
+        raise AccountError("That email address doesn't look right.")
+    return email.lower()
+
+
+def clean_days(raw) -> int | None:
+    """Access length in days, or None for no end date."""
+    if raw in (None, "", 0, "0", "unlimited"):
+        return None
+    try:
+        days = int(raw)
+    except (TypeError, ValueError):
+        raise AccountError("Choose how long the access lasts.")
+    if not 1 <= days <= MAX_ACCESS_DAYS:
+        raise AccountError(f"Access can last 1 to {MAX_ACCESS_DAYS} days (or no end date).")
+    return days
+
+
+def create_account(username, password: str | None = None, note: str = "", email=None, days=None) -> tuple[str, str]:
+    """
+    Returns (username, password): the password is shown to the admin once,
+    then only its hash is kept. `days`: how long the access lasts from now
+    (None = no end date).
+    """
     name = clean_username(username)
     password = password or generate_password()
     if len(password) < MIN_PASSWORD:
         raise AccountError(f"A password needs at least {MIN_PASSWORD} characters.")
+    email = clean_email(email)
+    days = clean_days(days)
+    now = time.time()
     with _lock:
         data = _load()
         if name in data:
             raise AccountError("That username already exists.")
-        data[name] = {"password": _hash(password), "created": time.time(), "telegram_id": None,
-                      "disabled": False, "note": str(note or "")[:200]}
+        if email and any(a.get("email") == email for a in data.values()):
+            raise AccountError("Another account already uses that email address.")
+        data[name] = {"password": _hash(password), "created": now, "telegram_id": None,
+                      "disabled": False, "note": str(note or "")[:200], "email": email,
+                      "access_start": now, "access_days": days,
+                      "expires_at": now + days * 86400 if days else None}
         _save(data)
-    log_event(name, {"kind": "created"})
+    log_event(name, {"kind": "created", "detail": f"{days} days" if days else "no end date"})
     return name, password
+
+
+def set_access(username, days=None, mode: str = "extend") -> dict:
+    """
+    Change an admin-made account's access: "extend" adds `days` (from its end
+    date, or from now if it has ended), "set" makes it `days` from now,
+    "unlimited" removes the end date. Returns {expires_at, access_days}.
+    """
+    now = time.time()
+
+    def apply(a):
+        if mode == "unlimited":
+            a["expires_at"] = None
+            a["access_days"] = None
+        else:
+            d = clean_days(days)
+            if d is None:
+                raise AccountError("Choose a number of days.")
+            if mode == "extend" and a.get("expires_at") and a["expires_at"] > now:
+                a["expires_at"] = a["expires_at"] + d * 86400
+                a["access_days"] = (a.get("access_days") or 0) + d
+            else:
+                a["access_start"] = now
+                a["expires_at"] = now + d * 86400
+                a["access_days"] = d
+        return {"expires_at": a.get("expires_at"), "access_days": a.get("access_days")}
+
+    result = _update(username, apply)
+    log_event(clean_username(username), {"kind": "access_changed", "detail": mode if mode == "unlimited" else f"{mode} {days} days"})
+    return result
+
+
+def set_email(username, email) -> None:
+    email = clean_email(email)
+    name = clean_username(username)
+    with _lock:
+        data = _load()
+        if name not in data:
+            raise AccountError("No such account.")
+        if email and any(a.get("email") == email for n, a in data.items() if n != name):
+            raise AccountError("Another account already uses that email address.")
+        data[name]["email"] = email
+        _save(data)
+
+
+def account(username) -> dict | None:
+    """The stored record (without the password hash), or None."""
+    a = _load().get(str(username or "").strip().lower())
+    if a is None:
+        return None
+    return {k: v for k, v in a.items() if k != "password"}
+
+
+def account_user_ids(username) -> list[int]:
+    """Every user id this account has acted as: its Telegram account and its website id."""
+    a = _load().get(str(username or "").strip().lower()) or {}
+    return [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)]
 
 
 def _update(username: str, fn) -> dict:

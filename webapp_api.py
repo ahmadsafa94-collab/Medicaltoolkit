@@ -29,6 +29,7 @@ holding one HTTP request open for however long a multi-minute job takes.
 
 import book_check
 import book_store
+import cost_ledger
 import asyncio
 import contextvars
 import logging
@@ -152,6 +153,7 @@ def require_user(request: Request) -> dict:
     if not subscriptions.is_admin(user["id"]) and subscriptions.is_blocked(user["id"]):
         raise ApiError(status_code=403, detail="Your access to this bot has been suspended.")
     _request_user_id.set(user["id"])
+    cost_ledger.current_user.set(user["id"])  # every AI call made for this request is charged to them
     request.state.user_id = user["id"]  # for the account activity log (AccountLogMiddleware)
     return user
 
@@ -3251,6 +3253,28 @@ async def backfill_shared_chapters() -> None:
 # with each account's activity log.
 # ---------------------------------------------------------------------------
 
+def _access_details(uid: int, admin: bool, username: str | None) -> dict:
+    """
+    What the profile sheet shows: the kind of access, how long it lasts and
+    until when. {kind, label, until (ts|None), start (ts|None), days (int|None)}.
+    """
+    if admin:
+        return {"kind": "admin", "label": "Admin: full access", "until": None, "start": None, "days": None}
+    acct = accounts.account(username) if username else None
+    if acct and (acct.get("access") or "full") == "full":
+        return {"kind": "account", "label": "Full access (account given by the admin)",
+                "until": acct.get("expires_at"), "start": acct.get("access_start") or acct.get("created"),
+                "days": acct.get("access_days")}
+    payer = int(acct["paid_by"]) if acct and acct.get("paid_by") else uid
+    sub = subscriptions.get_status(payer)
+    until = sub.get("premium_until") if sub.get("plan") == "premium" else None
+    if until and until > time.time():
+        return {"kind": "premium", "label": "Premium (paid with Telegram Stars)", "until": until, "start": None, "days": None}
+    if acct:
+        return {"kind": "expired", "label": "Premium has ended", "until": until, "start": None, "days": None}
+    return {"kind": "guest", "label": "Guest: free daily limits", "until": None, "start": None, "days": None}
+
+
 async def me_endpoint(request: Request):
     user = require_user(request)
     uid = user["id"]
@@ -3268,7 +3292,8 @@ async def me_endpoint(request: Request):
         not admin and not username and subscriptions.has_paid_premium(uid) and not accounts.paid_account_of(uid)
     )
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
-           "can_register": can_register and not user.get("web"), "web": bool(user.get("web"))}
+           "can_register": can_register and not user.get("web"), "web": bool(user.get("web")),
+           "access": _access_details(uid, admin, username)}
     if not full:
         summary = subscriptions.usage_summary(uid)
         out["guest"] = {
@@ -3346,16 +3371,43 @@ def _account_call(fn, *args):
 
 async def admin_accounts_list(request: Request):
     _require_admin(request)
-    return JSONResponse({"accounts": accounts.list_accounts()})
+
+    def build():
+        costs = cost_ledger.costs_by_user()
+        costs_30 = cost_ledger.costs_by_user(30)
+        out = accounts.list_accounts()
+        for a in out:
+            a["cost_usd"] = round(sum(costs.get(u, 0.0) for u in a["user_ids"]), 4)
+            a["cost_30d_usd"] = round(sum(costs_30.get(u, 0.0) for u in a["user_ids"]), 4)
+        return out
+
+    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time()})
 
 
 async def admin_account_create(request: Request):
     _require_admin(request)
     body = await _json_body(request)
     name, password = await asyncio.to_thread(
-        _account_call, accounts.create_account, body.get("username"), (body.get("password") or None), _text(body, "note", 200)
+        _account_call, accounts.create_account, body.get("username"), (body.get("password") or None),
+        _text(body, "note", 200), body.get("email"), body.get("days"),
     )
     return JSONResponse({"username": name, "password": password})
+
+
+async def admin_account_access(request: Request):
+    """Extend, reset or remove the end date of an account's access."""
+    _require_admin(request)
+    body = await _json_body(request)
+    mode = body.get("mode") if body.get("mode") in ("extend", "set", "unlimited") else "extend"
+    result = await asyncio.to_thread(_account_call, accounts.set_access, request.path_params["username"], body.get("days"), mode)
+    return JSONResponse(result)
+
+
+async def admin_account_email(request: Request):
+    _require_admin(request)
+    body = await _json_body(request)
+    await asyncio.to_thread(_account_call, accounts.set_email, request.path_params["username"], body.get("email"))
+    return JSONResponse({"ok": True})
 
 
 async def admin_account_password(request: Request):
@@ -3386,7 +3438,15 @@ async def admin_account_delete(request: Request):
 
 async def admin_account_log(request: Request):
     _require_admin(request)
-    return JSONResponse(await asyncio.to_thread(_account_call, accounts.read_log, request.path_params["username"]))
+    name = request.path_params["username"]
+
+    def build():
+        data = _account_call(accounts.read_log, name)
+        data["account"] = accounts.account(name)
+        data["costs"] = cost_ledger.user_costs(accounts.account_user_ids(name))
+        return data
+
+    return JSONResponse(await asyncio.to_thread(build))
 
 
 
@@ -3454,6 +3514,8 @@ routes = [
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
     Route("/api/admin/accounts/{username}/log", admin_account_log, methods=["GET"]),
+    Route("/api/admin/accounts/{username}/access", admin_account_access, methods=["POST"]),
+    Route("/api/admin/accounts/{username}/email", admin_account_email, methods=["POST"]),
     Route("/api/admin/accounts/{username}", admin_account_delete, methods=["DELETE"]),
     Route("/api/ask/library", ask_library, methods=["GET"]),
     Route("/api/ask/multi", ask_multi, methods=["POST"]),

@@ -151,7 +151,7 @@ const views = [
 // rather than being pushed onto it, so the Telegram BackButton is hidden
 // there -- there is nothing above a tab to go back to, and switching tabs
 // is not a step you reverse.
-const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs"];
+const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-accounts"];
 let viewStack = ["view-shelf"];
 
 function showView(id, { pushHistory = true } = {}) {
@@ -3615,6 +3615,7 @@ function wireDrugsTab() {
       showView(t.dataset.tab);
       if (t.dataset.tab === "view-shelf") setShelfTab(shelfTab);
       if (t.dataset.tab === "view-ask") loadAskLibrary();
+      if (t.dataset.tab === "view-accounts") openAccounts();
     });
   });
   document.querySelectorAll("#view-drugs .subtab").forEach((t) => {
@@ -5764,11 +5765,13 @@ function renderAccountUI() {
   else if (me.username) btn.innerHTML = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
   else btn.innerHTML = `${ic("user-check")} <span>Premium</span>`;
   btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired" || !!me.can_register);
+  document.getElementById("tab-users").hidden = !me.is_admin;  // User management: the admin's own tab
   const banner = document.getElementById("guest-banner");
   banner.hidden = me.tier !== "guest" && me.tier !== "expired";
   if (me.tier === "expired") {
-    document.getElementById("guest-banner-text").textContent =
-      "your Premium has ended, so guest limits apply. Renew it in the bot (⭐ My Plan)";
+    document.getElementById("guest-banner-text").textContent = me.access && me.access.kind === "account"
+      ? "your access period has ended, so guest limits apply. Contact the admin to extend it"
+      : "your Premium has ended, so guest limits apply. Renew it in the bot (⭐ My Plan)";
   }
   if (me.guest) {
     const q = me.guest;
@@ -5804,6 +5807,7 @@ function openLoginSheet(note) {
         : me.username
           ? "Full access. This account is linked to your Telegram account."
           : "Full access through your Premium plan.";
+    document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
     document.getElementById("account-manage").hidden = !me.is_admin;
     document.getElementById("account-logout").hidden = !me.username;
   }
@@ -5943,6 +5947,61 @@ function fmtWhen(ts) {
   return d.toLocaleDateString();
 }
 
+// ---------------------------------------------------------------------
+// Access: type, duration and end date (profile sheet and User management)
+// ---------------------------------------------------------------------
+
+function fmtDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function fmtDays(n) {
+  if (n % 365 === 0) return n === 365 ? "1 year" : `${n / 365} years`;
+  if (n % 30 === 0 && n < 365) return n === 30 ? "1 month" : `${n / 30} months`;
+  if (n === 7) return "1 week";
+  return `${n} days`;
+}
+
+function daysLeft(ts) {
+  return Math.ceil((ts * 1000 - Date.now()) / 86400000);
+}
+
+// "Valid until 1 Jan 2027 · 29 days left", or "Ended on …", or "No end date".
+function validityText(until) {
+  if (!until) return "No end date";
+  const left = daysLeft(until);
+  if (left <= 0) return `Ended on ${fmtDate(until)}`;
+  return `Valid until ${fmtDate(until)} · ${left === 1 ? "1 day" : `${left} days`} left`;
+}
+
+// The end-date row: ["Valid until", "27 Dec 2026 · 25 days left"], ["Ended on", …] or no end date.
+function untilRow(until) {
+  if (!until) return [ic("circle-check"), "Valid until", "No end date"];
+  const left = daysLeft(until);
+  if (left <= 0) return [ic("circle-alert"), "Ended on", fmtDate(until)];
+  return [ic("circle-check"), "Valid until", `${fmtDate(until)} · ${left === 1 ? "1 day" : `${left} days`} left`];
+}
+
+function accessDetailsHtml(a) {
+  if (!a) return "";
+  const rows = [[ic("shield-check"), "Access", a.label]];
+  if (a.kind === "account") {
+    if (a.days) rows.push([ic("history"), "Duration", `${fmtDays(a.days)}${a.start ? `, from ${fmtDate(a.start)}` : ""}`]);
+    rows.push(untilRow(a.until));
+  } else if (a.kind === "premium" || a.kind === "expired" || a.kind === "admin") {
+    rows.push(untilRow(a.until));
+  }
+  const ended = a.until && daysLeft(a.until) <= 0;
+  return `<div class="access-card${ended ? " is-ended" : ""}">` +
+    rows.map(([icon, k, v]) => `<div class="access-row">${icon}<span>${escapeHtml(k)}</span><b>${escapeHtml(v)}</b></div>`).join("") +
+    `</div>`;
+}
+
+function money(usd) {
+  if (!usd) return "$0.00";
+  return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
+}
+
 async function openAccounts() {
   showView("view-accounts");
   document.getElementById("acc-list-pane").hidden = false;
@@ -5968,11 +6027,17 @@ async function loadAccounts() {
               ? `<span class="acc-tag on">${ic("user-check")} Linked</span>`
               : `<span class="acc-tag">Not logged in yet</span>`;
           const u = escapeHtml(a.username);
-          return `<div class="acc-row">
+          const ended = a.access !== "paid" && a.expires_at && daysLeft(a.expires_at) <= 0;
+          const accessLine = a.access === "paid" ? "" :
+            `<div class="acc-access${ended ? " is-ended" : ""}">${ic("key-round")} ${escapeHtml(validityText(a.expires_at))}${a.access_days ? ` (${escapeHtml(fmtDays(a.access_days))})` : ""}</div>`;
+          return `<div class="acc-row" data-acc-open="${u}">
             <div class="acc-head"><strong>${u}</strong>${status}</div>${kind}
+            ${a.email ? `<div class="muted acc-meta">${escapeHtml(a.email)}</div>` : ""}
+            ${accessLine}
+            <div class="acc-cost-line">${ic("activity")} Cost: <b>${money(a.cost_usd)}</b> total · ${money(a.cost_30d_usd)} in the last 30 days</div>
             <div class="muted acc-meta">${a.note ? escapeHtml(a.note) + " · " : ""}active ${fmtWhen(a.last_active)} · logged in ${fmtWhen(a.last_login)}</div>
             <div class="acc-actions">
-              <button class="mini-btn" data-acc-log="${u}">${ic("activity")} Log &amp; stats</button>
+              <button class="mini-btn" data-acc-log="${u}">${ic("activity")} Usage &amp; details</button>
               <button class="mini-btn" data-acc-pass="${u}">${ic("key-round")} New password</button>
               ${a.telegram_id ? `<button class="mini-btn" data-acc-unlink="${u}">${ic("unlink")} Unlink</button>` : ""}
               <button class="mini-btn" data-acc-disable="${u}" data-on="${a.disabled ? 0 : 1}">${ic("ban")} ${a.disabled ? "Enable" : "Disable"}</button>
@@ -5981,7 +6046,7 @@ async function loadAccounts() {
           </div>`;
         })
         .join("")
-    : `<p class="muted">No accounts yet. Create the first one above.</p>`;
+    : `<p class="muted">No users yet. Add the first one above.</p>`;
 }
 
 function showCreated(username, password, label) {
@@ -5998,18 +6063,31 @@ function showCreated(username, password, label) {
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+document.getElementById("acc-new-days").addEventListener("change", (e) => {
+  document.getElementById("acc-new-days-custom").hidden = e.target.value !== "custom";
+});
+
 document.getElementById("acc-create").addEventListener("click", async () => {
   const username = document.getElementById("acc-new-user").value.trim();
   const password = document.getElementById("acc-new-pass").value.trim();
   const note = document.getElementById("acc-new-note").value.trim();
+  const email = document.getElementById("acc-new-email").value.trim();
+  const choice = document.getElementById("acc-new-days").value;
+  let days = null;
+  if (choice === "custom") {
+    days = parseInt(document.getElementById("acc-new-days-custom").value, 10);
+    if (!(days >= 1 && days <= 3650)) return alertMsg("Type the number of days (1 to 3650).");
+  } else if (choice !== "unlimited") {
+    days = parseInt(choice, 10);
+  }
   if (!username) return alertMsg("Type a username first.");
   try {
     const r = await api("/api/admin/accounts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password: password || null, note }),
+      body: JSON.stringify({ username, password: password || null, note, email, days }),
     });
-    ["acc-new-user", "acc-new-pass", "acc-new-note"].forEach((id) => (document.getElementById(id).value = ""));
+    ["acc-new-user", "acc-new-pass", "acc-new-note", "acc-new-email", "acc-new-days-custom"].forEach((id) => (document.getElementById(id).value = ""));
     showCreated(r.username, r.password, "Account created.");
     loadAccounts();
   } catch (e) {
@@ -6019,7 +6097,11 @@ document.getElementById("acc-create").addEventListener("click", async () => {
 
 document.getElementById("acc-list").addEventListener("click", async (e) => {
   const b = e.target.closest("button");
-  if (!b) return;
+  if (!b) {
+    const row = e.target.closest("[data-acc-open]");
+    if (row) openAccountLog(row.dataset.accOpen);
+    return;
+  }
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
   try {
     if (b.dataset.accLog) return openAccountLog(b.dataset.accLog);
@@ -6052,6 +6134,37 @@ async function openAccountLog(username) {
   document.getElementById("acc-list-pane").hidden = true;
   document.getElementById("acc-log-pane").hidden = false;
   document.getElementById("acc-log-title").textContent = username;
+  accLogUser = username;
+  const acct = data.account || {};
+  document.getElementById("acc-log-account").innerHTML =
+    `<div class="kv">` +
+    `<span>Email</span><b>${escapeHtml(acct.email || "–")}</b>` +
+    `<span>Telegram</span><b>${acct.telegram_id ? "Linked" : "Not linked"}</b>` +
+    `<span>Created</span><b>${acct.created ? fmtDate(acct.created) : "–"}</b>` +
+    (acct.note ? `<span>Note</span><b>${escapeHtml(acct.note)}</b>` : "") +
+    `</div>`;
+  const isPaid = acct.access === "paid";
+  document.getElementById("acc-access-info").innerHTML = isPaid
+    ? `<p class="muted">Registered after paying with Telegram Stars: access follows the payer's Premium.</p>`
+    : accessDetailsHtml({ kind: "account", label: "Full access (given by you)", until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
+  document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => (b.hidden = isPaid));
+  document.getElementById("acc-access-days").parentElement.hidden = isPaid;
+  const c = data.costs || { total_usd: 0, calls: 0, by_feature: {} };
+  const feats = Object.entries(c.by_feature || {});
+  const maxUsd = Math.max(0.0001, ...feats.map(([, v]) => v.usd));
+  document.getElementById("acc-cost").innerHTML =
+    `<div class="stat-grid">` +
+    `<div class="stat-card"><span>Total cost</span><strong>${money(c.total_usd)}</strong></div>` +
+    `<div class="stat-card"><span>Last 30 days</span><strong>${money(c.last_30d_usd)}</strong></div>` +
+    `<div class="stat-card"><span>AI calls</span><strong>${c.calls}</strong></div>` +
+    `</div>` +
+    (feats.length
+      ? `<div class="cost-rows">` + feats.map(([k, v]) =>
+          `<div class="cost-row"><span class="cost-name">${escapeHtml(featureLabel(k))}</span>` +
+          `<span class="cost-bar"><i style="width:${Math.max(2, Math.round((v.usd / maxUsd) * 100))}%"></i></span>` +
+          `<b>${money(v.usd)}</b><span class="muted cost-calls">${v.calls}×</span></div>`).join("") + `</div>`
+      : `<p class="muted">No AI use recorded yet.</p>`) +
+    `<p class="muted">Estimated from the AI services' own token counts.${c.since ? ` Recorded since ${fmtDate(c.since)}.` : ""}</p>`;
   const s = data.stats;
   const card = (label, value, warn) => `<div class="stat-card${warn ? " warn" : ""}"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value ?? "–"))}</strong></div>`;
   const maxDay = Math.max(1, ...s.per_day.map(([, n]) => n));
@@ -6091,6 +6204,58 @@ async function openAccountLog(username) {
   document.getElementById("acc-log-events").innerHTML = data.events.length ? data.events.slice(0, 150).map(row).join("") : `<p class="muted">Nothing yet.</p>`;
   window.scrollTo(0, 0);
 }
+
+let accLogUser = null;
+
+// Cost log feature names -> what the admin reads.
+function featureLabel(f) {
+  const names = {
+    ask_ai: "Ask a book", ask_ai_multi: "Ask your books", drug_qa: "Drug LookUp", lexidrug_qa: "Lexicomp",
+    interaction_analysis: "Interactions", chapter_summary: "Summaries", book_summary: "Book summaries",
+    chapter_quiz: "Quizzes", quiz: "Quizzes", mnemonics: "Mnemonics", flashcards: "Flashcards",
+    chapter_split: "Chapter division", chapter_ai: "Chapter tools", book_indexing: "Book indexing (search)",
+    query_embedding: "Search (questions)", rerank: "Search ranking", reader_explain: "Explain (reader)",
+    medical_check: "Medical-book check", question_translation: "Translations", ui_translation: "Translations",
+    name_resolver: "Drug name matching",
+  };
+  return names[f] || f.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
+}
+
+document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => {
+  b.addEventListener("click", async () => {
+    if (!accLogUser) return;
+    const mode = b.dataset.accessMode;
+    const days = parseInt(document.getElementById("acc-access-days").value, 10);
+    const what = mode === "unlimited" ? "remove the end date of" : mode === "extend" ? `extend by ${fmtDays(days)}` : `restart for ${fmtDays(days)} from today`;
+    if (!(await askConfirm(`${what.charAt(0).toUpperCase() + what.slice(1)} ${mode === "unlimited" ? accLogUser + "'s access" : "the access of " + accLogUser}?`))) return;
+    try {
+      await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/access`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode, days }),
+      });
+      openAccountLog(accLogUser);
+    } catch (e) {
+      alertMsg(e.message);
+    }
+  });
+});
+
+document.getElementById("acc-email-edit").addEventListener("click", async () => {
+  if (!accLogUser) return;
+  const email = window.prompt(`Email for ${accLogUser} (leave empty to remove):`, "");
+  if (email === null) return;
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/email`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    openAccountLog(accLogUser);
+  } catch (e) {
+    alertMsg(e.message);
+  }
+});
 
 document.getElementById("acc-log-back").addEventListener("click", () => {
   document.getElementById("acc-log-pane").hidden = true;

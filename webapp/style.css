@@ -991,3 +991,27 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 #login-sheet.is-web-login { background: var(--bg); align-items: center; }
 #web-login-logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin: 0 0 12px; box-shadow: 0 6px 18px rgba(28,116,210,0.25); }
 @media (min-width: 600px) { #login-sheet.is-web-login .login-card { border-radius: 20px; } }
+
+/* ---- access details (profile sheet, User management) ---- */
+.access-card { border: 1px solid rgba(128,128,128,0.2); border-radius: 12px; padding: 8px 12px; margin: 10px 0; background: var(--bg); }
+.access-card.is-ended { border-color: rgba(192,57,43,0.45); }
+.access-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 14px; }
+.access-row + .access-row { border-top: 1px solid rgba(128,128,128,0.14); }
+.access-row .ic { color: var(--link); flex-shrink: 0; }
+.access-row span { color: var(--hint); min-width: 84px; }
+.access-row b { font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.access-card.is-ended .access-row:last-child b { color: #c0392b; }
+.acc-access, .acc-cost-line { font-size: 13px; margin: 3px 0; display: flex; align-items: center; gap: 6px; }
+.acc-access .ic, .acc-cost-line .ic { width: 15px; height: 15px; color: var(--link); }
+.acc-access.is-ended { color: #c0392b; }
+.acc-access.is-ended .ic { color: #c0392b; }
+.acc-row[data-acc-open] { cursor: pointer; }
+.acc-days-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 8px; }
+.acc-days-row .ask-select { flex: 1; margin: 0; }
+.acc-days-row .drug-input { width: 110px; margin: 0; }
+.cost-rows { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.cost-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(40px, 1fr) auto auto; gap: 8px; align-items: center; font-size: 13px; }
+.cost-name { overflow-wrap: anywhere; }
+.cost-bar { height: 8px; border-radius: 4px; background: rgba(128,128,128,0.15); overflow: hidden; }
+.cost-bar i { display: block; height: 100%; background: var(--button); border-radius: 4px; }
+.cost-calls { font-size: 12px; }
