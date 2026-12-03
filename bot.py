@@ -12,7 +12,6 @@ Requires a .env file (see .env.example) with:
 import book_store
 import asyncio
 import json
-import model_trial
 import logging
 import os
 import re
@@ -1773,7 +1772,6 @@ async def main():
             logger.exception("Plan cost report failed")
 
     asyncio.create_task(_log_plan_costs())
-    model_trial.start_once()  # TEMPORARY: Haiku 5.5 on the small jobs, once (model_trial.py)
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
     book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies
