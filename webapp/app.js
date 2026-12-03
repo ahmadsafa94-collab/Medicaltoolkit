@@ -102,6 +102,7 @@ async function api(path, opts = {}) {
       `Request failed (${res.status})`;
     const err = new Error(message);
     err.status = res.status;
+    if (res.status >= 500 || res.status === 0) try { noteError(`${res.status} ${path}: ${message}`); } catch (_) {}
     err.detail = detail;
     if (res.status === 401 && IS_WEB) {
       // The website session ended (expired, password changed, account
@@ -6331,6 +6332,7 @@ function closeLoginSheet() {
 function showWebLogin(note) {
   const sheet = document.getElementById("login-sheet");
   sheet.classList.add("is-web-login");
+  document.body.classList.add("needs-login");  // no bug reports before logging in
   if (!document.getElementById("web-login-logo")) {
     const logo = document.createElement("img");
     logo.id = "web-login-logo";
@@ -6854,3 +6856,163 @@ async function doRegister() {
 document.getElementById("reg-go").addEventListener("click", doRegister);
 document.getElementById("reg-pass2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doRegister(); } });
 document.getElementById("reg-later").addEventListener("click", closeLoginSheet);
+
+// ---------------------------------------------------------------------
+// Report a problem: the bug button on every screen
+// ---------------------------------------------------------------------
+// The report carries what the customer typed, up to two pictures (the
+// screen they were on, captured here, and a screenshot of their own), and
+// where it happened: screen, book, page, app version, recent errors.
+
+const recentErrors = [];
+function noteError(msg) {
+  recentErrors.push(`${new Date().toISOString().slice(11, 19)} ${String(msg).slice(0, 160)}`);
+  if (recentErrors.length > 6) recentErrors.shift();
+}
+window.addEventListener("error", (e) => noteError(e.message || "script error"));
+window.addEventListener("unhandledrejection", (e) => noteError((e.reason && e.reason.message) || e.reason || "promise rejected"));
+
+let bugCapture = null;   // Blob: the screen they were on
+let bugShot = null;      // Blob: their own screenshot
+
+function currentViewId() {
+  const v = document.querySelector("section.view:not([hidden])");
+  return v ? v.id : "";
+}
+
+function bugContext() {
+  const view = currentViewId();
+  const ctx = {
+    screen: view.replace("view-", ""),
+    app: (document.querySelector('script[src^="app.js"]') || {}).getAttribute?.("src") || "",
+    platform: tg ? `telegram-${tg.platform} ${tg.version || ""}` : IS_WEB ? "website" : "browser",
+    size: `${window.innerWidth}x${window.innerHeight}`,
+    device: navigator.userAgent.slice(0, 140),
+  };
+  if (currentBook && (view === "view-reader" || view === "view-book")) {
+    ctx.book = `${currentBook.title || ""} (${currentBook.book_id})`;
+    if (view === "view-reader") {
+      ctx.page = readerState.pageNum;
+      ctx.zoom = Math.round((readerState.zoomFactor || 1) * 100) + "%";
+    }
+  }
+  if (view === "view-ask" && askSpecialty) ctx.specialty = askSpecialty;
+  if (recentErrors.length) ctx.errors = recentErrors.join(" | ");
+  return ctx;
+}
+
+function loadHtml2Canvas() {
+  if (window.html2canvas) return Promise.resolve(window.html2canvas);
+  return new Promise((resolve, reject) => {
+    const sc = document.createElement("script");
+    sc.src = "vendor/html2canvas-pro-1.5.8.min.js";
+    sc.onload = () => resolve(window.html2canvas);
+    sc.onerror = reject;
+    document.head.appendChild(sc);
+  });
+}
+
+// The visible part of the screen, as a JPEG.
+async function captureScreen() {
+  const h2c = await loadHtml2Canvas();
+  const canvas = await h2c(document.body, {
+    x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight,
+    scale: Math.min(window.devicePixelRatio || 1, 1.5), useCORS: true, logging: false,
+    ignoreElements: (el) => el.id === "bug-btn" || el.id === "bug-sheet",
+  });
+  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+}
+
+// A phone screenshot can be several MB: shrink it to at most 1600 px.
+function shrinkImage(file) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob((b) => resolve(b || file), "image/jpeg", 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+
+function showBugImage(which, blob) {
+  const box = document.getElementById(which === "capture" ? "bug-capture-box" : "bug-shot-box");
+  const img = document.getElementById(which === "capture" ? "bug-capture-img" : "bug-shot-img");
+  if (img.src && img.src.startsWith("blob:")) URL.revokeObjectURL(img.src);
+  if (blob) img.src = URL.createObjectURL(blob);
+  box.hidden = !blob;
+  document.getElementById("bug-attach").hidden = !!bugShot;
+}
+
+async function openBugSheet() {
+  const btn = document.getElementById("bug-btn");
+  btn.disabled = true;
+  bugShot = null;
+  bugCapture = null;
+  try { bugCapture = await captureScreen(); } catch (_) { bugCapture = null; }  // the report works without it
+  btn.disabled = false;
+  document.getElementById("bug-text").value = "";
+  document.getElementById("bug-error").hidden = true;
+  showBugImage("capture", bugCapture);
+  showBugImage("shot", null);
+  document.getElementById("bug-sheet").hidden = false;
+  setTimeout(() => document.getElementById("bug-text").focus(), 60);
+}
+
+function closeBugSheet() {
+  document.getElementById("bug-sheet").hidden = true;
+}
+
+async function sendBugReport() {
+  const text = document.getElementById("bug-text").value.trim();
+  const err = document.getElementById("bug-error");
+  if (!text && !bugShot) {
+    err.textContent = "Describe the problem (or add a screenshot) first.";
+    err.hidden = false;
+    return;
+  }
+  const fd = new FormData();
+  fd.append("text", text);
+  fd.append("context", JSON.stringify(bugContext()));
+  if (bugShot) fd.append("screenshot", bugShot, "screenshot.jpg");
+  if (bugCapture) fd.append("capture", bugCapture, "screen.jpg");
+  const send = document.getElementById("bug-send");
+  send.disabled = true;
+  try {
+    await api("/api/bug-report", { method: "POST", body: fd });
+    closeBugSheet();
+    alertMsg("Thank you! Your report was sent. We'll look into it.");
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+  } finally {
+    send.disabled = false;
+  }
+}
+
+document.getElementById("bug-btn").addEventListener("click", openBugSheet);
+document.getElementById("bug-send").addEventListener("click", sendBugReport);
+document.getElementById("bug-cancel").addEventListener("click", closeBugSheet);
+document.getElementById("bug-close").addEventListener("click", closeBugSheet);
+document.getElementById("bug-sheet").addEventListener("click", (e) => { if (e.target.id === "bug-sheet") closeBugSheet(); });
+document.getElementById("bug-attach").addEventListener("click", () => document.getElementById("bug-file").click());
+document.getElementById("bug-file").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  bugShot = await shrinkImage(f);
+  showBugImage("shot", bugShot);
+});
+document.querySelector("#bug-sheet .bug-shots").addEventListener("click", (e) => {
+  const x = e.target.closest("[data-bug-drop]");
+  if (!x) return;
+  if (x.dataset.bugDrop === "capture") { bugCapture = null; showBugImage("capture", null); }
+  else { bugShot = null; showBugImage("shot", null); }
+});

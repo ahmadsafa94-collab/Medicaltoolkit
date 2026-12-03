@@ -2969,6 +2969,59 @@ async def shared_set_volume(request: Request):
     return JSONResponse({"book_id": book_id, "specialties": _shared_catalog()})
 
 
+async def bug_report(request: Request):
+    """The bug button: a description, up to two screenshots and where it happened, to every admin."""
+    import bug_reports
+
+    user = require_user(request)
+    form = await request.form(max_files=2, max_fields=10)
+    text = str(form.get("text") or "")
+    try:
+        context = json.loads(str(form.get("context") or "{}"))
+    except json.JSONDecodeError:
+        context = {}
+    images = []
+    for key in ("screenshot", "capture"):
+        f = form.get(key)
+        if f is not None and hasattr(f, "read"):
+            data = await f.read()
+            if data:
+                images.append((data, (f.content_type or "").split(";")[0].strip().lower()))
+    username = user.get("username") or accounts.username_for(user["id"])
+    who = f"{username} (account)" if username else f"Telegram user {user['id']}"
+    if subscriptions.is_admin(user["id"]):
+        who += " [admin]"
+    try:
+        report = await asyncio.to_thread(bug_reports.save, user["id"], who, text, context, images)
+    except bug_reports.BugReportError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    task = asyncio.create_task(_send_bug_report(report))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return JSONResponse({"ok": True, "id": report["id"]})
+
+
+async def _send_bug_report(report: dict) -> None:
+    import bug_reports
+    from aiogram.types import FSInputFile, InputMediaPhoto
+
+    text = bug_reports.caption(report)
+    for admin_id in ADMIN_USER_IDS:
+        try:
+            imgs = report.get("images") or []
+            if len(imgs) >= 2:
+                await tg_bot.send_media_group(admin_id, [
+                    InputMediaPhoto(media=FSInputFile(imgs[0]), caption=text[:1024]),
+                    InputMediaPhoto(media=FSInputFile(imgs[1])),
+                ])
+            elif imgs:
+                await tg_bot.send_photo(admin_id, FSInputFile(imgs[0]), caption=text[:1024])
+            if not imgs or len(text) > 1024:
+                await tg_bot.send_message(admin_id, text[:4000])
+        except Exception:
+            logger.exception("Couldn't send bug report %s to admin %s", report.get("id"), admin_id)
+
+
 async def upload_appeal(request: Request):
     """The customer thinks a refused book is medical after all: it goes to the admins (appeal_flow)."""
     user = require_user(request)
@@ -3625,6 +3678,7 @@ routes = [
     Route("/api/shared/books/{book_id}/rename", shared_rename, methods=["POST"]),
     Route("/api/shared/books/{book_id}/volume", shared_set_volume, methods=["POST"]),
     Route("/api/uploads/appeal", upload_appeal, methods=["POST"]),
+    Route("/api/bug-report", bug_report, methods=["POST"]),
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
     Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),
@@ -3641,6 +3695,8 @@ routes = [
 # own per-chunk and per-file limits and are exempt.
 _MAX_BODY_BYTES = 2 * 1024 * 1024
 _UNLIMITED_BODY_PATHS = re.compile(r"^/api/(uploads/[^/]+/chunk|upload|shared/upload)$")
+# A bug report carries up to two screenshots.
+_LARGER_BODY_PATHS = {"/api/bug-report": 18 * 1024 * 1024}
 
 
 class _BodyTooLarge(Exception):
@@ -3701,10 +3757,11 @@ class BodySizeLimitMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or _UNLIMITED_BODY_PATHS.match(scope.get("path", "")):
             return await self.app(scope, receive, send)
+        limit = _LARGER_BODY_PATHS.get(scope.get("path", ""), _MAX_BODY_BYTES)
         for name, value in scope.get("headers") or []:
             if name == b"content-length":
                 try:
-                    too_big = int(value) > _MAX_BODY_BYTES
+                    too_big = int(value) > limit
                 except ValueError:
                     too_big = True
                 if too_big:
@@ -3717,7 +3774,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > _MAX_BODY_BYTES:
+                if received > limit:
                     raise _BodyTooLarge()
             return message
 
