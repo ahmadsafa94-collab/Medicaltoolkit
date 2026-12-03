@@ -27,6 +27,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 import admin_log
 import book_requests
 import chapter_ai
+import case_model_test
 import cost_ledger
 import subscriptions
 from keyboards import (
@@ -91,6 +92,54 @@ async def open_admin_panel(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.answer()
     await callback.message.answer("🛠 *Admin Panel*", parse_mode="Markdown", reply_markup=admin_menu_kb())
+
+
+# TEMPORARY: the patient-model comparison (case_model_test.py), also in the
+# mini app's Users tab. The bot messages the summary when it finishes.
+def _model_test_summary(r: dict) -> str:
+    done = [c for c in r.get("cases", []) if not c.get("error")]
+    def tot(k, f):
+        return sum(float(((c.get(k) or {}).get("verdict") or {}).get(f) or 0) for c in done)
+    n = len(done) or 1
+    costs = r.get("costs") or {}
+    def per(k):
+        c = costs.get(k) or {}
+        return f"{c['usd'] / c['calls'] * 100:.3f}¢" if c.get("calls") else "-"
+    wins = {w: sum(1 for c in done if c.get("better") == w) for w in ("current", "candidate", "same")}
+    return (
+        f"🩺 Patient model test: {r.get('status')} ({len(done)} cases)\n\n"
+        f"Current ({r.get('current')}): {tot('current', 'score') / n:.1f}/10, leaks {tot('current', 'leaks'):.0f}, "
+        f"wrong facts {tot('current', 'wrong_facts'):.0f}, other {tot('current', 'rule_breaks'):.0f}\n"
+        f"Haiku ({r.get('candidate')}): {tot('candidate', 'score') / n:.1f}/10, leaks {tot('candidate', 'leaks'):.0f}, "
+        f"wrong facts {tot('candidate', 'wrong_facts'):.0f}, other {tot('candidate', 'rule_breaks'):.0f}\n"
+        f"Judge preferred: current {wins['current']}, Haiku {wins['candidate']}, same {wins['same']}\n"
+        f"Cost per message: current {per('model_test_current')}, Haiku {per('model_test_candidate')}\n\n"
+        "Full conversations: mini app > Users tab > Patient model test."
+    )
+
+
+@router.callback_query(F.data == "admin:modeltest")
+async def handle_model_test(callback: CallbackQuery):
+    if not await _require_admin_callback(callback):
+        return
+    if not case_model_test.start(callback.from_user.id):
+        await callback.answer("A test is already running.", show_alert=True)
+        return
+    await callback.answer()
+    await callback.message.answer(
+        "🩺 Patient model test started: 8 cases, both models, under $1. It takes a few minutes; "
+        "I'll send the results here."
+    )
+
+    async def report():
+        for _ in range(120):  # up to 30 minutes
+            await asyncio.sleep(15)
+            r = case_model_test.results()
+            if r.get("status") != "running":
+                await callback.message.answer(_model_test_summary(r))
+                return
+
+    asyncio.create_task(report())
 
 
 @router.callback_query(F.data == "admin:stats")
