@@ -38,17 +38,15 @@ MAX_SPECIALTIES = 120
 
 # Every specialty is listed, even before it has books ("Coming soon" in the
 # app). Only the ones the admin creates or adds books to are stored; these
-# are merged in when listing. Basic sciences are included because students
-# study them as subjects in their own right.
+# are merged in when listing. Clinical specialties only: no basic sciences.
 STANDARD_SPECIALTIES = [
-    "Allergy and Immunology", "Anatomy", "Anesthesiology", "Biochemistry", "Cardiology",
-    "Cardiothoracic Surgery", "Critical Care Medicine", "Dermatology", "Emergency Medicine",
-    "Endocrinology", "Family Medicine", "Forensic Medicine", "Gastroenterology", "Genetics",
-    "Geriatrics", "Hematology", "Histology and Embryology", "Infectious Diseases", "Internal Medicine",
-    "Microbiology", "Neonatology", "Nephrology", "Neurology", "Neurosurgery", "Nuclear Medicine",
-    "Obstetrics and Gynecology", "Oncology", "Ophthalmology", "Orthopedics", "Otolaryngology (ENT)",
-    "Pain Medicine", "Palliative Care", "Pathology", "Pediatric Surgery", "Pediatrics", "Pharmacology",
-    "Physical Medicine and Rehabilitation", "Physiology", "Plastic Surgery", "Psychiatry", "Public Health",
+    "Allergy and Immunology", "Anesthesiology", "Cardiology", "Cardiothoracic Surgery",
+    "Critical Care Medicine", "Dermatology", "Emergency Medicine", "Endocrinology", "Family Medicine",
+    "Forensic Medicine", "Gastroenterology", "Geriatrics", "Hematology", "Infectious Diseases",
+    "Internal Medicine", "Medical Genetics", "Neonatology", "Nephrology", "Neurology", "Neurosurgery",
+    "Nuclear Medicine", "Obstetrics and Gynecology", "Oncology", "Ophthalmology", "Orthopedics",
+    "Otolaryngology (ENT)", "Pain Medicine", "Palliative Care", "Pathology", "Pediatric Surgery",
+    "Pediatrics", "Physical Medicine and Rehabilitation", "Plastic Surgery", "Psychiatry", "Public Health",
     "Pulmonology", "Radiation Oncology", "Radiology", "Rheumatology", "Sports Medicine", "Surgery",
     "Toxicology", "Urology", "Vascular Surgery",
 ]
