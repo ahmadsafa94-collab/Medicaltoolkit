@@ -28,6 +28,7 @@ holding one HTTP request open for however long a multi-minute job takes.
 """
 
 import book_check
+import book_dupes
 import book_store
 import cost_ledger
 import asyncio
@@ -215,17 +216,22 @@ def start_job(book_id: str, job_type: str, coro) -> bool:
             status_code=429,
             detail="The last attempt is still finishing in the background. Please try again in a few minutes.",
         )
-    _jobs[key] = {"status": "running", "result": None, "error": None, "progress": None, "started_at": time.time()}
+    # Who started it: the app lists a user's jobs (GET /api/jobs) so work
+    # started on one screen is picked up again after they leave it.
+    owner = {"user_id": _request_user_id.get(), "book_id": book_id, "type": job_type}
+    _jobs[key] = {"status": "running", "result": None, "error": None, "progress": None, "started_at": time.time(), **owner}
 
     async def runner():
         try:
             result = await coro
-            _jobs[key] = {"status": "done", "result": result, "error": None, "progress": None, "finished_at": time.time()}
+            _jobs[key] = {
+                "status": "done", "result": result, "error": None, "progress": None, "finished_at": time.time(), **owner,
+            }
         except Exception as e:
             logger.exception("Background job %s failed", key)
             _jobs[key] = {
                 "status": "error", "result": None, "error": _job_error_text(e), "progress": None,
-                "finished_at": time.time(), "timed_out": isinstance(e, asyncio.TimeoutError),
+                "finished_at": time.time(), "timed_out": isinstance(e, asyncio.TimeoutError), **owner,
             }
 
     # Held in a set: asyncio keeps only a weak reference to a bare
@@ -664,6 +670,34 @@ async def get_job_status(request: Request):
     if job is None:
         return JSONResponse({"status": "none"})
     return JSONResponse(job)
+
+
+# The work a user can leave and come back to (not indexing, which has its own badges).
+_USER_JOB_PREFIXES = ("summary:", "quiz", "flashcards", "chapters", "send_chapters")
+
+
+async def list_user_jobs(request: Request):
+    """This user's running jobs and those finished in the last hour (no results), newest first."""
+    user = require_user(request)
+    _prune_jobs()
+    book_id = request.query_params.get("book_id")
+    out = []
+    for job in list(_jobs.values()):
+        if job.get("user_id") != user["id"] or not str(job.get("type", "")).startswith(_USER_JOB_PREFIXES):
+            continue
+        if book_id and job.get("book_id") != book_id:
+            continue
+        try:
+            title = _book_or_404(user["id"], job["book_id"]).get("title")
+        except ApiError:
+            continue  # the book was deleted since
+        out.append({
+            "book_id": job["book_id"], "type": job["type"], "status": job["status"], "progress": job.get("progress"),
+            "error": job.get("error"), "started_at": job.get("started_at"), "finished_at": job.get("finished_at"),
+            "title": title,
+        })
+    out.sort(key=lambda j: -(j.get("finished_at") or j.get("started_at") or 0))
+    return JSONResponse({"jobs": out})
 
 
 # ---------------------------------------------------------------------------
@@ -2817,6 +2851,18 @@ async def upload_complete_direct(request: Request):
     return await _accept_upload(user, up)
 
 
+async def _refuse_if_in_library(up: dict, titles: list[str], with_file: bool) -> None:
+    dup = await asyncio.to_thread(book_dupes.find, titles, up["path"] if with_file else None)
+    if dup is None:
+        return
+    _safe_remove(up["path"])
+    logger.info("Refused an upload already in the specialty library: %r = %s (%s)", up["title"], dup["book_id"], dup["how"])
+    raise ApiError(status_code=409, detail={
+        "message": book_dupes.message(dup), "duplicate": True,
+        "book_id": dup["book_id"], "title": dup["title"], "specialty": dup.get("specialty"),
+    })
+
+
 async def _accept_upload(user: dict, up: dict):
     """Check a fully received upload and put it in the library (or the specialty library)."""
     secs = max(0.001, time.time() - up["started"])
@@ -2837,7 +2883,12 @@ async def _accept_upload(user: dict, up: dict):
     # Medical books only (book_check.py): a customer's book is checked before
     # it reaches their shelf. The admin's own uploads aren't.
     if up["target"] == "shelf" and not subscriptions.is_admin(user["id"]):
+        # Already in the specialty library (same file, or same title)? Then it
+        # isn't added: everyone can already read that copy.
+        await _refuse_if_in_library(up, [up["title"], up["filename"]], with_file=True)
         verdict = await asyncio.to_thread(book_check.check, up["path"], up["filename"], up["title"])
+        if verdict.get("book_title"):
+            await _refuse_if_in_library(up, [verdict["book_title"]], with_file=False)
         if verdict["medical"] is False:
             try:
                 record = await asyncio.to_thread(
@@ -2878,6 +2929,7 @@ async def _accept_upload(user: dict, up: dict):
             _safe_remove(up["path"])
             raise _shared_error(e)
         _start_shared_index(book_id)
+        book_dupes.start_backfill()  # its file hash, so customers' copies of it are recognised
         return JSONResponse({"book_id": book_id, "specialties": _shared_catalog()})
 
     # No await between this check and add_book, so two uploads finishing
@@ -3622,6 +3674,7 @@ routes = [
     Route("/api/books/{book_id}/bookmark", _full_only(set_bookmark, "Saving bookmarks"), methods=["POST"]),
     Route("/api/books/{book_id}/file", get_book_file, methods=["GET"]),
     Route("/api/books/{book_id}/jobs/{job_type}", get_job_status, methods=["GET"]),
+    Route("/api/jobs", list_user_jobs, methods=["GET"]),
     Route("/api/books/{book_id}/chapters", divide_into_chapters, methods=["POST"]),
     Route("/api/books/{book_id}/chapters/send", _full_only(send_chapter_files, "Sending chapter files"), methods=["POST"]),
     Route("/api/books/{book_id}/summarize", summarize, methods=["POST"]),

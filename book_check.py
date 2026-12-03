@@ -99,7 +99,9 @@ _SYSTEM = (
     "physics, general chemistry or biology with no health focus, religion, history, self-help, "
     "cookbooks, magazines, school textbooks for other subjects, and so on.\n\n"
     'Reply with ONLY a JSON object: {"medical": true|false, "subject": "<the book\'s subject in a few '
-    'words>", "reason": "<one short sentence, written to the user, saying what the book appears to be>"}'
+    'words>", "reason": "<one short sentence, written to the user, saying what the book appears to be>", '
+    '"book_title": "<the book\'s title as printed on its title page or cover, without edition or author; '
+    'empty if you can\'t see it>"}'
 )
 
 
@@ -124,7 +126,7 @@ def check(pdf_path: str, filename: str = "", title: str = "") -> dict:
         response = client.messages.create(
             model=CLAUDE_MODEL,
             thinking={"type": "disabled"},
-            max_tokens=300,
+            max_tokens=400,
             system=_SYSTEM,
             messages=[{"role": "user", "content": content}],
         )
@@ -143,6 +145,7 @@ def check(pdf_path: str, filename: str = "", title: str = "") -> dict:
             "medical": medical,
             "subject": str(data.get("subject") or "")[:120],
             "reason": str(data.get("reason") or "")[:300],
+            "book_title": str(data.get("book_title") or "")[:200],
             "pages": pages,
         }
     except Exception as e:

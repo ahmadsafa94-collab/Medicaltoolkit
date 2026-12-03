@@ -218,6 +218,7 @@ notes_flow.register_notes_handlers(dp)
 # Approve / Keep refused -- see appeal_flow.py and book_check.py.
 import appeal_flow  # noqa: E402
 import book_check  # noqa: E402
+import book_dupes  # noqa: E402
 
 dp.include_router(appeal_flow.router)
 
@@ -1531,7 +1532,18 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
     if not subscriptions.is_admin(uid):
         await status_msg.edit_text("Downloaded. Checking the book...")
         book_title = os.path.splitext(file_name)[0].strip() or "Untitled book"
-        verdict = await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
+        # Already in the specialty library? Then it isn't added (everyone can read that copy).
+        dup = await asyncio.to_thread(book_dupes.find, [book_title, file_name], local_pdf_path)
+        verdict = None if dup else await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
+        if verdict and verdict.get("book_title"):
+            dup = await asyncio.to_thread(book_dupes.find, [verdict["book_title"]])
+        if dup:
+            subscriptions.refund(uid, "books")
+            shutil.rmtree(workdir, ignore_errors=True)
+            await status_msg.edit_text(
+                "📚 " + book_dupes.message(dup) + "\n\nOpen the app (📚 Book Shelf → Specialty books) to read it."
+            )
+            return
         if verdict["medical"] is False:
             try:
                 record = await asyncio.to_thread(
@@ -1781,6 +1793,7 @@ async def main():
     asyncio.create_task(health_check.log_startup_checks())
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
+    book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies
 
     server_config = uvicorn.Config(webapp_app, host="0.0.0.0", port=PORT, log_level="info")
     server = uvicorn.Server(server_config)

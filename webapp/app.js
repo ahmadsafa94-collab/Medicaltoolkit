@@ -85,11 +85,34 @@ function ic(name, extra = "") {
   return `<svg class="ic${extra}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
+// While the server restarts for an update (about 10-30 s) Railway answers
+// 502/503 itself, without reaching the app. Those requests never ran, so
+// they are retried quietly instead of showing "Request failed (502)".
+// The app's own 502s carry a JSON "detail" and are reported as usual.
+const RESTART_WAITS_MS = [1500, 3000, 5000, 8000, 10000, 10000, 10000];
+
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
 async function api(path, opts = {}) {
   const headers = Object.assign(authHeaders(), opts.headers || {});
-  const res = await fetch(path, Object.assign({}, opts, { headers }));
-  let data = null;
-  try { data = await res.json(); } catch (_) { /* no body */ }
+  const method = (opts.method || "GET").toUpperCase();
+  let res, data;
+  for (let attempt = 0; ; attempt++) {
+    const wait = RESTART_WAITS_MS[attempt];
+    try {
+      res = await fetch(path, Object.assign({}, opts, { headers }));
+    } catch (e) {
+      // A dropped connection: only a read is safe to repeat (a POST may have run).
+      if (method === "GET" && wait !== undefined) { await sleep(wait); continue; }
+      throw e;
+    }
+    data = null;
+    try { data = await res.json(); } catch (_) { /* no body */ }
+    const fromProxy = (res.status === 502 || res.status === 503) && !(data && data.detail);
+    if (fromProxy && wait !== undefined) { await sleep(wait); continue; }
+    if (fromProxy) data = { detail: "The server is restarting for an update. Please try again in a moment." };
+    break;
+  }
   if (!res.ok) {
     // `detail` is usually a string, but the drug endpoints answer a name
     // miss with {message, suggestions} so the client can offer the
@@ -1159,6 +1182,7 @@ async function uploadFiles(files) {
         // Not a medical book: say so, and offer the appeal. Further volumes of the same book stop here too.
         return showRefused(e.detail);
       }
+      if (e.detail && e.detail.duplicate) return offerLibraryCopy(e.detail);
       const msg = e.message === "Network error" ? "Upload failed -- check your connection and try again." : e.message;
       return alertMsg(items.length > 1 ? `${it.label}: ${msg}` : msg);
     }
@@ -1471,7 +1495,10 @@ document.querySelectorAll(".action-btn").forEach((btn) => {
 // started meanwhile) must not redraw -- or act on -- what is there now.
 function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = true }) {
   const myPanel = panelSeq;
-  const current = () => !screenBound || (currentBook && currentBook.book_id === bookId && panelSeq === myPanel);
+  const current = () => !screenBound || (currentBook && currentBook.book_id === bookId && panelSeq === myPanel
+    && !document.getElementById("view-book").hidden);
+  const jobKey = `${bookId}|${jobType}`;
+  watchedJobs.set(jobKey, current);
   const safely = (fn, arg) => {
     if (!fn || !current()) return;
     Promise.resolve()
@@ -1500,7 +1527,15 @@ function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = t
     if (job.status === "running") {
       safely(onProgress, job.progress);
       setTimeout(tick, 1500);
-    } else if (job.status === "done") {
+      return;
+    }
+    if (watchedJobs.get(jobKey) === current) watchedJobs.delete(jobKey);
+    if (job.status === "done" || job.status === "error") {
+      // Shown here, or -- when the user has moved on -- announced with a banner.
+      if (current()) markJobSeen(bookId, jobType, job.finished_at);
+      else checkBackgroundJobs();
+    }
+    if (job.status === "done") {
       safely(onDone, job.result);
     } else if (job.status === "error") {
       safely(onError, job.error || "Something went wrong.");
@@ -2337,6 +2372,7 @@ function handleSummarizeMenu() {
     const range = readPageRange("summarize");
     if (range) runSummarize({ scope: "pages", ...range });
   });
+  resumeBookJob("summary:");
 }
 
 async function runSummarize(body) {
@@ -2346,13 +2382,6 @@ async function runSummarize(body) {
       : `summary:chapter:${body.chapter_index}`;
   // Title for the exported PDF's cover/filename -- the book's own title for
   // a whole-book summary, "Book Title — Chapter Title" for a single chapter.
-  const summaryTitle =
-    body.scope === "book"
-      ? currentBook.title
-      : body.scope === "pages"
-      ? `${currentBook.title} — Pages ${body.start_page}–${body.end_page}`
-      : `${currentBook.title} — ${(currentBook.chapters || [])[body.chapter_index]?.title || "Chapter"}`;
-
   const result = document.getElementById("summarize-result");
   result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Starting…</span></p>`;
   try {
@@ -2365,22 +2394,51 @@ async function runSummarize(body) {
     result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
     return;
   }
+  followSummaryJob(jobType);
+}
+
+// "Book — Chapter 3" for a summary job type (the exported PDF's title too).
+function summaryLabel(jobType) {
+  const parts = jobType.split(":");
+  if (parts[1] === "book") return "Whole-book summary";
+  if (parts[1] === "pages") return `Summary of pages ${parts[2].replace("-", "–")}`;
+  const ch = (currentBook && currentBook.chapters || [])[parseInt(parts[2], 10)];
+  return `Summary: ${ch ? ch.title : "chapter"}`;
+}
+
+function showSummaryResult(jobType, text) {
+  const result = document.getElementById("summarize-result");
+  if (!result) return;
+  const parts = jobType.split(":");
+  const ch = (currentBook.chapters || [])[parseInt(parts[2], 10)];
+  const title = parts[1] === "book" ? currentBook.title
+    : parts[1] === "pages" ? `${currentBook.title} — Pages ${parts[2].replace("-", "–")}`
+    : `${currentBook.title} — ${ch ? ch.title : "Chapter"}`;
+  result.innerHTML = `
+    <p class="muted job-ready-label">${ic("check")} ${escapeHtml(summaryLabel(jobType))}</p>
+    <div style="margin-top:10px;">${richText(text)}</div>
+    <button class="btn secondary" id="summarize-export" style="margin-top:12px;">${ic("file-text")} Export as PDF</button>
+  `;
+  document.getElementById("summarize-export").addEventListener("click", (e) => exportSummaryAsPdf(e.target, title, text));
+}
+
+function followSummaryJob(jobType) {
+  const result = document.getElementById("summarize-result");
+  if (result && !document.getElementById("summarize-progress")) {
+    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Working…</span></p>
+      <p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`;
+  } else if (result) {
+    result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
+  }
   pollJob(currentBook.book_id, jobType, {
     onProgress: (p) => {
       const el = document.getElementById("summarize-progress");
       if (el) el.textContent = p || "Working…";
     },
-    onDone: (text) => {
-      result.innerHTML = `
-        <div style="margin-top:10px;">${richText(text)}</div>
-        <button class="btn secondary" id="summarize-export" style="margin-top:12px;">${ic("file-text")} Export as PDF</button>
-      `;
-      document.getElementById("summarize-export").addEventListener("click", (e) =>
-        exportSummaryAsPdf(e.target, summaryTitle, text)
-      );
-    },
+    onDone: (text) => showSummaryResult(jobType, text),
     onError: (msg) => {
-      result.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
+      const r = document.getElementById("summarize-result");
+      if (r) r.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
     },
   });
 }
@@ -2772,6 +2830,7 @@ function handleQuizMenu() {
   document.getElementById("quiz-select-none").addEventListener("click", () => {
     document.querySelectorAll(".quiz-chapter-cb").forEach((cb) => { cb.checked = false; });
   });
+  resumeBookJob("quiz");
 }
 
 async function runQuizGeneration() {
@@ -2807,9 +2866,21 @@ async function runQuizGeneration() {
     result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
     return;
   }
+  followQuizJob();
+}
+
+function followQuizJob() {
+  const result = document.getElementById("quiz-result");
+  if (result && !result.querySelector(".spinner-line")) {
+    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Generating your quiz…</p>`;
+  }
+  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
   pollJob(currentBook.book_id, "quiz", {
     onDone: (questions) => renderQuiz(questions),
-    onError: (msg) => { result.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`; },
+    onError: (msg) => {
+      const r = document.getElementById("quiz-result");
+      if (r) r.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
+    },
   });
 }
 
@@ -3053,6 +3124,7 @@ async function handleFlashcardsMenu() {
     return;
   }
   renderFlashcardsMenu();
+  resumeBookJob("flashcards");
 }
 
 function renderFlashcardsMenu() {
@@ -3190,12 +3262,25 @@ async function runFlashcardGeneration(pageRange) {
     result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
     return;
   }
+  followFlashcardJob();
+}
+
+function followFlashcardJob() {
+  const result = document.getElementById("flash-gen-result");
+  if (result && !result.querySelector(".spinner-line")) {
+    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Generating flashcards…</p>`;
+  }
+  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
   pollJob(currentBook.book_id, "flashcards", {
     onDone: (summary) => {
       flashcardDeck = summary;
       renderFlashcardsMenu();
+      if (summary && summary.added_count) shelfToast(`${summary.added_count} new flashcards added`);
     },
-    onError: (msg) => { result.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`; },
+    onError: (msg) => {
+      const r = document.getElementById("flash-gen-result");
+      if (r) r.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
+    },
   });
 }
 
@@ -7122,3 +7207,228 @@ document.querySelector("#bug-sheet .bug-shots").addEventListener("click", (e) =>
   if (x.dataset.bugDrop === "capture") { bugCapture = null; showBugImage("capture", null); }
   else { bugShot = null; showBugImage("shot", null); }
 });
+
+
+// ---------------------------------------------------------------------
+// Work that keeps going in the background
+// ---------------------------------------------------------------------
+// Summaries, quizzes, flashcards and chapter division run on the server,
+// whatever the app does meanwhile. Leaving the screen (or the app) only
+// stops the drawing: reopening the screen picks the job up again, and a
+// job that finishes while the user is elsewhere is announced with a banner
+// that opens its result.
+
+const watchedJobs = new Map();  // "bookId|type" -> is its screen showing right now
+const JOB_SEEN_STORE = "mt_jobs_seen";
+let jobCheckTimer = null;
+
+function jobsSeen() {
+  try { return JSON.parse(localStorage.getItem(JOB_SEEN_STORE) || "{}") || {}; } catch (_) { return {}; }
+}
+
+function markJobSeen(bookId, type, finishedAt) {
+  try {
+    const seen = jobsSeen();
+    seen[`${bookId}|${type}`] = Math.max(finishedAt || 0, Date.now() / 1000);
+    const keys = Object.keys(seen);
+    if (keys.length > 200) keys.sort((a, b) => seen[a] - seen[b]).slice(0, keys.length - 200).forEach((k) => delete seen[k]);
+    localStorage.setItem(JOB_SEEN_STORE, JSON.stringify(seen));
+  } catch (_) { /* private mode: the banner may just show again */ }
+}
+
+function jobTypeLabel(type) {
+  if (type.startsWith("summary:")) {
+    const p = type.split(":");
+    return p[1] === "book" ? "Book summary" : p[1] === "pages" ? `Summary of pages ${p[2].replace("-", "–")}` : "Chapter summary";
+  }
+  return { quiz: "Quiz", flashcards: "Flashcards", chapters: "Chapter division", send_chapters: "Chapter files" }[type] || "Your request";
+}
+
+function jobBanner() {
+  let b = document.getElementById("job-banner");
+  if (!b) {
+    b = document.createElement("div");
+    b.id = "job-banner";
+    b.hidden = true;
+    document.body.appendChild(b);
+  }
+  return b;
+}
+
+async function checkBackgroundJobs() {
+  clearTimeout(jobCheckTimer);
+  if (!me || me.tier === "guest") return;
+  let jobs;
+  try {
+    ({ jobs } = await api("/api/jobs"));
+  } catch (_) {
+    return;
+  }
+  const seen = jobsSeen();
+  const ready = jobs.filter((j) => j.status !== "running"
+    && (j.finished_at || 0) > (seen[`${j.book_id}|${j.type}`] || 0)
+    && !(watchedJobs.get(`${j.book_id}|${j.type}`) || (() => false))());
+  if (jobs.some((j) => j.status === "running")) jobCheckTimer = setTimeout(checkBackgroundJobs, 8000);
+  const b = jobBanner();
+  if (!ready.length) { b.hidden = true; return; }
+  const j = ready[0];
+  const ok = j.status === "done";
+  b.innerHTML = `
+    <span class="job-banner-text">${ok ? ic("circle-check") : ic("circle-alert")}
+      <span><strong>${escapeHtml(jobTypeLabel(j.type))} ${ok ? "is ready" : "failed"}</strong> · ${escapeHtml(j.title || "")}
+      ${ready.length > 1 ? `<span class="muted"> (+${ready.length - 1} more)</span>` : ""}</span></span>
+    <button class="btn small" id="job-banner-open">${ok ? "Open" : "See why"}</button>
+    <button class="mini-btn" id="job-banner-close" title="Dismiss">✕</button>`;
+  b.hidden = false;
+  document.getElementById("job-banner-open").onclick = () => { b.hidden = true; openJobResult(j); };
+  document.getElementById("job-banner-close").onclick = () => {
+    markJobSeen(j.book_id, j.type, j.finished_at);
+    checkBackgroundJobs();
+  };
+}
+
+async function openJobResult(j) {
+  markJobSeen(j.book_id, j.type, j.finished_at);
+  if (!currentBook || currentBook.book_id !== j.book_id || document.getElementById("view-book").hidden) {
+    if (!(await openBook(j.book_id))) return;
+  }
+  if (j.type.startsWith("summary:")) handleSummarizeMenu();
+  else if (j.type === "quiz") handleQuizMenu();
+  else if (j.type === "flashcards") await handleFlashcardsMenu();
+  else if (j.type === "chapters") {
+    await openBook(j.book_id);  // fresh chapter list
+    handleChapters();
+  } else if (j.status === "error") alertMsg(j.error || "Something went wrong.");
+  else shelfToast("Done: check your chat with the bot.");
+  // The menus above pick the finished job up themselves (resumeBookJob).
+  checkBackgroundJobs();
+}
+
+// A menu just opened: show a job of this kind that is still running or
+// finished while the user was away, instead of an empty form.
+async function resumeBookJob(prefix) {
+  const book = currentBook;
+  const myPanel = panelSeq;
+  let jobs;
+  try {
+    ({ jobs } = await api(`/api/jobs?book_id=${encodeURIComponent(book.book_id)}`));
+  } catch (_) {
+    return;
+  }
+  if (currentBook !== book || panelSeq !== myPanel) return;
+  const seen = jobsSeen();
+  const j = jobs.find((x) => x.type.startsWith(prefix)
+    && (x.status === "running" || (x.finished_at || 0) > (seen[`${x.book_id}|${x.type}`] || 0)));
+  if (!j) return;
+  if (j.status === "error") {
+    markJobSeen(j.book_id, j.type, j.finished_at);
+    const box = document.getElementById(prefix === "quiz" ? "quiz-result" : prefix === "flashcards" ? "flash-gen-result" : "summarize-result");
+    if (box) box.innerHTML = `<p class="error-text">${escapeHtml(jobTypeLabel(j.type))}: ${escapeHtml(j.error || "Something went wrong.")}</p>`;
+    return;
+  }
+  if (j.type.startsWith("summary:")) followSummaryJob(j.type);
+  else if (j.type === "quiz") followQuizJob();
+  else if (j.type === "flashcards") {
+    if (j.status === "running") followFlashcardJob();
+    else markJobSeen(j.book_id, j.type, j.finished_at);  // the cards are already in the deck shown
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkBackgroundJobs();
+});
+setTimeout(checkBackgroundJobs, 2500);
+
+
+// ---------------------------------------------------------------------
+// Searchable specialty lists
+// ---------------------------------------------------------------------
+// With every specialty listed, a plain dropdown is a long scroll. Tapping
+// one of these lists opens a sheet with a search box instead; picking sets
+// the real <select> and fires its usual "change", so nothing else changes.
+
+const SEARCHABLE_SELECTS = ["shelf-specialty", "ask-specialty", "account-specialty", "rec-specialty"];
+
+function openSelectSearch(sel) {
+  const sheet = document.createElement("div");
+  sheet.className = "sheet-backdrop sel-search-backdrop";
+  sheet.innerHTML = `
+    <div class="sel-search-sheet" role="dialog" aria-label="Choose a specialty">
+      <div class="sel-search-head">
+        <input type="search" class="sel-search-input" placeholder="Search specialties…" autocomplete="off" />
+        <button class="mini-btn sel-search-close" title="Close">✕</button>
+      </div>
+      <div class="sel-search-list"></div>
+    </div>`;
+  document.body.appendChild(sheet);
+  const input = sheet.querySelector(".sel-search-input");
+  const list = sheet.querySelector(".sel-search-list");
+  const close = () => sheet.remove();
+  const options = Array.from(sel.options).map((o) => ({ value: o.value, text: o.textContent }));
+  const draw = () => {
+    const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = options.filter((o) => words.every((w) => o.text.toLowerCase().includes(w)));
+    list.innerHTML = hits.length
+      ? hits.map((o) => `<button class="sel-search-item${o.value === sel.value ? " is-current" : ""}" data-v="${escapeHtml(o.value)}" dir="auto">${escapeHtml(o.text)}</button>`).join("")
+      : `<p class="muted sel-search-empty">No specialty matches “${escapeHtml(input.value)}”.</p>`;
+  };
+  draw();
+  input.addEventListener("input", draw);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); const first = list.querySelector(".sel-search-item"); if (first) first.click(); }
+    if (e.key === "Escape") close();
+  });
+  list.addEventListener("click", (e) => {
+    const item = e.target.closest(".sel-search-item");
+    if (!item) return;
+    close();
+    if (sel.value !== item.dataset.v) {
+      sel.value = item.dataset.v;
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  });
+  sheet.querySelector(".sel-search-close").addEventListener("click", close);
+  sheet.addEventListener("click", (e) => { if (e.target === sheet) close(); });
+  // Only a long list needs the keyboard straight away.
+  if (options.length > 12) setTimeout(() => input.focus(), 50);
+}
+
+SEARCHABLE_SELECTS.forEach((id) => {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  const wrap = document.createElement("span");
+  wrap.className = "sel-search-wrap";
+  sel.parentNode.insertBefore(wrap, sel);
+  wrap.appendChild(sel);
+  const cover = document.createElement("button");
+  cover.type = "button";
+  cover.className = "sel-search-cover";
+  cover.setAttribute("aria-label", "Choose a specialty");
+  wrap.appendChild(cover);
+  cover.addEventListener("click", () => {
+    if (sel.disabled || sel.hidden || !sel.options.length) return;
+    openSelectSearch(sel);
+  });
+  // The cover follows the list's own visibility and enabled state.
+  const sync = () => {
+    wrap.hidden = sel.hidden;
+    cover.disabled = sel.disabled;
+  };
+  new MutationObserver(sync).observe(sel, { attributes: true, attributeFilter: ["hidden", "disabled"] });
+  sync();
+});
+
+
+// A customer's upload the specialty library already has: not added. Offer
+// the library's copy in My books instead (one tap), or show where it is.
+async function offerLibraryCopy(d) {
+  // Telegram's dialog takes 250 characters: a short version of d.message.
+  const where = d.specialty ? `Specialty books → ${d.specialty}` : "Specialty books";
+  const add = await askConfirm(`“${String(d.title).slice(0, 90)}” is already available in ${where}, so it wasn't uploaded.\n\nAdd it to My books?`);
+  if (!add) {
+    if (d.specialty) { shelfSpecialty = d.specialty; shelfSpecChosen = true; }
+    setShelfTab("spec");
+    return;
+  }
+  await toggleInLibrary({ book_id: d.book_id, title: d.title }, true);
+}
