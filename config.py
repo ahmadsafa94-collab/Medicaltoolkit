@@ -267,8 +267,9 @@ SALES_BOT_NAME = "Medic SalesBot"
 #                are shown to customers; the others are kept for later.
 #
 # Credits are set so a customer who uses all of them every month still
-# costs at most about half of what they pay: a month of credits is $1.50 /
-# $3.50 / $7 of AI against $4 / $8 / $15 a month, and ~70% of the yearly
+# costs well under what they pay: a month of credits is $1.50 / $3.50 /
+# $7 of AI against $5 / $10 / $19 a month ($4 / $8.33 / $16.33 a month on
+# 3 months), and ~70% of the yearly
 # price (150 x 12 = $18 of $29, 350 x 12 = $42 of $59, 700 x 12 = $84 of $119).
 CREDIT_USD = 0.01
 TIERS = {
@@ -280,7 +281,7 @@ TIERS = {
         "multi_book": False,
         "export": False,
         "devices": 1,
-        "prices_usd": {30: 4, 90: 9, 180: 16, 365: 29},
+        "prices_usd": {30: 5, 90: 12, 180: 16, 365: 29},
     },
     "pro": {
         "label": "Pro",
@@ -290,7 +291,7 @@ TIERS = {
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "prices_usd": {30: 8, 90: 19, 180: 34, 365: 59},
+        "prices_usd": {30: 10, 90: 25, 180: 34, 365: 59},
     },
     "max": {
         "label": "Max",
@@ -300,7 +301,7 @@ TIERS = {
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "prices_usd": {30: 15, 90: 39, 180: 69, 365: 119},
+        "prices_usd": {30: 19, 90: 49, 180: 69, 365: 119},
     },
 }
 TIER_ORDER = ("basic", "pro", "max")
