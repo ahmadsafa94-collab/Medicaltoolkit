@@ -236,41 +236,108 @@ FREE_DAILY_BOOK_PROCESSING = 0
 # a book, so nobody loses a book they already uploaded.
 FREE_SHELF_BOOKS = 0  # guests can't upload (books already on a shelf stay)
 
-# Telegram Stars pricing (currency code "XTR" in sendInvoice), in the order
-# the plans are offered in ⭐ My Plan. 1 Star was roughly $0.016 to purchase
-# as of Sept 2026, so these land near $5.60 / $12 / $24 / $40.
+# Where every purchase happens: plans and 📚 Requested Books are bought
+# through this bot only (no payments are taken inside this bot). Shown on
+# every "get an account / upgrade" button and limit message. No leading "@".
+SALES_BOT_USERNAME = os.environ.get("SALES_BOT_USERNAME", "MedicAccounts_bot").lstrip("@").strip()
+SALES_BOT_NAME = "Medic SalesBot"
+
+# --- Subscription tiers -------------------------------------------------
+# Every account (and every Premium grant) is on one of these tiers.
 #
-# "payload" is what Telegram echoes back to us on successful_payment, and it
-# is the ONLY thing that tells us how many days to grant -- so once a plan
-# has been sold under a payload, that string must never change or be reused
-# for a different duration. The 1-month and 1-year payloads deliberately
-# keep their original "premium_month"/"premium_year" spelling from when
-# those were the only two plans: an invoice opened before a deploy can be
-# paid after it, and a renamed payload would land such a payment in
-# handle_successful_payment's "unrecognized" branch -- charging the user
-# and granting them nothing.
-PREMIUM_PLANS = [
-    {"payload": "premium_month", "label": "1 month", "days": 30, "stars": 350},
-    {"payload": "premium_3month", "label": "3 months", "days": 90, "stars": 750},
-    {"payload": "premium_6month", "label": "6 months", "days": 180, "stars": 1500},
-    {"payload": "premium_year", "label": "1 year", "days": 365, "stars": 2500},
+# AI use is paid for in CREDITS: 1 credit = CREDIT_USD of real AI cost
+# (what cost_ledger records for every call), so a short question uses less
+# than a long one and no customer can cost more than their credits. Each
+# plan gets `monthly_credits`, refilled every month on the day the plan
+# started. At 0, AI features pause until the refill (calculators, dose
+# lookup, the reader keep working) -- unless the account has extra credits
+# from a pack (CREDIT_PACKS), which are used after the monthly ones and
+# don't reset.
+#
+# What else a tier sets:
+#   shelf_books  books kept on the shelf at once (None = unlimited)
+#   multi_book   asking several books in one question
+#   export       PDF / Anki exports
+#   devices      devices signed in at once (the Telegram account counts as
+#                one); signing in on one more signs the oldest out. 1 on
+#                every plan: one login at a time, so an account can't be
+#                shared.
+#   prices_usd   what the plan sells for, by days (the sale itself happens
+#                in the sales bot above). Only the lengths in SALE_DURATIONS
+#                are shown to customers; the others are kept for later.
+#
+# Credits are set so a customer who uses all of them every month still
+# costs well under what they pay: a month of credits is $1.50 / $3.50 /
+# $7 of AI against $5 / $10 / $19 a month ($4 / $8.33 / $16.33 a month on
+# 3 months), and ~70% of the yearly
+# price (150 x 12 = $18 of $29, 350 x 12 = $42 of $59, 700 x 12 = $84 of $119).
+CREDIT_USD = 0.01
+TIERS = {
+    "basic": {
+        "label": "Basic",
+        "blurb": "For light use",
+        "monthly_credits": 150,
+        "shelf_books": 5,
+        "multi_book": False,
+        "export": False,
+        "devices": 1,
+        "prices_usd": {30: 5, 90: 12, 180: 16, 365: 29},
+    },
+    "pro": {
+        "label": "Pro",
+        "blurb": "For moderate use",
+        "monthly_credits": 350,
+        "shelf_books": 30,
+        "multi_book": True,
+        "export": True,
+        "devices": 1,
+        "prices_usd": {30: 10, 90: 25, 180: 34, 365: 59},
+    },
+    "max": {
+        "label": "Max",
+        "blurb": "For heavy use",
+        "monthly_credits": 700,
+        "shelf_books": None,
+        "multi_book": True,
+        "export": True,
+        "devices": 1,
+        "prices_usd": {30: 19, 90: 49, 180: 69, 365: 119},
+    },
+}
+TIER_ORDER = ("basic", "pro", "max")
+# Plan lengths on sale now (days): 1 and 3 months while sales are studied.
+# Add 180 / 365 back here to show the 6-month and yearly prices again.
+SALE_DURATIONS = (30, 90)
+# Accounts and Premium grants made before tiers existed are on this tier,
+# so nobody loses a feature they already had.
+DEFAULT_TIER = "pro"
+
+# Extra credits, sold in the sales bot and added by the admin (Users tab).
+# Priced a little above what a credit costs inside a plan, so upgrading
+# stays the better deal for steady heavy use. Worst-case cost = credits x
+# CREDIT_USD ($1 / $3 / $7).
+CREDIT_PACKS = [
+    {"credits": 100, "price_usd": 2},
+    {"credits": 300, "price_usd": 5},
+    {"credits": 700, "price_usd": 10},
 ]
 
-# Same $0.016/Star rate as above (1 / 0.016 = 62.5), used by book_requests.py
-# to convert an admin's USD quote for a 📚 Requested Book into a Stars
-# invoice amount -- the one other place in the bot where a price is set ad
-# hoc in dollars rather than being one of the two fixed Premium prices.
-USD_TO_STARS_RATE = 62.5
+# Rough credit cost of common actions, only to tell customers what their
+# credits are worth ("about 40 questions left"). Real use is metered from
+# the AI services' token counts.
+CREDIT_ESTIMATES = {"question": 2, "summary": 5, "interaction": 8}
 
-# Both sides of a referral get this many bonus days of Premium once the
-# REFERRED user completes their first successful Stars payment.
-REFERRAL_BONUS_DAYS = 30
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend
 # for the admin cost dashboard (cost_ledger.py) -- NOT sent to either API.
 # Update these if Anthropic/Voyage change their published rates.
 CLAUDE_INPUT_PRICE_PER_MILLION_USD = 2.0
 CLAUDE_OUTPUT_PRICE_PER_MILLION_USD = 10.0
+# Per-model prices (input, output) by model-name prefix; a model not listed
+# uses the two values above.
+CLAUDE_MODEL_PRICES_USD = {
+    "claude-haiku-4-5": (1.0, 5.0),
+}
 VOYAGE_PRICE_PER_MILLION_USD = 0.12         # voyage-context-4
 VOYAGE_RERANK_PRICE_PER_MILLION_USD = 0.05  # rerank-2.5
 
@@ -283,24 +350,3 @@ MAX_RECENT_ERRORS = 50
 MAX_RECENT_REPORTS = 100
 
 
-# --- Lexicomp / Lexidrug via a VMOS Cloud phone -------------------------
-# The 📘 Lexicomp tab reads monographs off the Lexidrug app installed on a
-# VMOS Cloud phone (see lexidrug.py / vmos_client.py). Keys come from the
-# VMOS console: Developer -> API. The pad code is the phone's instance id
-# (e.g. AC32010601132). Leave the keys blank and the tab says it's offline.
-VMOS_ACCESS_KEY = os.environ.get("VMOS_ACCESS_KEY", "").strip()
-VMOS_SECRET_KEY = os.environ.get("VMOS_SECRET_KEY", "").strip()
-VMOS_PAD_CODE = os.environ.get("VMOS_PAD_CODE", "").strip()
-VMOS_API_BASE = os.environ.get("VMOS_API_BASE", "https://api.vmoscloud.com").strip()
-VMOS_CMD_MODE = os.environ.get("VMOS_CMD_MODE", "auto").strip().lower()  # auto | sync | async
-
-# Android package of the Lexidrug app on the phone. Find it with /lexitest
-# packages (lists installed packages matching "lexi").
-LEXIDRUG_PACKAGE = os.environ.get("LEXIDRUG_PACKAGE", "com.lexi.android.core").strip()
-# Optional resource-id (or its suffix, e.g. "search_src_text") of the app's
-# search box. Blank = use the first text field / "Search" element on screen.
-LEXIDRUG_SEARCH_ID = os.environ.get("LEXIDRUG_SEARCH_ID", "").strip()
-LEXIDRUG_LAUNCH_WAIT_SECONDS = float(os.environ.get("LEXIDRUG_LAUNCH_WAIT_SECONDS", "4"))
-LEXIDRUG_RESULT_WAIT_SECONDS = float(os.environ.get("LEXIDRUG_RESULT_WAIT_SECONDS", "2.5"))
-LEXIDRUG_MAX_SCROLLS = int(os.environ.get("LEXIDRUG_MAX_SCROLLS", "30"))
-LEXIDRUG_CACHE_TTL_SECONDS = int(os.environ.get("LEXIDRUG_CACHE_TTL_DAYS", "14")) * 86400

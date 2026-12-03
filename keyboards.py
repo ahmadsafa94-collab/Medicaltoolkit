@@ -462,27 +462,20 @@ def study_tools_kb(language: str | None = None) -> InlineKeyboardMarkup:
 # Customer "My Plan" panel
 # ---------------------------------------------------------------------------
 
-def my_plan_kb(is_premium: bool, plans: list[dict]) -> InlineKeyboardMarkup:
-    """`plans` is config.PREMIUM_PLANS -- one upgrade button per plan, in that order."""
-    rows = []
-    if not is_premium:
-        for plan in plans:
-            rows.append(
-                [
-                    InlineKeyboardButton(
-                        text=f"⭐ {plan['label']} -- {plan['stars']} Stars",
-                        callback_data=f"plan:buy:{plan['payload']}",
-                    )
-                ]
-            )
-        rows.append([InlineKeyboardButton(text="💳 Pay another way", callback_data="plan:contact_admin")])
+def sales_bot_kb(username: str, name: str) -> InlineKeyboardMarkup:
+    """One button that opens the sales bot, where every plan and requested book is bought."""
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=f"🛒 Buy or upgrade -- {name}", url=f"https://t.me/{username}")
+    ]])
+
+
+def my_plan_kb(sales_username: str, sales_name: str) -> InlineKeyboardMarkup:
+    """My Plan: buying happens in the sales bot (no payments are taken in this bot)."""
+    rows = [[InlineKeyboardButton(text=f"🛒 Buy or upgrade -- {sales_name}", url=f"https://t.me/{sales_username}")]]
     # Language deliberately absent: it moved out to BTN_LANGUAGE on the main
     # menu. customer_flow still handles the old "plan:language" callback, so
     # the button in any My Plan message already sitting in a user's chat
     # history keeps working instead of going silently dead.
-    rows.append([InlineKeyboardButton(text="🤝 Affiliate Program", callback_data="plan:referral")])
-    rows.append([InlineKeyboardButton(text="🧾 Payment history", callback_data="plan:history")])
-    rows.append([InlineKeyboardButton(text="🆘 Payment help / refunds", callback_data="plan:paysupport")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -500,7 +493,6 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="🧪 Test functionality", callback_data="admin:test")],
             [InlineKeyboardButton(text="🪵 Recent errors", callback_data="admin:errors")],
             [InlineKeyboardButton(text="🐞 Reported problems", callback_data="admin:reports")],
-            [InlineKeyboardButton(text="🤝 Top Referrers", callback_data="admin:referrals")],
             [InlineKeyboardButton(text="📚 Book Requests", callback_data="admin:bookrequests")],
             [InlineKeyboardButton(text="🏥 Specialty libraries", callback_data="admin:shlib")],
         ]
@@ -525,22 +517,27 @@ def admin_specialties_kb(catalog: list[dict]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def book_request_offer_kb(request_id: str, price_usd: float, stars: int) -> InlineKeyboardMarkup:
+def book_request_offer_kb(request_id: str, price_usd: float) -> InlineKeyboardMarkup:
     """Sent to the CUSTOMER once an admin quotes a price via /pricebook -- see book_requests.py's pending -> quoted -> paid -> delivered flow."""
     return InlineKeyboardMarkup(
         inline_keyboard=[
-            [InlineKeyboardButton(text=f"✅ Accept & Pay {stars} Stars (${price_usd:.2f})", callback_data=f"bookreq:accept:{request_id}")],
+            [InlineKeyboardButton(text=f"✅ Accept (${price_usd:.2f}) -- buy in the sales bot", callback_data=f"bookreq:accept:{request_id}")],
             [InlineKeyboardButton(text="❌ Decline", callback_data=f"bookreq:decline:{request_id}")],
         ]
     )
 
 
 def admin_lookup_result_kb(target_id: int, blocked: bool) -> InlineKeyboardMarkup:
+    from config import CREDIT_PACKS, TIER_ORDER, TIERS
+
     rows = [
+        [InlineKeyboardButton(text=f"Plan: {TIERS[t]['label']}", callback_data=f"admin:tier:{target_id}:{t}") for t in TIER_ORDER],
+        [InlineKeyboardButton(text=f"+{p['credits']} credits", callback_data=f"admin:credits:{target_id}:{p['credits']}")
+         for p in CREDIT_PACKS],
         [
             InlineKeyboardButton(text="+7d", callback_data=f"admin:grant:{target_id}:7"),
             InlineKeyboardButton(text="+30d", callback_data=f"admin:grant:{target_id}:30"),
-            InlineKeyboardButton(text="+365d", callback_data=f"admin:grant:{target_id}:365"),
+            InlineKeyboardButton(text="+90d", callback_data=f"admin:grant:{target_id}:90"),
         ],
         [InlineKeyboardButton(text="✏️ Custom amount", callback_data=f"admin:grantcustom:{target_id}")],
         [InlineKeyboardButton(text="🚫 Revoke premium", callback_data=f"admin:revoke:{target_id}")],

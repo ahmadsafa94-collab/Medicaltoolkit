@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=70" />
+  <link rel="stylesheet" href="style.css?v=71" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -87,7 +87,6 @@
       <button class="subtab" data-drugtab="lookup"><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg> Drug LookUp</button>
       <button class="subtab" data-drugtab="patients"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Patients</button>
       <button class="subtab" data-drugtab="calc"><svg class="ic" aria-hidden="true"><use href="#i-calculator"/></svg> Calculators</button>
-      <button class="subtab" data-drugtab="lexi" hidden><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg> Lexicomp</button>
       <button class="subtab" data-drugtab="web" hidden><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg> Websites</button>
     </div>
 
@@ -188,32 +187,6 @@
       </div>
     </div>
 
-    <!-- ---- Lexicomp / Lexidrug (read off the cloud phone) ---- -->
-    <div id="drugs-pane-lexi" class="drugs-pane" hidden>
-      <div class="panel">
-        <p class="muted">
-          Pick a drug, then ask about it. The monograph is opened in the Lexidrug app on our
-          cloud phone and read from there, so the first question on a new drug can take up to a
-          minute. Follow-ups are quick.
-        </p>
-        <p id="lexi-offline" class="muted" hidden>Lexicomp isn't connected right now.</p>
-        <div class="name-editor drug-add-row">
-          <input id="lexi-drug-input" type="text" placeholder="Drug name, e.g. vancomycin"
-                 autocomplete="off" enterkeyhint="done" />
-          <button id="lexi-drug-set" class="btn">Open</button>
-        </div>
-        <p id="lexi-current" class="muted" hidden></p>
-      </div>
-      <div id="lexi-thread" class="qa-thread"></div>
-      <div class="panel" id="lexi-ask-panel" hidden>
-        <textarea id="lexi-question" rows="3"
-                  placeholder="e.g. Dose adjustment for CrCl 30?"></textarea>
-        <div class="flash-review-row" style="margin-top:10px;">
-          <button id="lexi-ask" class="btn">Ask</button>
-          <button id="lexi-reset" class="btn secondary">New drug</button>
-        </div>
-      </div>
-    </div>
   </section>
 
   <!-- ============ ASK (root, third tab): several books at once ============ -->
@@ -655,6 +628,7 @@
         <div class="buy-account">
           <p><strong>No account yet?</strong> Get one:</p>
           <div class="buy-buttons" data-buy-buttons></div>
+          <div class="plan-table" data-plan-table></div>
         </div>
         <button id="login-guest" class="btn secondary">Continue as guest</button>
         <div class="guest-limits">
@@ -672,25 +646,15 @@
           <select id="guest-language" class="ask-select lang-select"></select>
         </div>
       </div>
-      <div id="register-pane" hidden>
-        <h2>Create your account</h2>
-        <p class="muted">Thanks for going Premium! Choose a username and password for Medical Toolkit. The account is
-          linked to this Telegram account, and you can log in with it again if you ever need to.</p>
-        <input id="reg-user" class="drug-input" type="text" autocomplete="username" autocapitalize="off" spellcheck="false"
-               placeholder="Username (3-32 letters, digits, . _ -)" />
-        <input id="reg-pass" class="drug-input" type="password" autocomplete="new-password" placeholder="Password (at least 8 characters)" />
-        <input id="reg-pass2" class="drug-input" type="password" autocomplete="new-password" placeholder="Password again" />
-        <p id="reg-error" class="error-text" hidden></p>
-        <button id="reg-go" class="btn ask-send-btn"><svg class="ic" aria-hidden="true"><use href="#i-user-check"/></svg> Create account</button>
-        <button id="reg-later" class="btn secondary">Later</button>
-      </div>
       <div id="account-pane" hidden>
         <h2 id="account-title"></h2>
         <p id="account-sub" class="muted"></p>
         <div id="account-access" class="account-access"></div>
+        <div id="account-plan" class="account-plan" hidden></div>
         <div id="account-renew" class="buy-account" hidden>
-          <p><strong>Renew your access:</strong></p>
+          <p><strong id="account-renew-title">Buy or upgrade your plan:</strong></p>
           <div class="buy-buttons" data-buy-buttons></div>
+          <div class="plan-table" data-plan-table></div>
         </div>
         <label class="vol-label" for="account-specialty">My specialty</label>
         <select id="account-specialty" class="ask-select"></select>
@@ -715,12 +679,14 @@
         <input id="acc-new-email" class="drug-input" type="email" autocapitalize="off" spellcheck="false" placeholder="Email (optional)" />
         <input id="acc-new-user" class="drug-input" type="text" autocapitalize="off" spellcheck="false" placeholder="Username, e.g. dr.sara" />
         <input id="acc-new-pass" class="drug-input" type="text" autocapitalize="off" spellcheck="false" placeholder="Password (optional)" />
-        <label class="vol-label" for="acc-new-days">Access</label>
-        <div class="acc-days-row">
-          <select id="acc-new-days" class="ask-select">
+        <select id="acc-new-tier" class="tier-select" hidden aria-hidden="true"></select>
+        <p class="vol-label">Plan</p>
+        <div id="acc-new-plan-choices" class="choice-grid choice-3" role="radiogroup" aria-label="Plan"></div>
+        <p class="vol-label">Length</p>
+        <div id="acc-new-len-choices" class="choice-grid choice-3" role="radiogroup" aria-label="Length"></div>
+        <div class="acc-days-row" id="acc-new-other-row" hidden>
+          <select id="acc-new-days" class="ask-select" aria-label="Other length">
             <option value="7">1 week</option>
-            <option value="30" selected>1 month (30 days)</option>
-            <option value="90">3 months</option>
             <option value="180">6 months</option>
             <option value="365">1 year</option>
             <option value="custom">Custom number of days…</option>
@@ -728,6 +694,9 @@
           </select>
           <input id="acc-new-days-custom" class="drug-input" type="number" min="1" max="3650" inputmode="numeric" placeholder="Days" hidden />
         </div>
+        <p class="vol-label">Extra credits</p>
+        <div id="acc-new-credit-choices" class="choice-grid choice-4" role="radiogroup" aria-label="Extra credits"></div>
+        <div id="acc-new-total" class="acc-new-total"></div>
         <input id="acc-new-note" class="drug-input" type="text" maxlength="200" placeholder="Note, e.g. name or group (optional)" />
         <button id="acc-create" class="btn ask-send-btn"><svg class="ic" aria-hidden="true"><use href="#i-user-check"/></svg> Create account</button>
         <div id="acc-created" class="acc-created" hidden></div>
@@ -757,11 +726,20 @@
       <div class="panel">
         <p><strong><svg class="ic" aria-hidden="true"><use href="#i-key-round"/></svg> Access</strong></p>
         <div id="acc-access-info"></div>
+        <div class="acc-days-row acc-tier-row">
+          <select id="acc-tier" class="ask-select tier-select" aria-label="Plan"></select>
+          <button id="acc-tier-set" class="mini-btn">Change plan</button>
+        </div>
+        <div id="acc-budget"></div>
+        <div class="acc-days-row">
+          <select id="acc-credits-amount" class="ask-select" aria-label="Extra credits"></select>
+          <button id="acc-credits-add" class="mini-btn">Add credits</button>
+        </div>
         <div class="acc-days-row">
           <select id="acc-access-days" class="ask-select">
-            <option value="7">1 week</option>
             <option value="30" selected>1 month</option>
             <option value="90">3 months</option>
+            <option value="7">1 week</option>
             <option value="180">6 months</option>
             <option value="365">1 year</option>
           </select>
@@ -793,6 +771,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=70"></script>
+  <script src="app.js?v=71"></script>
 </body>
 </html>

@@ -68,7 +68,8 @@ def _save(user_id: int, book_id: str, cards: list[dict]) -> None:
 
 
 def add_cards(
-    user_id: int, book_id: str, book_title: str, chapter_title: str, chapter_indices: list[int], raw_cards: list[dict]
+    user_id: int, book_id: str, book_title: str, chapter_title: str, chapter_indices: list[int], raw_cards: list[dict],
+    pages: list[int] | None = None,
 ) -> list[dict]:
     """
     raw_cards: [{"front": str, "back": str}, ...] from chapter_ai.generate_flashcards()/
@@ -81,6 +82,10 @@ def add_cards(
     generating more (see cards_for_chapters). chapter_title stays the
     human-readable display label (possibly a joined "A, B, C" string for a
     multi-chapter batch) shown in the deck/export -- filtering never parses it.
+
+    pages: [first, last] when the batch was made from a page range the user
+    picked rather than whole chapters (chapter_indices are then the chapters
+    those pages overlap) -- see cards_for_pages.
     """
     cards = _load(user_id, book_id)
     now = time.time()
@@ -94,6 +99,7 @@ def add_cards(
             "book_title": book_title,
             "chapter_title": chapter_title,
             "chapter_indices": list(chapter_indices),
+            **({"pages": list(pages)} if pages else {}),
             "front": rc["front"],
             "back": rc["back"],
             "due_ts": now,  # new cards are immediately due
@@ -129,6 +135,16 @@ def cards_for_chapters(user_id: int, book_id: str, chapter_indices: list[int]) -
     """
     wanted = set(chapter_indices)
     return [c for c in _load(user_id, book_id) if wanted & set(c.get("chapter_indices") or [])]
+
+
+def cards_for_pages(user_id: int, book_id: str, start_page: int, end_page: int) -> list[dict]:
+    """Every existing card made from a page range overlapping these pages -- so more cards from the same pages aren't repeats."""
+    out = []
+    for c in _load(user_id, book_id):
+        pages = c.get("pages")
+        if pages and pages[0] <= end_page and pages[1] >= start_page:
+            out.append(c)
+    return out
 
 
 def chapter_breakdown(user_id: int, book_id: str) -> dict[int, int]:

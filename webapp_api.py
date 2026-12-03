@@ -78,7 +78,6 @@ import drug_lookup
 import drug_qa
 import interaction_ai
 import web_sources
-import lexidrug
 import name_resolver
 from bot_instance import bot as tg_bot
 from chapter_flow import build_chapter_ai_kb
@@ -96,8 +95,13 @@ from config import (
     QA_INDEXING_TIMEOUT_SECONDS,
     scaled_timeout,
     QUIZ_GENERATION_TIMEOUT_SECONDS,
+    SALES_BOT_NAME,
+    SALES_BOT_USERNAME,
     SEND_CHAPTER_FILES_TIMEOUT_SECONDS,
     STORAGE_DIR,
+    CREDIT_PACKS,
+    TIER_ORDER,
+    TIERS,
 )
 from paths import safe_pdf_filename, unique_path, user_dir
 from pdf_processor import (
@@ -298,24 +302,6 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
     return started
 
 
-MAX_PAGE_RANGE = 300  # pages in one "from page to page" summary or flashcard run
-
-
-def _page_range(body: dict, book: dict) -> tuple[int, int]:
-    """A "from page X to page Y" choice (1-indexed, inclusive), checked against the book."""
-    a, b = body.get("start_page"), body.get("end_page")
-    total = book.get("page_count") or 10**6
-    if not all(isinstance(x, int) and not isinstance(x, bool) for x in (a, b)) or not (1 <= a <= b <= total):
-        raise ApiError(status_code=400, detail=f"Enter pages between 1 and {total}, with the first page not after the last.")
-    if b - a + 1 > MAX_PAGE_RANGE:
-        raise ApiError(status_code=400, detail=f"Choose at most {MAX_PAGE_RANGE} pages at a time.")
-    return a, b
-
-
-def _chapters_overlapping(chapters: list, a: int, b: int) -> list[int]:
-    return [i for i, c in enumerate(chapters) if (c.get("start_page") or 0) <= b and (c.get("end_page") or 0) >= a]
-
-
 def _valid_chapter_indices(raw, chapters: list) -> list[int]:
     """Whole numbers within the book's chapters, each once, in order (no -1, True, or 20,000 duplicates)."""
     if not isinstance(raw, list) or not raw:
@@ -327,6 +313,31 @@ def _valid_chapter_indices(raw, chapters: list) -> list[int]:
         if i not in out:
             out.append(i)
     return out
+
+
+# The longest page range one summary or flashcard request may cover: a
+# whole-book summary already exists for more.
+MAX_PAGE_RANGE = 300
+
+
+def _valid_page_range(body: dict, book: dict) -> tuple[int, int]:
+    """(start_page, end_page) from the request: 1-indexed PDF pages, inclusive, inside the book."""
+    start, end = body.get("start_page"), body.get("end_page")
+    total = int(book.get("page_count") or 0)
+    if type(start) is not int or type(end) is not int:
+        raise ApiError(status_code=400, detail="Enter a first and a last page.")
+    if start < 1 or (total and end > total):
+        raise ApiError(status_code=400, detail=f"Pages must be between 1 and {total}.")
+    if end < start:
+        raise ApiError(status_code=400, detail="The last page must come after the first page.")
+    if end - start + 1 > MAX_PAGE_RANGE:
+        raise ApiError(status_code=400, detail=f"Choose at most {MAX_PAGE_RANGE} pages at a time.")
+    return start, end
+
+
+def _chapters_in_range(chapters: list, start: int, end: int) -> list[int]:
+    """The chapters these pages overlap, so cards made from a page range still show under the chapter filter."""
+    return [i for i, c in enumerate(chapters) if c["start_page"] <= end and c["end_page"] >= start]
 
 
 def set_job_progress(book_id: str, job_type: str, progress) -> None:
@@ -836,19 +847,43 @@ async def summarize(request: Request):
     scope = body.get("scope")
     if scope not in ("book", "chapter", "pages"):
         raise ApiError(status_code=400, detail="scope must be 'book', 'chapter' or 'pages'.")
-    if not chapters and scope != "pages":
+    if scope != "pages" and not chapters:
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
 
-    if scope in ("chapter", "pages"):
-        if scope == "pages":
-            # "From page X to page Y": summarized exactly like a chapter.
-            a, b = _page_range(body, book)
-            chapter = {"title": f"Pages {a}–{b}", "start_page": a, "end_page": b}
-        else:
-            chapter_index = body.get("chapter_index")
-            if not isinstance(chapter_index, int) or isinstance(chapter_index, bool) or not (0 <= chapter_index < len(chapters)):
-                raise ApiError(status_code=400, detail="Invalid chapter_index.")
-            chapter = chapters[chapter_index]
+    if scope == "pages":
+        # Any pages the user picks, chapters or not: summarized exactly like
+        # one chapter (map-reduce over the whole range).
+        start_page, end_page = _valid_page_range(body, book)
+        label = f"Pages {start_page}–{end_page}" if end_page > start_page else f"Page {start_page}"
+
+        async def job():
+            try:
+                text, hard_truncated = await asyncio.to_thread(
+                    chapter_ai.extract_text_for_page_range,
+                    book["pdf_path"],
+                    start_page,
+                    end_page,
+                    chapter_ai.MAX_CHARS_HARD_CAP,
+                )
+                return await asyncio.wait_for(
+                    asyncio.to_thread(
+                        chapter_ai.summarize_chapter_full,
+                        f"{book['title']}, {label.lower()}",
+                        text,
+                        hard_truncated,
+                        subscriptions.get_language(user["id"]),
+                    ),
+                    timeout=CHAPTER_SUMMARY_TIMEOUT_SECONDS,
+                )
+            except chapter_ai.ChapterAIError as e:
+                raise RuntimeError(str(e).replace("this chapter", "these pages"))
+
+        job_type = f"summary:pages:{start_page}-{end_page}"
+    elif scope == "chapter":
+        chapter_index = body.get("chapter_index")
+        if not isinstance(chapter_index, int) or isinstance(chapter_index, bool) or not (0 <= chapter_index < len(chapters)):
+            raise ApiError(status_code=400, detail="Invalid chapter_index.")
+        chapter = chapters[chapter_index]
 
         async def job():
             try:
@@ -877,7 +912,7 @@ async def summarize(request: Request):
             except chapter_ai.ChapterAIError as e:
                 raise RuntimeError(str(e))
 
-        job_type = f"summary:pages:{a}-{b}" if scope == "pages" else f"summary:chapter:{chapter_index}"
+        job_type = f"summary:chapter:{chapter_index}"
     else:
         async def job():
             def progress(done, total):
@@ -1476,12 +1511,14 @@ async def generate_flashcards_endpoint(request: Request):
     body = await _json_body(request)
     num_cards = body.get("num_cards")
 
+    page_range = None
     if body.get("start_page") is not None or body.get("end_page") is not None:
-        # "From page X to page Y": the cards are filed under the chapter(s)
-        # those pages fall in, so the chapter filter still finds them.
-        a, b = _page_range(body, book)
-        chapter_indices = _chapters_overlapping(chapters, a, b)
-        selected = [{"title": f"Pages {a}–{b}", "start_page": a, "end_page": b}]
+        # From pages the user picks: one "chapter" made of exactly those pages.
+        start_page, end_page = _valid_page_range(body, book)
+        page_range = [start_page, end_page]
+        label = f"Pages {start_page}–{end_page}" if end_page > start_page else f"Page {start_page}"
+        selected = [{"title": label, "start_page": start_page, "end_page": end_page}]
+        chapter_indices = _chapters_in_range(chapters, start_page, end_page)
     else:
         if not chapters:
             raise ApiError(status_code=409, detail="Divide this book into chapters first.")
@@ -1498,7 +1535,10 @@ async def generate_flashcards_endpoint(request: Request):
     # Claude below as "already covered" so a second generation round for
     # the same chapter(s) writes genuinely new cards instead of repeats
     # (see chapter_ai.generate_flashcards's existing_fronts docstring).
-    existing_fronts = [c["front"] for c in flashcards.cards_for_chapters(user["id"], book_id, chapter_indices)]
+    if page_range:
+        existing_fronts = [c["front"] for c in flashcards.cards_for_pages(user["id"], book_id, *page_range)]
+    else:
+        existing_fronts = [c["front"] for c in flashcards.cards_for_chapters(user["id"], book_id, chapter_indices)]
 
     async def job():
         try:
@@ -1517,7 +1557,8 @@ async def generate_flashcards_endpoint(request: Request):
         except chapter_ai.ChapterAIError as e:
             raise RuntimeError(str(e))
         chapter_label = ", ".join(c["title"] for c in selected)[:200]
-        added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards)
+        added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards,
+                                     pages=page_range)
         return _flashcard_deck_summary(user["id"], book_id) | {"added_count": len(added)}
 
     started = start_metered_job(book_id, "flashcards", job(), user["id"], "flashcards")
@@ -1832,11 +1873,11 @@ async def flashcards_from_selection_endpoint(request: Request):
 # ---------------------------------------------------------------------------
 # 8. Request a Book -- 📚 Request a Book button on the shelf itself (not one
 # book's action grid, since the whole point is the customer doesn't have
-# the book yet). See book_requests.py for the pending -> quoted -> paid ->
+# the book yet). See book_requests.py for the pending -> quoted ->
 # delivered flow this kicks off; everything past this submission step
-# (the admin's price quote, the customer's Stars payment, delivery) happens
+# (the admin's price quote, payment in the sales bot, delivery) happens
 # in chat -- admin_flow.py (/pricebook, /deliverbook) and customer_flow.py
-# (bookreq:accept/decline, handle_successful_payment) -- since the customer
+# (bookreq:accept/decline) -- since the customer
 # needs a live message when the admin responds, which a mini app screen
 # sitting open in the background can't reliably give them.
 # ---------------------------------------------------------------------------
@@ -2036,6 +2077,19 @@ def has_full_access(user_id: int) -> bool:
     return subscriptions.is_premium(user_id)
 
 
+def _plan_only(endpoint, feature: str):
+    """The endpoint needs a tier feature (config.TIERS: multi_book, export): 403 with what to buy otherwise."""
+    async def guarded(request: Request):
+        user = require_user(request)
+        try:
+            subscriptions.require_feature(user["id"], feature)
+        except subscriptions.FeatureNotInPlan as e:
+            raise ApiError(status_code=403, detail=str(e))
+        return await endpoint(request)
+    guarded.__name__ = endpoint.__name__
+    return guarded
+
+
 def _full_only(endpoint, what: str):
     """Guests can't save or export: the endpoint answers 403 with a pointer to logging in."""
     async def guarded(request: Request):
@@ -2138,8 +2192,9 @@ async def drug_interactions(request: Request):
         await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
 
         # Charged only here, once every label was found: a misspelled drug
-        # or an openFDA hiccup used to cost a question before any AI ran.
-        with subscriptions.metered(user["id"], "questions"):
+        # or an openFDA hiccup used to cost a check before any AI ran.
+        # (A guest's checks come out of their questions -- see subscriptions._bucket.)
+        with subscriptions.metered(user["id"], "interactions"):
             result = await asyncio.wait_for(
                 asyncio.to_thread(
                     interaction_ai.check_interactions, drugs, subscriptions.get_language(user["id"])
@@ -2494,114 +2549,6 @@ async def drug_websites(request: Request):
     return JSONResponse({"sites": sites, "is_admin": subscriptions.is_admin(user["id"])})
 
 
-# ---------------------------------------------------------------------
-# Lexicomp / Lexidrug (read off the VMOS cloud phone -- see lexidrug.py)
-# ---------------------------------------------------------------------
-# Opening a drug is the slow step (the phone searches, opens and scrolls
-# the monograph), so it is its own endpoint with its own budget, kept under
-# the ~110s a proxy in front of us is assumed to wait. Asking then reads the
-# cached monograph and is an ordinary Claude call.
-
-_LEXI_OPEN_BUDGET_SECONDS = 100
-
-
-async def lexidrug_status(request: Request):
-    require_user(request)
-    return JSONResponse({"enabled": lexidrug.is_enabled()})
-
-
-async def _lexi_monograph(drug: str) -> dict:
-    try:
-        return await asyncio.wait_for(lexidrug.get_monograph(drug), timeout=_LEXI_OPEN_BUDGET_SECONDS)
-    except lexidrug.LexidrugError as e:
-        raise ApiError(status_code=502, detail=str(e))
-    except asyncio.TimeoutError:
-        raise ApiError(
-            status_code=504,
-            detail="The cloud phone took too long to open that monograph. Please try again -- "
-            "it is often quicker the second time.",
-        )
-    except Exception:
-        logger.exception("Lexidrug fetch failed unexpectedly for %r", drug)
-        raise ApiError(status_code=502, detail="Couldn't read Lexidrug on the cloud phone. Please try again shortly.")
-
-
-_LEXI_OPENS_PER_HOUR = 10
-_lexi_opens: dict[int, list[float]] = {}
-
-
-async def lexidrug_open(request: Request):
-    user = require_user(request)
-    body = await _json_body(request)
-    drug = _text(body, "drug", 200)
-    if not drug:
-        raise ApiError(status_code=400, detail="Type a drug name first.")
-    if len(drug) > 80:
-        raise ApiError(status_code=400, detail="That drug name is too long.")
-    # Opening an uncached drug drives the one cloud phone for up to 100 s,
-    # for everyone: limited per user (cached ones are free and instant).
-    if lexidrug._cache_get(drug) is None and not subscriptions.is_admin(user["id"]):
-        now = time.time()
-        recent = [t for t in _lexi_opens.get(user["id"], []) if now - t < 3600]
-        if len(recent) >= _LEXI_OPENS_PER_HOUR:
-            raise ApiError(status_code=429, detail="That's a lot of new drugs in an hour -- please try again a little later.")
-        _lexi_opens[user["id"]] = recent + [now]
-    entry = await _lexi_monograph(drug)
-    return JSONResponse({"drug": entry["title"], "fetched_at": entry["fetched_at"]})
-
-
-async def lexidrug_ask(request: Request):
-    user = require_user(request)
-    body = await _json_body(request)
-    drug = _text(body, "drug", 200)
-    question = _text(body, "question", 4000)
-    if not drug:
-        raise ApiError(status_code=400, detail="Which drug is the question about?")
-    if not question:
-        raise ApiError(status_code=400, detail="Question can't be empty.")
-
-    raw_history = body.get("history") or []
-    if not isinstance(raw_history, list):
-        raise ApiError(status_code=400, detail="Invalid history.")
-    history = []
-    for turn in raw_history[-lexidrug.MAX_HISTORY_TURNS:]:
-        if not isinstance(turn, dict) or not isinstance(turn.get("question"), str) or not isinstance(turn.get("answer"), str):
-            raise ApiError(status_code=400, detail="Invalid history entry.")
-        history.append({"question": turn["question"][:_HISTORY_Q_CHARS], "answer": turn["answer"][:_HISTORY_A_CHARS]})
-
-    if len(drug) > 80:
-        raise ApiError(status_code=400, detail="That drug name is too long.")
-    # Only from the cache: opening a drug is /open's job (rate-limited there).
-    entry = lexidrug._cache_get(drug)
-    if entry is None:
-        raise ApiError(status_code=409, detail="Open the drug first (tap Open), then ask.")
-
-    try:
-        with subscriptions.metered(user["id"], "questions"):
-            answer = await asyncio.wait_for(
-                asyncio.to_thread(
-                    lexidrug.answer_question,
-                    entry["title"],
-                    entry["text"],
-                    question,
-                    history,
-                    subscriptions.get_language(user["id"]),
-                ),
-                timeout=_DRUG_ANSWER_TIMEOUT_SECONDS,
-            )
-    except subscriptions.QuotaExceeded as e:
-        raise ApiError(status_code=402, detail=str(e))
-    except asyncio.TimeoutError:
-        raise ApiError(status_code=504, detail="That question took too long to answer. Please try again.")
-    except lexidrug.LexidrugError as e:
-        raise ApiError(status_code=502, detail=str(e))
-    except Exception:
-        logger.exception("Lexidrug Q&A failed for %r", drug)
-        raise ApiError(status_code=500, detail="Couldn't answer that just now (not counted). Please try again.")
-
-    return JSONResponse({"answer": answer, "drug": entry["title"]})
-
-
 # ---------------------------------------------------------------------------
 # 💬 Ask tab: one question across several books, and specialty libraries
 # ---------------------------------------------------------------------------
@@ -2693,6 +2640,11 @@ async def ask_multi(request: Request):
         books.append({"book_id": bid, "title": book["title"]})
     if not books:
         raise ApiError(status_code=400, detail="Tick at least one book to ask.")
+    if len(books) > 1:
+        try:
+            subscriptions.require_feature(user["id"], "multi_book")
+        except subscriptions.FeatureNotInPlan as e:
+            raise ApiError(status_code=403, detail=str(e))
 
     raw_history = body.get("history") or []
     if not isinstance(raw_history, list):
@@ -3731,16 +3683,18 @@ def _access_details(uid: int, admin: bool, username: str | None) -> dict:
         return {"kind": "admin", "label": "Admin: full access", "until": None, "start": None, "days": None}
     acct = accounts.account(username) if username else None
     if acct and (acct.get("access") or "full") == "full":
-        return {"kind": "account", "label": "Full access (account given by the admin)",
+        label = subscriptions.tier_label(accounts.clean_tier(acct.get("tier")))
+        return {"kind": "account", "label": f"{label} plan",
                 "until": acct.get("expires_at"), "start": acct.get("access_start") or acct.get("created"),
                 "days": acct.get("access_days")}
     payer = int(acct["paid_by"]) if acct and acct.get("paid_by") else uid
     sub = subscriptions.get_status(payer)
     until = sub.get("premium_until") if sub.get("plan") == "premium" else None
     if until and until > time.time():
-        return {"kind": "premium", "label": "Premium (paid with Telegram Stars)", "until": until, "start": None, "days": None}
+        label = subscriptions.tier_label(subscriptions.clean_tier(sub.get("premium_tier")))
+        return {"kind": "premium", "label": f"{label} plan", "until": until, "start": None, "days": None}
     if acct:
-        return {"kind": "expired", "label": "Premium has ended", "until": until, "start": None, "days": None}
+        return {"kind": "expired", "label": "Your plan has ended", "until": until, "start": None, "days": None}
     return {"kind": "guest", "label": "Guest: free daily limits", "until": None, "start": None, "days": None}
 
 
@@ -3803,21 +3757,22 @@ async def me_endpoint(request: Request):
         tier = "account" if full else "expired"  # a paid account whose Premium has ended
     else:
         tier = "premium" if full else "guest"
-    # A Stars Premium payer who hasn't made their account yet can register one.
-    can_register = (
-        not admin and not username and subscriptions.has_paid_premium(uid) and not accounts.paid_account_of(uid)
-    )
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
-           "can_register": can_register and not user.get("web"), "web": bool(user.get("web")),
+           "web": bool(user.get("web")),
            "access": _access_details(uid, admin, username),
            "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties(),
            "language": subscriptions.get_language(uid), "languages": list(language_mod.SUPPORTED_LANGUAGES),
-           "account_sellers": list(subscriptions.ACCOUNT_SELLERS)}
+           "account_sellers": list(subscriptions.ACCOUNT_SELLERS),
+           "sales_bot": {"username": SALES_BOT_USERNAME, "name": SALES_BOT_NAME}}
+    summary = subscriptions.usage_summary(uid)
+    out["plan"] = {k: summary[k] for k in ("tier", "label", "credits", "usage", "limits", "periods", "features", "shelf_limit")}
+    out["plans"] = subscriptions.tier_catalog()
+    out["credit_packs"] = CREDIT_PACKS
     if not full:
-        summary = subscriptions.usage_summary(uid)
+        q_limit = summary["limits"].get("questions") or 0
         out["guest"] = {
-            "questions_left": max(0, subscriptions.FREE_LIMITS["questions"] - summary["usage"].get("questions", 0)),
-            "questions_per_day": subscriptions.FREE_LIMITS["questions"],
+            "questions_left": max(0, q_limit - summary["usage"].get("questions", 0)),
+            "questions_per_day": q_limit,
         }
     return JSONResponse(out)
 
@@ -3857,19 +3812,6 @@ async def login_endpoint(request: Request):
     return JSONResponse({"username": name})
 
 
-async def register_endpoint(request: Request):
-    """A Premium (Stars) payer chooses their own username and password; the account is linked at once."""
-    user = require_user(request)
-    if not subscriptions.has_paid_premium(user["id"]):
-        raise ApiError(status_code=403, detail="Creating your own account comes with a Premium plan (⭐ My Plan in the bot).")
-    body = await _json_body(request)
-    try:
-        name = await asyncio.to_thread(accounts.register, user["id"], body.get("username"), body.get("password"))
-    except accounts.AccountError as e:
-        raise ApiError(status_code=400, detail=str(e))
-    return JSONResponse({"username": name})
-
-
 async def logout_endpoint(request: Request):
     user = require_user(request)
     if user.get("web"):
@@ -3898,19 +3840,65 @@ async def admin_accounts_list(request: Request):
         for a in out:
             a["cost_usd"] = round(sum(costs.get(u, 0.0) for u in a["user_ids"]), 4)
             a["cost_30d_usd"] = round(sum(costs_30.get(u, 0.0) for u in a["user_ids"]), 4)
+            try:
+                a["credits"] = subscriptions.account_credit_status(a["username"])
+            except Exception:
+                logger.exception("Credit status failed for %s", a["username"])
+                a["credits"] = None
         return out
 
-    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time()})
+    tiers = [{"tier": t, "label": TIERS[t]["label"]} for t in TIER_ORDER]
+    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time(), "tiers": tiers})
 
 
 async def admin_account_create(request: Request):
     _require_admin(request)
     body = await _json_body(request)
+    extra = body.get("extra_credits") or 0
+    if type(extra) is not int or not (0 <= extra <= 100000):
+        raise ApiError(status_code=400, detail="Extra credits must be a whole number.")
     name, password = await asyncio.to_thread(
         _account_call, accounts.create_account, body.get("username"), (body.get("password") or None),
-        _text(body, "note", 200), body.get("email"), body.get("days"),
+        _text(body, "note", 200), body.get("email"), body.get("days"), body.get("tier"),
     )
-    return JSONResponse({"username": name, "password": password})
+    if extra:
+        # A credit pack sold together with the plan.
+        def add():
+            subscriptions.add_extra_credits(extra, username=name)
+            accounts.log_event(name, {"kind": "credits", "detail": f"+{extra} extra credits"})
+        await asyncio.to_thread(add)
+    return JSONResponse({"username": name, "password": password, "extra_credits": extra})
+
+
+async def admin_account_tier(request: Request):
+    """Move an account to another plan (basic, pro, max)."""
+    _require_admin(request)
+    body = await _json_body(request)
+    tier = await asyncio.to_thread(_account_call, accounts.set_tier, request.path_params["username"], body.get("tier"))
+    return JSONResponse({"tier": tier})
+
+
+async def admin_account_credits(request: Request):
+    """Add extra credits (a pack sold in the sales bot) to an account; a negative number takes them back."""
+    _require_admin(request)
+    body = await _json_body(request)
+    try:
+        credits = float(body.get("credits"))
+    except (TypeError, ValueError):
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    if not credits or abs(credits) > 100000:
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    name = request.path_params["username"]
+
+    def run():
+        try:
+            subscriptions.add_extra_credits(credits, username=name)
+        except ValueError as e:
+            raise ApiError(status_code=400, detail=str(e))
+        accounts.log_event(accounts.clean_username(name), {"kind": "credits", "detail": f"{credits:+g} extra credits"})
+        return subscriptions.account_credit_status(name)
+
+    return JSONResponse({"credits": await asyncio.to_thread(run)})
 
 
 async def shop_account_create(request: Request):
@@ -3989,7 +3977,13 @@ async def admin_account_log(request: Request):
     def build():
         data = _account_call(accounts.read_log, name)
         data["account"] = accounts.account(name)
-        data["costs"] = cost_ledger.user_costs(accounts.account_user_ids(name))
+        ids = accounts.account_user_ids(name)
+        data["costs"] = cost_ledger.user_costs(ids)
+        if data["account"] is not None:
+            tier = accounts.clean_tier(data["account"].get("tier"))
+            data["account"]["tier"] = tier
+            data["account"]["devices"] = accounts.device_limit(name)
+            data["credits"] = subscriptions.account_credit_status(name)
         return data
 
     return JSONResponse(await asyncio.to_thread(build))
@@ -4016,10 +4010,10 @@ routes = [
     Route("/api/books/{book_id}/chapters", divide_into_chapters, methods=["POST"]),
     Route("/api/books/{book_id}/chapters/send", _full_only(send_chapter_files, "Sending chapter files"), methods=["POST"]),
     Route("/api/books/{book_id}/summarize", summarize, methods=["POST"]),
-    Route("/api/books/{book_id}/summarize/export", _full_only(export_summary_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/summarize/export", _plan_only(export_summary_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/index", index_book, methods=["POST"]),
     Route("/api/books/{book_id}/ask", ask_book, methods=["POST"]),
-    Route("/api/books/{book_id}/ask/export", _full_only(export_answer_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/ask/export", _plan_only(export_answer_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/qa/sessions", list_qa_sessions_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/qa/sessions/{session_id}", get_qa_session_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/case", create_case, methods=["POST"]),
@@ -4038,13 +4032,13 @@ routes = [
     Route("/api/books/{book_id}/flashcards", delete_flashcards_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/flashcards/generate", generate_flashcards_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/flashcards/review", review_flashcard_endpoint, methods=["POST"]),
-    Route("/api/books/{book_id}/flashcards/export", _full_only(export_flashcards_endpoint, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/flashcards/export", _plan_only(export_flashcards_endpoint, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/notes", list_notes_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/notes", _full_only(add_note_endpoint, "Saving notes"), methods=["POST"]),
     Route("/api/books/{book_id}/notes/{note_id}", delete_note_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/highlights", list_highlights_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/highlights", _full_only(add_highlight_endpoint, "Highlighting"), methods=["POST"]),
-    Route("/api/books/{book_id}/highlights/export", _full_only(export_highlights_pdf, "Exporting"), methods=["POST"]),
+    Route("/api/books/{book_id}/highlights/export", _plan_only(export_highlights_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/highlights/{hl_id}", _full_only(update_highlight_endpoint, "Highlighting"), methods=["PATCH"]),
     Route("/api/books/{book_id}/highlights/{hl_id}", delete_highlight_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/search", search_book_endpoint, methods=["GET"]),
@@ -4072,7 +4066,6 @@ routes = [
     Route("/api/admin/accounts/find-password", admin_accounts_find_password, methods=["POST"]),
     Route("/api/web/logout", web_logout_endpoint, methods=["POST"]),
     Route("/api/account/logout", logout_endpoint, methods=["POST"]),
-    Route("/api/account/register", register_endpoint, methods=["POST"]),
     Route("/api/admin/accounts", admin_accounts_list, methods=["GET"]),
     Route("/api/admin/accounts", admin_account_create, methods=["POST"]),
     Route("/api/shop/account", shop_account_create, methods=["POST"]),
@@ -4081,6 +4074,8 @@ routes = [
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
     Route("/api/admin/accounts/{username}/log", admin_account_log, methods=["GET"]),
     Route("/api/admin/accounts/{username}/access", admin_account_access, methods=["POST"]),
+    Route("/api/admin/accounts/{username}/tier", admin_account_tier, methods=["POST"]),
+    Route("/api/admin/accounts/{username}/credits", admin_account_credits, methods=["POST"]),
     Route("/api/admin/accounts/{username}/email", admin_account_email, methods=["POST"]),
     Route("/api/admin/accounts/{username}", admin_account_delete, methods=["DELETE"]),
     Route("/api/ask/library", ask_library, methods=["GET"]),
@@ -4088,7 +4083,7 @@ routes = [
     Route("/api/ask/topics", ask_topics, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic_delete, methods=["DELETE"]),
-    Route("/api/ask/export", _full_only(ask_export, "Exporting"), methods=["POST"]),
+    Route("/api/ask/export", _plan_only(ask_export, "export"), methods=["POST"]),
     Route("/api/admin/web/sites", web_sites, methods=["GET"]),
     Route("/api/admin/web/sites/{site_id}", web_site_update, methods=["POST"]),
     Route("/api/admin/web/sites/{site_id}", web_site_delete, methods=["DELETE"]),
@@ -4112,9 +4107,6 @@ routes = [
     Route("/api/bug-report", bug_report, methods=["POST"]),
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
-    Route("/api/lexidrug/status", lexidrug_status, methods=["GET"]),
-    Route("/api/lexidrug/open", lexidrug_open, methods=["POST"]),
-    Route("/api/lexidrug/ask", lexidrug_ask, methods=["POST"]),
     # The website's front door: the app itself lives under /webapp/.
     Route("/", lambda request: RedirectResponse("/webapp/", status_code=302), methods=["GET"]),
     Mount("/webapp", app=StaticFiles(directory=_WEBAPP_DIR, html=True), name="webapp"),

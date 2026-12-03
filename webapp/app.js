@@ -917,9 +917,9 @@ const APP_VERSION = (() => {
 // Something the user would lose on a reload: an upload or a question in
 // flight, or text typed into a question box.
 function userIsBusy() {
-  if (uploadsInFlight > 0 || askBusy || drugsBusy || (typeof lexiBusy !== "undefined" && lexiBusy)) return true;
+  if (uploadsInFlight > 0 || askBusy || drugsBusy) return true;
   if (!document.getElementById("view-web").hidden) return true;  // a reload would drop the live browser
-  return ["ask-question", "lookup-question", "lexi-question", "web-live"].some((id) => {
+  return ["ask-question", "lookup-question", "web-live"].some((id) => {
     const el = document.getElementById(id);
     return el && el.value.trim();
   });
@@ -2318,32 +2318,46 @@ document.getElementById("reader-bookmark").addEventListener("click", async () =>
 // 3. Summarize
 // ---------------------------------------------------------------------
 
-// "From page X to page Y" inputs, shared by Summarize and Flashcards.
 const MAX_PAGE_RANGE = 300;
 
-function pageRangeHtml(prefix, buttonLabel) {
+// "From page [ ] to page [ ]" -- the same two boxes for summaries and flashcards.
+function pageRangeHtml(prefix) {
   const total = currentBook.page_count || "";
   return `
-    <div class="page-range" id="${prefix}-range">
-      <label>From page <input type="number" inputmode="numeric" id="${prefix}-from" min="1" max="${total}" placeholder="1" /></label>
-      <label>to <input type="number" inputmode="numeric" id="${prefix}-to" min="1" max="${total}" placeholder="${total}" /></label>
-      <button class="btn secondary" id="${prefix}-pages-go">${buttonLabel}</button>
+    <div class="page-range">
+      <label>From page <input id="${prefix}-from" type="number" inputmode="numeric" min="1" ${total ? `max="${total}"` : ""} placeholder="1" /></label>
+      <label>to page <input id="${prefix}-to" type="number" inputmode="numeric" min="1" ${total ? `max="${total}"` : ""} placeholder="${total || ""}" /></label>
     </div>
-    <p class="muted page-range-hint">Up to ${MAX_PAGE_RANGE} pages${total ? ` · the book has ${total}` : ""}.</p>`;
+    <p class="muted page-range-hint">PDF page numbers, as shown in the reader${total ? ` (1–${total})` : ""}. Up to ${MAX_PAGE_RANGE} pages.</p>`;
 }
 
-// The chosen range, or null after telling the user what's wrong.
+// {start_page, end_page} from those boxes, or null after telling the user what's wrong.
 function readPageRange(prefix) {
   const total = currentBook.page_count || Infinity;
   const from = parseInt(document.getElementById(`${prefix}-from`).value, 10);
-  const to = parseInt(document.getElementById(`${prefix}-to`).value, 10);
-  if (!from || !to) { alertMsg("Enter the first and last page."); return null; }
-  if (from < 1 || to > total || from > to) {
-    alertMsg(`Enter pages between 1 and ${total}, with the first page not after the last.`);
+  const toRaw = document.getElementById(`${prefix}-to`).value;
+  const to = toRaw === "" ? from : parseInt(toRaw, 10);
+  if (!Number.isInteger(from) || !Number.isInteger(to)) {
+    alertMsg("Enter the first and last page.");
     return null;
   }
-  if (to - from + 1 > MAX_PAGE_RANGE) { alertMsg(`Choose at most ${MAX_PAGE_RANGE} pages at a time.`); return null; }
+  if (from < 1 || to > total) {
+    alertMsg(`Pages must be between 1 and ${total}.`);
+    return null;
+  }
+  if (to < from) {
+    alertMsg("The last page must come after the first page.");
+    return null;
+  }
+  if (to - from + 1 > MAX_PAGE_RANGE) {
+    alertMsg(`Choose at most ${MAX_PAGE_RANGE} pages at a time.`);
+    return null;
+  }
   return { start_page: from, end_page: to };
+}
+
+function pageRangeLabel(r) {
+  return r.end_page > r.start_page ? `Pages ${r.start_page}–${r.end_page}` : `Page ${r.start_page}`;
 }
 
 function handleSummarizeMenu() {
@@ -2358,8 +2372,11 @@ function handleSummarizeMenu() {
       <select id="summarize-chapter-select">${options}</select>
       <button class="btn secondary" id="summarize-chapter">Summarize this chapter</button>
     </div>` : `<p class="muted">${noChaptersText("summarize the whole book or a chapter")}</p>`}
-    <p style="margin-top:16px;"><strong>Or summarize pages:</strong></p>
-    ${pageRangeHtml("summarize", "Summarize these pages")}
+    <div class="page-range-box">
+      <p><strong>Or summarize specific pages:</strong></p>
+      ${pageRangeHtml("sum-pages")}
+      <button class="btn secondary" id="summarize-pages">Summarize these pages</button>
+    </div>
     <div id="summarize-result"></div>
   `);
   if (chapters.length) {
@@ -2369,20 +2386,26 @@ function handleSummarizeMenu() {
       runSummarize({ scope: "chapter", chapter_index: idx });
     });
   }
-  document.getElementById("summarize-pages-go").addEventListener("click", () => {
-    const range = readPageRange("summarize");
+  document.getElementById("summarize-pages").addEventListener("click", () => {
+    const range = readPageRange("sum-pages");
     if (range) runSummarize({ scope: "pages", ...range });
   });
   resumeBookJob("summary:");
 }
 
 async function runSummarize(body) {
-  const jobType =
-    body.scope === "book" ? "summary:book"
-      : body.scope === "pages" ? `summary:pages:${body.start_page}-${body.end_page}`
-      : `summary:chapter:${body.chapter_index}`;
+  const jobType = body.scope === "book" ? "summary:book"
+    : body.scope === "pages" ? `summary:pages:${body.start_page}-${body.end_page}`
+    : `summary:chapter:${body.chapter_index}`;
   // Title for the exported PDF's cover/filename -- the book's own title for
   // a whole-book summary, "Book Title — Chapter Title" for a single chapter.
+  const summaryTitle =
+    body.scope === "book"
+      ? currentBook.title
+      : body.scope === "pages"
+        ? `${currentBook.title} — ${pageRangeLabel(body)}`
+        : `${currentBook.title} — ${(currentBook.chapters || [])[body.chapter_index]?.title || "Chapter"}`;
+
   const result = document.getElementById("summarize-result");
   result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Starting…</span></p>`;
   try {
@@ -3160,16 +3183,30 @@ function renderFlashcardsMenu() {
   if (allCount) reviewButtons.push(`<button class="btn secondary flash-mode-btn" data-mode="all">${ic("library-big")} Review all (${allCount})</button>`);
   if (hardCount) reviewButtons.push(`<button class="btn secondary flash-mode-btn" data-mode="hard">${ic("circle-alert")} Review hard (${hardCount})</button>`);
 
+  const countAndPages = `
+      <div class="seg-row flash-source" role="tablist">
+        ${chapters.length ? `<button class="seg-btn${flashSource === "chapters" ? " is-on" : ""}" data-flash-source="chapters">Chapters</button>` : ""}
+        <button class="seg-btn${flashSource === "pages" || !chapters.length ? " is-on" : ""}" data-flash-source="pages">Pages</button>
+      </div>`;
   const pagesSection = `
-      <p style="margin-top:16px;"><strong>${chapters.length ? "Or generate cards from pages:" : "Generate cards from pages:"}</strong></p>
-      ${pageRangeHtml("flash", "Generate from these pages")}`;
-  const countInput = `
+      <div id="flash-pages-box" ${chapters.length && flashSource !== "pages" ? "hidden" : ""}>
+        ${chapters.length ? "" : `<p style="margin-top:12px;"><strong>Generate cards from pages:</strong></p>`}
+        ${pageRangeHtml("flash-pages")}
+      </div>`;
+  const countSection = `
       <p><strong>Number of cards (max ${MAX_FLASHCARD_CARDS}):</strong></p>
-      <input id="flash-count" type="number" min="1" max="${MAX_FLASHCARD_CARDS}" value="20" style="width:80px;padding:8px;" />`;
+      <input id="flash-count" type="number" min="1" max="${MAX_FLASHCARD_CARDS}" value="20" style="width:80px;padding:8px;" />
+      <div style="margin-top:12px;">
+        <button class="btn" id="flash-generate">Generate flashcards</button>
+      </div>
+      <div id="flash-gen-result"></div>`;
   const genSection = !chapters.length
-    ? `<p class="muted">${noChaptersText("generate flashcards from chapters")}</p>${countInput}${pagesSection}<div id="flash-gen-result"></div>`
+    ? `<p style="margin-top:16px;" class="muted">${noChaptersText("generate cards from whole chapters")}</p>${pagesSection}${countSection}`
     : `
-      <p style="margin-top:16px;"><strong>Generate cards from chapters:</strong></p>
+      <p style="margin-top:16px;"><strong>Generate new cards from:</strong></p>
+      ${countAndPages}
+      ${pagesSection}
+      <div id="flash-chapters-box" ${flashSource === "pages" ? "hidden" : ""}>
       <div class="quiz-select-row">
         <button class="link-btn" id="flash-select-all">${ic("square-check")} Select all</button>
         <button class="link-btn" id="flash-select-none">⬜ Unselect all</button>
@@ -3179,12 +3216,8 @@ function renderFlashcardsMenu() {
           .map((c, i) => `<li><label><input type="checkbox" class="flash-chapter-cb" value="${i}" /> ${escapeHtml(c.title)}</label></li>`)
           .join("")}
       </ul>
-      ${countInput}
-      <div style="margin-top:12px;">
-        <button class="btn" id="flash-generate">Generate flashcards</button>
       </div>
-      ${pagesSection}
-      <div id="flash-gen-result"></div>
+      ${countSection}
     `;
 
   panel(`
@@ -3224,12 +3257,15 @@ function renderFlashcardsMenu() {
     });
   }
 
-  document.getElementById("flash-pages-go").addEventListener("click", () => {
-    const range = readPageRange("flash");
-    if (range) runFlashcardGeneration(range);
-  });
+  document.getElementById("flash-generate").addEventListener("click", runFlashcardGeneration);
+  document.querySelectorAll("[data-flash-source]").forEach((b) => b.addEventListener("click", () => {
+    flashSource = b.dataset.flashSource;
+    document.querySelectorAll("[data-flash-source]").forEach((x) => x.classList.toggle("is-on", x === b));
+    document.getElementById("flash-pages-box").hidden = flashSource !== "pages";
+    const chBox = document.getElementById("flash-chapters-box");
+    if (chBox) chBox.hidden = flashSource === "pages";
+  }));
   if (chapters.length) {
-    document.getElementById("flash-generate").addEventListener("click", () => runFlashcardGeneration());
     document.getElementById("flash-select-all").addEventListener("click", () => {
       document.querySelectorAll(".flash-chapter-cb").forEach((cb) => { cb.checked = true; });
     });
@@ -3239,12 +3275,24 @@ function renderFlashcardsMenu() {
   }
 }
 
-async function runFlashcardGeneration(pageRange) {
-  const checkedBoxes = Array.from(document.querySelectorAll(".flash-chapter-cb:checked"));
-  const chapterIndices = checkedBoxes.map((cb) => parseInt(cb.value, 10));
-  if (!pageRange && !chapterIndices.length) {
-    alertMsg("Select at least one chapter.");
-    return;
+// Where new cards come from: whole chapters (checkboxes) or a page range.
+let flashSource = "chapters";
+
+async function runFlashcardGeneration() {
+  const usePages = flashSource === "pages" || !(currentBook.chapters || []).length;
+  let source;
+  if (usePages) {
+    const range = readPageRange("flash-pages");
+    if (!range) return;
+    source = range;
+  } else {
+    const checkedBoxes = Array.from(document.querySelectorAll(".flash-chapter-cb:checked"));
+    const chapterIndices = checkedBoxes.map((cb) => parseInt(cb.value, 10));
+    if (!chapterIndices.length) {
+      alertMsg("Select at least one chapter.");
+      return;
+    }
+    source = { chapter_indices: chapterIndices };
   }
   let numCards = parseInt(document.getElementById("flash-count").value, 10) || 20;
   numCards = Math.max(1, Math.min(MAX_FLASHCARD_CARDS, numCards));
@@ -3255,9 +3303,7 @@ async function runFlashcardGeneration(pageRange) {
     await api(`/api/books/${currentBook.book_id}/flashcards/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(pageRange
-        ? { ...pageRange, num_cards: numCards }
-        : { chapter_indices: chapterIndices, num_cards: numCards }),
+      body: JSON.stringify({ ...source, num_cards: numCards }),
     });
   } catch (e) {
     result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
@@ -3419,13 +3465,11 @@ function drugsTab(name) {
   });
   document.getElementById("drugs-pane-interactions").hidden = name !== "interactions";
   document.getElementById("drugs-pane-lookup").hidden = name !== "lookup";
-  document.getElementById("drugs-pane-lexi").hidden = name !== "lexi";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
   document.getElementById("drugs-pane-calc").hidden = name !== "calc";
   document.getElementById("drugs-pane-patients").hidden = name !== "patients";
   if (name === "patients") openPatients();
   if (name === "calc") openCalculators();
-  if (name === "lexi") checkLexiStatus();
   if (name === "web") loadWebSites();
 }
 
@@ -3890,134 +3934,6 @@ async function askLookup() {
   }
 }
 
-// --- Lexicomp / Lexidrug (read off the cloud phone) -------------------
-//
-// Same thread shape as Drug LookUp, but the source document is the
-// Lexidrug monograph the server reads off the VMOS cloud phone rather than
-// an FDA label. Opening a drug is its own step because it is the slow one
-// (the phone has to search, open and scroll the monograph); the server
-// caches the result, so every question after that is a normal Claude call.
-// There is no autocomplete or "did you mean" here: the app's own search is
-// the authority on names, and the server reports back the title Lexidrug
-// actually opened so a wrong match is visible before anyone asks.
-
-let lexiDrug = null;
-let lexiThread = [];
-let lexiBusy = false;
-let lexiStatusChecked = false;
-
-async function checkLexiStatus() {
-  if (lexiStatusChecked) return;
-  lexiStatusChecked = true;
-  try {
-    const { enabled } = await api("/api/lexidrug/status");
-    document.getElementById("lexi-offline").hidden = !!enabled;
-  } catch (_) {
-    lexiStatusChecked = false; // try again next time the tab is opened
-  }
-}
-
-function renderLexiState() {
-  const label = document.getElementById("lexi-current");
-  if (lexiDrug) {
-    label.hidden = false;
-    label.textContent = `Lexidrug monograph: ${lexiDrug}`;
-  } else {
-    label.hidden = true;
-  }
-  document.getElementById("lexi-ask-panel").hidden = !lexiDrug;
-  const box = document.getElementById("lexi-thread");
-  box.innerHTML = lexiThread
-    .map((t) => `<div class="qa-msg q" dir="auto">${escapeHtml(t.q)}</div><div class="qa-msg a">${richText(t.a)}</div>`)
-    .join("");
-  box.scrollTop = box.scrollHeight;
-}
-
-async function openLexiDrug(name) {
-  const clean = (name || "").trim();
-  if (!clean || lexiBusy) return;
-  const input = document.getElementById("lexi-drug-input");
-  const setBtn = document.getElementById("lexi-drug-set");
-  const label = document.getElementById("lexi-current");
-  lexiBusy = true;
-  input.disabled = true;
-  setBtn.disabled = true;
-  label.hidden = false;
-  label.textContent = `Opening "${clean}" in Lexidrug on the cloud phone…`;
-  try {
-    const { drug } = await api("/api/lexidrug/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drug: clean }),
-    });
-    if (!lexiDrug || drug.toLowerCase() !== lexiDrug.toLowerCase()) lexiThread = [];
-    lexiDrug = drug;
-    input.value = clean;
-  } catch (e) {
-    alertMsg(e.message);
-  } finally {
-    input.disabled = false;
-    setBtn.disabled = false;
-    lexiBusy = false;
-    renderLexiState();
-  }
-}
-
-async function askLexi() {
-  if (lexiBusy) return;
-  const input = document.getElementById("lexi-question");
-  const question = input.value.trim();
-  if (!lexiDrug) return alertMsg("Open a drug first.");
-  if (!question) return;
-
-  lexiBusy = true;
-  const askBtn = document.getElementById("lexi-ask");
-  askBtn.disabled = true;
-  const thread = lexiThread;
-  const turn = { q: question, a: "…reading the Lexidrug monograph…" };
-  const history = thread.map((t) => ({ question: t.q, answer: t.a }));
-  thread.push(turn);
-  input.value = "";
-  renderLexiState();
-  try {
-    const { answer } = await api("/api/lexidrug/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ drug: lexiDrug, question, history }),
-    });
-    turn.a = answer;
-  } catch (e) {
-    const i = thread.indexOf(turn);
-    if (i >= 0) thread.splice(i, 1); // never replay an error as history
-    if (thread === lexiThread && !input.value) input.value = question;
-    alertMsg(e.message);
-  } finally {
-    lexiBusy = false;
-    askBtn.disabled = false;
-    renderLexiState();
-  }
-}
-
-function wireLexiPane() {
-  document.getElementById("lexi-drug-set").addEventListener("click", () =>
-    openLexiDrug(document.getElementById("lexi-drug-input").value)
-  );
-  document.getElementById("lexi-drug-input").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      openLexiDrug(e.target.value);
-    }
-  });
-  document.getElementById("lexi-ask").addEventListener("click", askLexi);
-  document.getElementById("lexi-reset").addEventListener("click", () => {
-    lexiDrug = null;
-    lexiThread = [];
-    document.getElementById("lexi-drug-input").value = "";
-    renderLexiState();
-  });
-  renderLexiState();
-}
-
 function wireDrugsTab() {
   document.querySelectorAll("#tabbar .tab").forEach((t) => {
     t.addEventListener("click", () => {
@@ -4135,14 +4051,6 @@ function wireDrugsTab() {
 
   renderInteractionChips();
   renderLookupState();
-  wireLexiPane();
-  // The Lexicomp tab only exists for users while the cloud phone is
-  // connected; otherwise it would be a tab that can only say "offline".
-  api("/api/lexidrug/status")
-    .then(({ enabled }) => {
-      document.querySelector('#view-drugs .subtab[data-drugtab="lexi"]').hidden = !enabled;
-    })
-    .catch(() => {});
 }
 
 
@@ -6348,12 +6256,9 @@ async function loadMe({ prompt = false } = {}) {
   }
   renderAccountUI();
   applyPreferredSpecialty();
-  const wantsRegister = new URLSearchParams(window.location.search).get("register") === "1";
-  if (me.can_register && (wantsRegister || prompt)) openLoginSheet();
-  else if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
+  if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
 }
 
-// Accounts are sold by these two (the admin and the accounts bot).
 function openTelegramUser(username) {
   const url = `https://t.me/${username}`;
   try {
@@ -6362,14 +6267,98 @@ function openTelegramUser(username) {
   window.open(url, "_blank", "noopener");
 }
 
+// Every plan is bought in the sales bot -- no payments are taken in the app.
 function renderBuyButtons() {
-  const sellers = (me && me.account_sellers) || ["uptodate_admin", "MedicAccounts_bot"];
-  const labels = { uptodate_admin: "Contact the admin", MedicAccounts_bot: "Accounts bot" };
-  const html = sellers
-    .map((u) => `<button class="btn secondary buy-btn" data-buy="${escapeHtml(u)}">${ic(u.endsWith("bot") ? "message-circle" : "user")}` +
-      `<span><b>${escapeHtml(labels[u] || u)}</b><small>@${escapeHtml(u)}</small></span></button>`)
-    .join("");
+  const sb = (me && me.sales_bot) || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
+  const html = `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
+    `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>`;
   document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
+  const table = planTableHtml();
+  document.querySelectorAll("[data-plan-table]").forEach((box) => (box.innerHTML = table));
+}
+
+const PLAN_FEATURE_NAMES = {
+  questions: "AI questions", summaries: "Summaries", quizzes: "Quizzes", flashcards: "Flashcard sets",
+  interactions: "Interaction checks", books: "Book uploads",
+};
+
+function capText(n) {
+  return n == null ? "unlimited" : String(n);
+}
+
+// The three plans with prices and limits (me.plans, from config.TIERS).
+function planTableHtml() {
+  const plans = (me && me.plans) || [];
+  if (!plans.length) return "";
+  const current = me && me.plan && me.plan.tier;
+  const priceText = (prices) => Object.entries(prices)
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : ((m) => `${m} month${m === 1 ? "" : "s"}`)(Math.round(Number(days) / 30))}</span>`)
+    .join("");
+  const packs = (me && me.credit_packs) || [];
+  return plans.map((p) => {
+    const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
+    const lines = [
+      `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
+      `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
+      `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
+    ];
+    if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
+    return `<div class="plan-card${p.tier === current ? " is-current" : ""}">` +
+      `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
+      `<div class="plan-prices">${priceText(p.prices_usd || {})}</div>` +
+      `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></div>`;
+  }).join("") +
+    `<p class="muted plan-note">Credits refill every month on the day your plan started. At 0, AI pauses until the refill; calculators, dose lookup and your books keep working.</p>` +
+    (packs.length ? `<div class="plan-card plan-packs"><div class="plan-head"><strong>Extra credits</strong></div>` +
+      `<div class="plan-prices">${packs.map((k) => `<span><b>$${escapeHtml(String(k.price_usd))}</b> ${escapeHtml(String(k.credits))} credits</span>`).join("")}</div>` +
+      `<ul><li>Used after your monthly credits</li><li>Don't expire while you have a plan</li></ul></div>` : "");
+}
+
+function fmtCreditDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function fmtCredits(n) {
+  return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+// The credit meter: fills as credits are used, refills on resets_at.
+function creditMeterHtml(c, opts = {}) {
+  if (!c || c.unlimited) return "";
+  const pct = Math.max(0, Math.min(100, c.percent || 0));
+  const level = pct >= 95 ? " is-crit" : pct >= 80 ? " is-warn" : "";
+  const out = c.remaining <= 0;
+  return `<div class="credit-meter${level}">` +
+    `<div class="credit-top"><span>${ic("sparkles")} ${opts.title || "AI credits this month"}</span><b>${pct}% used</b></div>` +
+    `<div class="credit-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` +
+    `<div class="credit-sub">${out
+      ? `AI is paused until <b>${escapeHtml(fmtCreditDate(c.resets_at))}</b>. Extra credits let you keep going now.`
+      : `<b>${fmtCredits(c.remaining)}</b> of ${fmtCredits(c.total)} left · about ${c.questions_left} questions`}</div>` +
+    `<div class="credit-sub muted">${c.extra ? `Includes ${fmtCredits(c.extra)} extra credits · ` : ""}Refills to ${fmtCredits(c.monthly)} on ${escapeHtml(fmtCreditDate(c.resets_at))}</div>` +
+    `</div>`;
+}
+
+// What the user has used of their plan today / this month.
+function planUsageHtml(plan) {
+  if (!plan || plan.tier === "admin") return "";
+  if (plan.credits && !plan.credits.unlimited) {
+    const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
+      .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
+    return creditMeterHtml(plan.credits) +
+      (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
+  }
+  const rows = Object.entries(plan.limits || {}).map(([f, limit]) => {
+    const used = (plan.usage || {})[f] || 0;
+    const per = (plan.periods || {})[f] === "month" ? "this month" : "today";
+    const full = limit != null && used >= limit;
+    return `<div class="access-row${full ? " is-full" : ""}">${ic("activity")}<span>${escapeHtml(PLAN_FEATURE_NAMES[f] || f)} ${per}</span>` +
+      `<b>${limit == null ? `${used} · no limit` : `${used} / ${limit}`}</b></div>`;
+  });
+  const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
+    .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
+  return `<div class="access-card">${rows.join("")}</div>` +
+    (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
 }
 
 function renderLanguageChoice() {
@@ -6454,14 +6443,13 @@ function renderAccountUI() {
   if (!me) return;
   // The profile button is on every tab (Shelf, Ask, Drugs, Users): all kept the same.
   let html;
-  if (me.can_register) html = `${ic("user-check")} <span>Create account</span>`;
-  else if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
+  if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
   else if (me.is_admin) html = `${ic("shield-check")} <span>Admin</span>`;
   else if (me.username) html = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
-  else html = `${ic("user-check")} <span>Premium</span>`;
+  else html = `${ic("user-check")} <span>${escapeHtml((me.plan && me.plan.label) || "Account")}</span>`;
   document.querySelectorAll("[data-account]").forEach((btn) => {
     btn.innerHTML = html;
-    btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired" || !!me.can_register);
+    btn.classList.toggle("is-guest", me.tier === "guest" || me.tier === "expired");
   });
   document.getElementById("tab-users").hidden = !me.is_admin;  // User management: the admin's own tab
   const banner = document.getElementById("guest-banner");
@@ -6484,33 +6472,31 @@ function openLoginSheet(note) {
   renderBuyButtons();
   renderLanguageChoice();
   const sheet = document.getElementById("login-sheet");
-  const registering = !!(me && me.can_register);
-  const loggedIn = !registering && me && me.tier !== "guest";
-  document.getElementById("register-pane").hidden = !registering;
-  document.getElementById("login-pane").hidden = registering || loggedIn;
+  const loggedIn = !!(me && me.tier !== "guest");
+  document.getElementById("login-pane").hidden = loggedIn;
   document.getElementById("account-pane").hidden = !loggedIn;
-  if (registering) {
-    sheet.hidden = false;
-    setTimeout(() => document.getElementById("reg-user").focus(), 50);
-    return;
-  }
   const err = document.getElementById("login-error");
   err.hidden = !note;
   err.textContent = note || "";
   if (loggedIn) {
     document.getElementById("account-title").textContent =
       me.is_admin ? "Admin" : me.username ? `Logged in as ${me.username}` : "Premium";
+    const planLabel = (me.plan && me.plan.label) || "";
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.tier === "expired"
-        ? "Your access has ended, so guest limits apply for now. Renew it with one of the options below."
+        ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
         : me.username
-          ? "Full access. This account is linked to your Telegram account."
-          : "Full access through your Premium plan.";
+          ? `${planLabel} plan. This account is linked to your Telegram account.`
+          : `${planLabel} plan.`;
     document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
-    // An ended access (or Premium) can be renewed with the same two sellers.
+    const planBox = document.getElementById("account-plan");
+    planBox.innerHTML = planUsageHtml(me.plan);
+    planBox.hidden = !planBox.innerHTML;
+    // Renewing and upgrading both happen in the sales bot.
     const ended = me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0);
-    document.getElementById("account-renew").hidden = !ended;
+    document.getElementById("account-renew").hidden = !!me.is_admin;
+    document.getElementById("account-renew-title").textContent = ended ? "Renew your plan:" : "Buy or upgrade your plan:";
     renderSpecialtyChoice();
     document.getElementById("account-manage").hidden = !me.is_admin;
     document.getElementById("account-logout").hidden = !me.username;
@@ -6539,7 +6525,6 @@ function showWebLogin(note) {
   document.querySelector("#login-pane > p.muted").textContent =
     "Log in with your Medical Toolkit username and password.";
   renderBuyButtons();
-  document.getElementById("register-pane").hidden = true;
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;
   const err = document.getElementById("login-error");
@@ -6717,6 +6702,19 @@ async function openAccounts() {
 }
 
 let accQuery = "";
+let accTiers = [{ tier: "basic", label: "Basic" }, { tier: "pro", label: "Pro" }, { tier: "max", label: "Max" }];
+
+function tierLabel(t) {
+  const hit = accTiers.find((x) => x.tier === t);
+  return hit ? hit.label : t || "";
+}
+
+function fillTierSelects(selected) {
+  document.querySelectorAll(".tier-select").forEach((sel) => {
+    const keep = sel.id === "acc-tier" ? selected : sel.value || "pro";
+    sel.innerHTML = accTiers.map((t) => `<option value="${escapeHtml(t.tier)}" ${t.tier === keep ? "selected" : ""}>${escapeHtml(t.label)}</option>`).join("");
+  });
+}
 
 function accMatches(a, q) {
   if (!q) return true;
@@ -6725,10 +6723,14 @@ function accMatches(a, q) {
 
 async function loadAccounts() {
   try {
-    accList = (await api("/api/admin/accounts")).accounts;
+    const r = await api("/api/admin/accounts");
+    accList = r.accounts;
+    if (r.tiers && r.tiers.length) accTiers = r.tiers;
   } catch (e) {
     return alertMsg(e.message);
   }
+  fillTierSelects();
+  renderNewAccountChoices();
   renderAccountList();
 }
 
@@ -6739,7 +6741,9 @@ function renderAccountList() {
   document.getElementById("acc-list").innerHTML = shown.length
     ? shown
         .map((a) => {
-          const kind = a.access === "paid" ? `<span class="acc-tag paid">Premium (self-registered)</span>` : "";
+          const kind = a.access === "paid"
+            ? `<span class="acc-tag paid">Premium (self-registered)</span>`
+            : `<span class="acc-tag tier-tag tier-${escapeHtml(a.tier)}">${escapeHtml(tierLabel(a.tier))} · ${a.devices} device${a.devices === 1 ? "" : "s"}</span>`;
           const status = a.disabled
             ? `<span class="acc-tag off">${ic("ban")} Disabled</span>`
             : a.telegram_id
@@ -6754,6 +6758,7 @@ function renderAccountList() {
             ${a.email ? `<div class="muted acc-meta">${escapeHtml(a.email)}</div>` : ""}
             ${accessLine}
             <div class="acc-cost-line">${ic("activity")} Cost: <b>${money(a.cost_usd)}</b> total · ${money(a.cost_30d_usd)} in the last 30 days</div>
+            ${a.credits ? `<div class="acc-credit-line">${creditMeterHtml(a.credits, { title: "Credits this month" })}</div>` : ""}
             <div class="muted acc-meta">${a.note ? escapeHtml(a.note) + " · " : ""}active ${fmtWhen(a.last_active)} · logged in ${fmtWhen(a.last_login)}</div>
             <div class="acc-actions">
               <button class="mini-btn" data-acc-log="${u}">${ic("activity")} Usage &amp; details</button>
@@ -6817,6 +6822,64 @@ function showCreated(username, password, label) {
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+// ---- "Add a user": plan, length and extra-credit buttons, with the total ----
+const newAcc = { tier: "pro", len: "30", credits: 0 };
+
+function choiceBtn(group, value, title, sub, on) {
+  return `<button type="button" class="choice-btn${on ? " is-on" : ""}" role="radio" aria-checked="${on}" data-choice="${group}" data-value="${escapeHtml(String(value))}">` +
+    `<strong>${escapeHtml(title)}</strong>${sub ? `<span>${escapeHtml(sub)}</span>` : ""}</button>`;
+}
+
+function planPrice(tier, days) {
+  const plan = ((me && me.plans) || []).find((p) => p.tier === tier);
+  const v = plan && (plan.prices_usd || {})[String(days)];
+  return v == null ? null : Number(v);
+}
+
+function renderNewAccountChoices() {
+  const plans = (me && me.plans) || accTiers;
+  if (!plans.some((p) => p.tier === newAcc.tier) && plans.length) newAcc.tier = plans[0].tier;
+  document.getElementById("acc-new-tier").innerHTML =
+    plans.map((p) => `<option value="${escapeHtml(p.tier)}" ${p.tier === newAcc.tier ? "selected" : ""}>${escapeHtml(p.label)}</option>`).join("");
+  document.getElementById("acc-new-plan-choices").innerHTML = plans.map((p) =>
+    choiceBtn("tier", p.tier, p.label, p.monthly_credits ? `${p.monthly_credits} credits/mo` : "", p.tier === newAcc.tier)).join("");
+
+  const lens = [["30", "1 month"], ["90", "3 months"]];
+  document.getElementById("acc-new-len-choices").innerHTML =
+    lens.map(([d, label]) => {
+      const price = planPrice(newAcc.tier, d);
+      return choiceBtn("len", d, label, price == null ? "" : `$${price}`, newAcc.len === d);
+    }).join("") + choiceBtn("len", "other", "Other", "no price", newAcc.len === "other");
+  document.getElementById("acc-new-other-row").hidden = newAcc.len !== "other";
+  document.getElementById("acc-new-days-custom").hidden = newAcc.len !== "other" || document.getElementById("acc-new-days").value !== "custom";
+
+  const packs = (me && me.credit_packs) || [];
+  document.getElementById("acc-new-credit-choices").innerHTML =
+    choiceBtn("credits", 0, "None", "", !newAcc.credits) +
+    packs.map((k) => choiceBtn("credits", k.credits, `+${k.credits}`, `$${k.price_usd}`, newAcc.credits === k.credits)).join("");
+
+  const planUsd = newAcc.len === "other" ? null : planPrice(newAcc.tier, newAcc.len);
+  const pack = packs.find((k) => k.credits === newAcc.credits);
+  const label = (plans.find((p) => p.tier === newAcc.tier) || {}).label || newAcc.tier;
+  const lenText = newAcc.len === "30" ? "1 month" : newAcc.len === "90" ? "3 months" : "custom length";
+  const parts = [`${label}, ${lenText}${planUsd != null ? ` $${planUsd}` : ""}`];
+  if (pack) parts.push(`${pack.credits} extra credits $${pack.price_usd}`);
+  const total = (planUsd || 0) + (pack ? pack.price_usd : 0);
+  document.getElementById("acc-new-total").innerHTML =
+    `<span>${escapeHtml(parts.join(" + "))}</span>` +
+    (planUsd != null ? `<b>Customer pays $${total}</b>` : `<b>${pack ? `Credits $${pack.price_usd} · plan price not listed` : "Plan price not listed"}</b>`);
+}
+
+document.getElementById("acc-list-pane").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-choice]");
+  if (!b) return;
+  const v = b.dataset.value;
+  if (b.dataset.choice === "tier") newAcc.tier = v;
+  else if (b.dataset.choice === "len") newAcc.len = v;
+  else newAcc.credits = Number(v);
+  renderNewAccountChoices();
+});
+
 document.getElementById("acc-new-days").addEventListener("change", (e) => {
   document.getElementById("acc-new-days-custom").hidden = e.target.value !== "custom";
 });
@@ -6826,7 +6889,7 @@ document.getElementById("acc-create").addEventListener("click", async () => {
   const password = document.getElementById("acc-new-pass").value.trim();
   const note = document.getElementById("acc-new-note").value.trim();
   const email = document.getElementById("acc-new-email").value.trim();
-  const choice = document.getElementById("acc-new-days").value;
+  const choice = newAcc.len === "other" ? document.getElementById("acc-new-days").value : newAcc.len;
   let days = null;
   if (choice === "custom") {
     days = parseInt(document.getElementById("acc-new-days-custom").value, 10);
@@ -6839,10 +6902,14 @@ document.getElementById("acc-create").addEventListener("click", async () => {
     const r = await api("/api/admin/accounts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password: password || null, note, email, days }),
+      body: JSON.stringify({ username, password: password || null, note, email, days, tier: newAcc.tier, extra_credits: newAcc.credits || 0 }),
     });
     ["acc-new-user", "acc-new-pass", "acc-new-note", "acc-new-email", "acc-new-days-custom"].forEach((id) => (document.getElementById(id).value = ""));
-    showCreated(r.username, r.password, "Account created.");
+    const planName = tierLabel(newAcc.tier);
+    showCreated(r.username, r.password, `Account created: ${planName}${days ? `, ${fmtDays(days)}` : ", no end date"}` +
+      (r.extra_credits ? `, +${r.extra_credits} extra credits.` : "."));
+    newAcc.credits = 0;
+    renderNewAccountChoices();
     loadAccounts();
   } catch (e) {
     alertMsg(e.message);
@@ -6899,10 +6966,20 @@ async function openAccountLog(username) {
     `</div>`;
   const isPaid = acct.access === "paid";
   document.getElementById("acc-access-info").innerHTML = isPaid
-    ? `<p class="muted">Registered after paying with Telegram Stars: access follows the payer's Premium.</p>`
-    : accessDetailsHtml({ kind: "account", label: "Full access (given by you)", until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
+    ? `<p class="muted">Registered by its owner after an older in-bot purchase: access follows that purchase.</p>`
+    : accessDetailsHtml({ kind: "account", label: `${tierLabel(acct.tier)} plan (given by you)`, until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
   document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => (b.hidden = isPaid));
   document.getElementById("acc-access-days").parentElement.hidden = isPaid;
+  fillTierSelects(acct.tier);
+  document.querySelector("#acc-log-pane .acc-tier-row").hidden = isPaid;
+  document.getElementById("acc-budget").innerHTML =
+    (isPaid ? "" : `<p class="muted">${escapeHtml(tierLabel(acct.tier))} plan · ${acct.devices} device${acct.devices === 1 ? "" : "s"} at a time</p>`) +
+    creditMeterHtml(data.credits, { title: "Credits this month" });
+  const packSel = document.getElementById("acc-credits-amount");
+  if (packSel && !packSel.options.length) {
+    packSel.innerHTML = ((me && me.credit_packs) || []).map((k) => `<option value="${k.credits}">+${k.credits} credits ($${k.price_usd} pack)</option>`).join("") +
+      `<option value="custom">Other amount…</option>`;
+  }
   const c = data.costs || { total_usd: 0, calls: 0, by_feature: {} };
   const feats = Object.entries(c.by_feature || {});
   const maxUsd = Math.max(0.0001, ...feats.map(([, v]) => v.usd));
@@ -6950,7 +7027,7 @@ async function openAccountLog(username) {
         (e.err ? `<span class="ev-err">${escapeHtml(e.err)}</span>` : "") + `</div>`;
     }
     const labels = { login: "Logged in", logout: "Logged out", login_failed: "Wrong password", login_refused: "Login refused (linked elsewhere)",
-      created: "Account created", registered: "Registered after paying", password_reset: "Password reset", unlinked: "Unlinked by admin", disabled: "Disabled", enabled: "Enabled" };
+      created: "Account created", registered: "Registered after paying", tier_changed: "Plan changed", password_reset: "Password reset", unlinked: "Unlinked by admin", disabled: "Disabled", enabled: "Enabled" };
     return `<div class="acc-event${/failed|refused/.test(e.kind) ? " bad" : ""}"><span class="ev-when">${when}</span>` +
       `<span class="ev-what">${escapeHtml(labels[e.kind] || e.kind)}${e.telegram_id ? ` · Telegram ${Number(e.telegram_id)}` : ""}</span></div>`;
   };
@@ -6995,6 +7072,42 @@ document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => {
   });
 });
 
+document.getElementById("acc-tier-set").addEventListener("click", async () => {
+  if (!accLogUser) return;
+  const tier = document.getElementById("acc-tier").value;
+  if (!(await askConfirm(`Move ${accLogUser} to the ${tierLabel(tier)} plan?`))) return;
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/tier`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier }),
+    });
+    openAccountLog(accLogUser);
+  } catch (e) {
+    alertMsg(e.message);
+  }
+});
+
+document.getElementById("acc-credits-add").addEventListener("click", async () => {
+  if (!accLogUser) return;
+  let credits = document.getElementById("acc-credits-amount").value;
+  if (credits === "custom") {
+    credits = window.prompt(`Extra credits to add to ${accLogUser} (negative to take back):`, "100");
+    if (credits == null || !String(credits).trim()) return;
+  }
+  if (!(await askConfirm(`Add ${credits} extra credits to ${accLogUser}?`))) return;
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/credits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credits: Number(credits) }),
+    });
+    openAccountLog(accLogUser);
+  } catch (e) {
+    alertMsg(e.message);
+  }
+});
+
 document.getElementById("acc-email-edit").addEventListener("click", async () => {
   if (!accLogUser) return;
   const email = window.prompt(`Email for ${accLogUser} (leave empty to remove):`, "");
@@ -7018,40 +7131,6 @@ document.getElementById("acc-log-back").addEventListener("click", () => {
 });
 
 loadMe({ prompt: true });
-
-// --- registration after a Premium (Stars) payment ---------------------
-
-async function doRegister() {
-  const user = document.getElementById("reg-user").value.trim();
-  const pass = document.getElementById("reg-pass").value;
-  const pass2 = document.getElementById("reg-pass2").value;
-  const err = document.getElementById("reg-error");
-  const fail = (m) => { err.hidden = false; err.textContent = m; };
-  if (!user) return fail("Choose a username.");
-  if (pass.length < 8) return fail("Choose a password of at least 8 characters.");
-  if (pass !== pass2) return fail("The two passwords don't match.");
-  const btn = document.getElementById("reg-go");
-  btn.disabled = true;
-  err.hidden = true;
-  try {
-    const { username } = await api("/api/account/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: user, password: pass }),
-    });
-    ["reg-pass", "reg-pass2"].forEach((id) => (document.getElementById(id).value = ""));
-    await loadMe();
-    closeLoginSheet();
-    alertMsg(`Your account "${username}" is ready and linked to this Telegram account. Keep your password somewhere safe.`);
-  } catch (e) {
-    fail(e.message);
-  } finally {
-    btn.disabled = false;
-  }
-}
-document.getElementById("reg-go").addEventListener("click", doRegister);
-document.getElementById("reg-pass2").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doRegister(); } });
-document.getElementById("reg-later").addEventListener("click", closeLoginSheet);
 
 // ---------------------------------------------------------------------
 // Report a problem: the bug button on every screen

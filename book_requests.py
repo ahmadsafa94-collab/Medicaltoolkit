@@ -1,8 +1,8 @@
 """
 📚 Request a Book: a customer sends a URL from the Book Shelf mini app, an
-admin quotes a price in USD, the customer pays via a Telegram Stars invoice
-(converted from that USD quote -- config.USD_TO_STARS_RATE), and once paid
-the admin delivers the PDF, which gets added to the customer's own Book
+admin quotes a price in USD, the customer accepts and pays for it in the
+sales bot (config.SALES_BOT_USERNAME -- no payments are taken in this bot),
+and once it's paid the admin delivers the PDF, which gets added to the customer's own Book
 Shelf and sent to their chat so they can download it directly.
 
 Storage: one shared JSON file (STORAGE_DIR/_admin/book_requests.json,
@@ -12,15 +12,13 @@ or library -- an admin needs to look these up by request_id regardless of
 which customer they belong to, and list every pending one.
 
 State machine (request["status"]):
-    pending -> quoted -> paid -> delivered
+    pending -> quoted -> delivered          (paid in the sales bot)
                   `-> declined
-    paid | delivered -> refunded
 
-A paid (or delivered) request becomes "refunded" when the admin refunds
-its Stars payment with /refund (customer_flow.py). "charge_id" holds the
-telegram_payment_charge_id of the payment that moved it to "paid", which
-is what that refund needs and what makes a re-delivered successful_payment
-recognisable as the same payment.
+A quoted request is delivered once the admin has seen the payment in the
+sales bot (/deliverbook). Older requests may also be "paid" (paid inside
+this bot before purchases moved to the sales bot); those can be delivered
+the same way.
 """
 
 import json
@@ -29,7 +27,7 @@ import os
 import time
 import uuid
 
-from config import STORAGE_DIR, USD_TO_STARS_RATE
+from config import STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -55,10 +53,6 @@ def _save(requests: dict) -> None:
     os.replace(tmp_path, _REQUESTS_PATH)
 
 
-def usd_to_stars(price_usd: float) -> int:
-    return max(1, round(price_usd * USD_TO_STARS_RATE))
-
-
 MAX_REQUESTS_PER_DAY = 5
 
 
@@ -81,12 +75,10 @@ def create_request(user_id: int, who: str, url: str, note: str = "") -> dict:
         "note": note,
         "status": "pending",
         "price_usd": None,
-        "stars": None,
         "created_at": time.time(),
         "quoted_at": None,
         "paid_at": None,
         "delivered_at": None,
-        "charge_id": None,
     }
     requests[request_id] = record
     _save(requests)
@@ -113,24 +105,11 @@ def _update(request_id: str, **fields) -> dict | None:
 
 
 def set_quote(request_id: str, price_usd: float) -> dict | None:
-    return _update(request_id, status="quoted", price_usd=price_usd, stars=usd_to_stars(price_usd), quoted_at=time.time())
+    return _update(request_id, status="quoted", price_usd=price_usd, quoted_at=time.time())
 
 
 def set_declined(request_id: str) -> dict | None:
     return _update(request_id, status="declined")
-
-
-def set_paid(request_id: str, charge_id: str | None = None) -> dict | None:
-    return _update(request_id, status="paid", paid_at=time.time(), charge_id=charge_id)
-
-
-def set_refunded(request_id: str) -> dict | None:
-    """
-    Kept as its own state (not back to "quoted") so the request can't be
-    paid again from the old invoice and /deliverbook refuses it -- both
-    check for an exact status.
-    """
-    return _update(request_id, status="refunded", refunded_at=time.time())
 
 
 def set_delivered(request_id: str) -> dict | None:

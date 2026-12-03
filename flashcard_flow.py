@@ -439,9 +439,15 @@ async def _advance(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data.startswith("flash:export:"))
 async def handle_export(callback: CallbackQuery):
-    await callback.answer("Building .apkg...")
     book_id = callback.data.split(":", 2)[2]
     user_id = callback.from_user.id
+    try:
+        subscriptions.require_feature(user_id, "export")
+    except subscriptions.FeatureNotInPlan as e:
+        await callback.answer()
+        await callback.message.answer(str(e))
+        return
+    await callback.answer("Building .apkg...")
     book = library.get_book(user_id, book_id)
     if book is None:
         await callback.message.answer("That book isn't available anymore.")

@@ -14,10 +14,13 @@ endpoint, status, time taken), its errors with their message, and logins.
 The admin sees it, with statistics, in Accounts.
 
 Two kinds of account ("access"):
-  full   created by the admin: full access for as long as it exists
-  paid   registered by a Telegram user who paid for Premium with Stars
-         (the "Create your account" page after paying): full access while
-         that payer's Premium is active -- one account per payer
+  full   created by the admin: its tier's access until its end date
+  paid   an older account its owner registered after buying Premium inside
+         this bot: access while that payer's Premium days last
+
+Each admin-made account is on a tier (config.TIERS: basic, pro, max) --
+accounts from before tiers are on config.DEFAULT_TIER. The tier also sets
+how many devices may be signed in at once (see _enforce_devices).
 
 Storage: STORAGE_DIR/_admin/accounts.json and
 STORAGE_DIR/_admin/account_logs/{username}.jsonl. Passwords are kept only as
@@ -34,7 +37,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 
-from config import STORAGE_DIR
+from config import ADMIN_USER_IDS, DEFAULT_TIER, STORAGE_DIR, TIERS
 
 _DIR = os.path.join(STORAGE_DIR, "_admin")
 _PATH = os.path.join(_DIR, "accounts.json")
@@ -126,7 +129,7 @@ def linked_account(telegram_id: int) -> dict | None:
                 if a.get("disabled"):
                     continue
                 entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by"),
-                         "expires_at": a.get("expires_at")}
+                         "expires_at": a.get("expires_at"), "tier": a.get("tier")}
                 # The website identity of an account never used in Telegram
                 # (see web_session) counts as linked too.
                 for key in ("web_id", "telegram_id"):
@@ -138,41 +141,6 @@ def linked_account(telegram_id: int) -> dict | None:
 def username_for(telegram_id: int) -> str | None:
     acct = linked_account(telegram_id)
     return acct["username"] if acct else None
-
-
-def paid_account_of(telegram_id: int) -> str | None:
-    """The account this Telegram user registered after paying, if any."""
-    for name, a in _load().items():
-        if a.get("access") == "paid" and a.get("paid_by") and int(a["paid_by"]) == int(telegram_id):
-            return name
-    return None
-
-
-def register(telegram_id: int, username, password) -> str:
-    """
-    A Premium payer creates their own account (the caller checks they paid).
-    It is linked to their Telegram account at once. One per payer.
-    """
-    existing = paid_account_of(telegram_id)
-    if existing:
-        raise AccountError(f"You already have an account: {existing}. Log in with it.")
-    if username_for(telegram_id):
-        raise AccountError("This Telegram account is already logged in to an account.")
-    name = clean_username(username)
-    password = str(password or "")
-    if len(password) < 8:
-        raise AccountError("Choose a password of at least 8 characters.")
-    now = time.time()
-    with _lock:
-        data = _load()
-        if name in data:
-            raise AccountError("That username is taken. Choose another.")
-        data[name] = {"password": _hash(password), "created": now, "telegram_id": int(telegram_id), "linked_at": now,
-                      "last_login": now, "disabled": False, "access": "paid", "paid_by": int(telegram_id),
-                      "note": "Registered after a Premium payment"}
-        _save(data)
-    log_event(name, {"kind": "registered", "telegram_id": telegram_id})
-    return name
 
 
 def _recent(stamps: list[float], now: float) -> list[float]:
@@ -216,6 +184,7 @@ def login(telegram_id: int, username, password) -> str:
         acct["linked_at"] = now
         acct["last_login"] = now
         _save(data)
+    _enforce_devices(name)
     _fails_tg.pop(telegram_id, None)
     _fails_user.pop(name, None)
     log_event(name, {"kind": "login", "telegram_id": telegram_id})
@@ -256,6 +225,8 @@ def list_accounts() -> list[dict]:
             "access_start": a.get("access_start") or a.get("created"),
             "access_days": a.get("access_days"),
             "expires_at": a.get("expires_at"),
+            "tier": clean_tier(a.get("tier")),
+            "devices": device_limit(name),
             "user_ids": [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)],
         })
     return out
@@ -274,6 +245,19 @@ def clean_email(raw) -> str | None:
     return email.lower()
 
 
+def clean_tier(raw) -> str:
+    """A tier name from config.TIERS; anything missing (accounts from before tiers) is DEFAULT_TIER."""
+    return raw if raw in TIERS else DEFAULT_TIER
+
+
+def _checked_tier(raw) -> str:
+    if raw in (None, ""):
+        return DEFAULT_TIER
+    if raw not in TIERS:
+        raise AccountError("Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + ".")
+    return raw
+
+
 def clean_days(raw) -> int | None:
     """Access length in days, or None for no end date."""
     if raw in (None, "", 0, "0", "unlimited"):
@@ -287,13 +271,15 @@ def clean_days(raw) -> int | None:
     return days
 
 
-def create_account(username, password: str | None = None, note: str = "", email=None, days=None) -> tuple[str, str]:
+def create_account(username, password: str | None = None, note: str = "", email=None, days=None,
+                   tier=None) -> tuple[str, str]:
     """
     Returns (username, password): the password is shown to the admin once,
     then only its hash is kept. `days`: how long the access lasts from now
-    (None = no end date).
+    (None = no end date). `tier`: basic, pro or max (default DEFAULT_TIER).
     """
     name = clean_username(username)
+    tier = _checked_tier(tier)
     password = password or generate_password()
     if len(password) < MIN_PASSWORD:
         raise AccountError(f"A password needs at least {MIN_PASSWORD} characters.")
@@ -308,11 +294,21 @@ def create_account(username, password: str | None = None, note: str = "", email=
             raise AccountError("Another account already uses that email address.")
         data[name] = {"password": _hash(password), "created": now, "telegram_id": None,
                       "disabled": False, "note": str(note or "")[:200], "email": email,
-                      "access_start": now, "access_days": days,
+                      "access_start": now, "access_days": days, "tier": tier,
                       "expires_at": now + days * 86400 if days else None}
         _save(data)
-    log_event(name, {"kind": "created", "detail": f"{days} days" if days else "no end date"})
+    log_event(name, {"kind": "created", "detail": f"{TIERS[tier]['label']}, " + (f"{days} days" if days else "no end date")})
     return name, password
+
+
+def set_tier(username, tier) -> str:
+    """Move an account to another plan. Signs out devices past the new plan's limit."""
+    tier = _checked_tier(tier)
+    name = clean_username(username)
+    _update(name, lambda a: a.__setitem__("tier", tier))
+    log_event(name, {"kind": "tier_changed", "detail": TIERS[tier]["label"]})
+    _enforce_devices(name)
+    return tier
 
 
 def set_access(username, days=None, mode: str = "extend") -> dict:
@@ -394,6 +390,15 @@ def _update(username: str, fn) -> dict:
         result = fn(acct) or {}
         _save(data)
     return result
+
+
+_CREDIT_FIELDS = ("extra_credits", "credits_cycle_start")
+
+
+def update_fields(username, fields: dict) -> None:
+    """Store credit bookkeeping (subscriptions.py's extra credits and settled credit month) on the account."""
+    clean = {k: v for k, v in fields.items() if k in _CREDIT_FIELDS}
+    _update(username, lambda a: a.update(clean))
 
 
 def reset_password(username, password: str | None = None) -> str:
@@ -492,6 +497,57 @@ def _account_uid(name: str) -> int:
         return int(acct["web_id"])
 
 
+def device_limit(username) -> int:
+    """
+    Devices this account may have signed in at once: its tier's "devices".
+    An account used by the admin's own Telegram account isn't limited
+    beyond the plain session cap.
+    """
+    a = _load().get(str(username or "").strip().lower()) or {}
+    if a.get("telegram_id") and int(a["telegram_id"]) in ADMIN_USER_IDS:
+        return _MAX_SESSIONS_PER_ACCOUNT
+    return int(TIERS[clean_tier(a.get("tier"))].get("devices") or _MAX_SESSIONS_PER_ACCOUNT)
+
+
+def _enforce_devices(username, keep: str | None = None) -> None:
+    """
+    Sign out the least recently used devices past the account's limit. The
+    linked Telegram account counts as one device (last used: last_active or
+    its login); `keep` is a session just made, which always stays.
+    """
+    name = str(username or "").strip().lower()
+    limit = device_limit(name)
+    with _lock, _sessions_lock:
+        data = _load()
+        acct = data.get(name)
+        if acct is None:
+            return
+        sessions = _load_sessions()
+        devices = [(v.get("last_used", 0), "web", k) for k, v in sessions.items() if v.get("username") == name]
+        if acct.get("telegram_id"):
+            devices.append((max(acct.get("last_active") or 0, acct.get("linked_at") or 0), "telegram", None))
+        excess = len(devices) - limit
+        if excess <= 0:
+            return
+        dropped_tg = False
+        for _, kind, key in sorted(devices, key=lambda d: d[0]):
+            if excess <= 0:
+                break
+            if kind == "web" and key == keep:
+                continue
+            if kind == "web":
+                sessions.pop(key, None)
+            else:
+                acct["telegram_id"] = None
+                dropped_tg = True
+            excess -= 1
+        _save_sessions(sessions)
+        if dropped_tg:
+            _save(data)
+    if dropped_tg:
+        log_event(name, {"kind": "unlinked", "detail": "signed in on another device (plan's device limit)"})
+
+
 def web_login(username, password, client: str, device: str = "") -> tuple[str, str]:
     """Check the password; returns (session token, username). `client`: the caller's IP, for the attempt limit."""
     now = time.time()
@@ -526,6 +582,7 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
             sessions.pop(old, None)  # oldest devices drop off past the limit
         sessions[_token_hash(token)] = {"username": name, "created": now, "last_used": now, "device": str(device or "")[:120]}
         _save_sessions(sessions)
+    _enforce_devices(name, keep=_token_hash(token))
     log_event(name, {"kind": "login", "detail": "website"})
     return token, name
 
@@ -584,7 +641,6 @@ AI_ENDPOINTS = [
     (re.compile(r"^/api/books/:id/(ask|qa)"), "Ask a book"),
     (re.compile(r"^/api/drugs/ask$"), "Drug LookUp"),
     (re.compile(r"^/api/drugs/interactions$"), "Interactions"),
-    (re.compile(r"^/api/lexidrug/ask$"), "Lexicomp"),
     (re.compile(r"^/api/books/:id/explain$"), "Explain"),
     (re.compile(r"^/api/books/:id/summar"), "Summaries"),
     (re.compile(r"^/api/books/:id/quiz"), "Quizzes"),

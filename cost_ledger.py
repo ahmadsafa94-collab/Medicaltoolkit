@@ -21,12 +21,14 @@ import contextvars
 import json
 import logging
 import os
+import threading
 import time
 
 from config import (
     STORAGE_DIR,
     CLAUDE_INPUT_PRICE_PER_MILLION_USD,
     CLAUDE_OUTPUT_PRICE_PER_MILLION_USD,
+    CLAUDE_MODEL_PRICES_USD,
     VOYAGE_PRICE_PER_MILLION_USD,
     VOYAGE_RERANK_PRICE_PER_MILLION_USD,
 )
@@ -48,13 +50,90 @@ def _who(user_id):
     return user_id if user_id is not None else current_user.get()
 
 
+# Spend per user id per UTC day, kept in memory so the credit check that
+# runs before every AI action (subscriptions.credit_status) never re-reads
+# the whole log: a credit month starts on any day of the month (the day the
+# plan started), so totals are kept by day and summed over the days asked
+# for. Built from the log on first use, then kept current by _append. The
+# lock covers the file write too, so the build can never count an entry
+# that _append is about to add again.
+_day_lock = threading.Lock()
+_day_totals: dict[int, dict[str, float]] | None = None
+
+
+def day_key(ts: float) -> str:
+    t = time.gmtime(ts)
+    return f"{t.tm_year:04d}-{t.tm_mon:02d}-{t.tm_mday:02d}"
+
+
+def _ensure_days() -> None:
+    """Caller holds _day_lock."""
+    global _day_totals
+    if _day_totals is not None:
+        return
+    totals: dict[int, dict[str, float]] = {}
+    if os.path.exists(_LOG_PATH):
+        try:
+            with open(_LOG_PATH) as f:
+                for line in f:
+                    try:
+                        entry = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    uid = entry.get("user_id")
+                    if uid is None:
+                        continue
+                    days = totals.setdefault(int(uid), {})
+                    key = day_key(entry.get("ts", 0))
+                    days[key] = days.get(key, 0.0) + float(entry.get("usd") or 0.0)
+        except OSError:
+            logger.exception("Failed to read cost ledger for per-day totals")
+    _day_totals = totals
+
+
+def spend_between(user_ids, start_ts: float, end_ts: float | None = None) -> float:
+    """
+    What these user ids (one account's Telegram and website ids) cost from
+    the UTC day of `start_ts` up to (not including) the day of `end_ts`
+    (default: through today). Day-granular on purpose: credit months start
+    at 00:00 UTC.
+    """
+    ids = {int(u) for u in user_ids if u}
+    first = day_key(start_ts)
+    stop = day_key(end_ts) if end_ts is not None else None
+    with _day_lock:
+        _ensure_days()
+        total = 0.0
+        for u in ids:
+            for key, usd in _day_totals.get(u, {}).items():
+                if key >= first and (stop is None or key < stop):
+                    total += usd
+        return total
+
+
 def _append(entry: dict) -> None:
-    try:
-        os.makedirs(_ADMIN_DIR, exist_ok=True)
-        with open(_LOG_PATH, "a") as f:
-            f.write(json.dumps(entry) + "\n")
-    except OSError:
-        logger.exception("Failed to append to cost ledger (non-fatal)")
+    with _day_lock:
+        try:
+            os.makedirs(_ADMIN_DIR, exist_ok=True)
+            with open(_LOG_PATH, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError:
+            logger.exception("Failed to append to cost ledger (non-fatal)")
+            return
+        uid = entry.get("user_id")
+        if uid is not None and _day_totals is not None:
+            days = _day_totals.setdefault(int(uid), {})
+            key = day_key(entry.get("ts", 0))
+            days[key] = days.get(key, 0.0) + float(entry.get("usd") or 0.0)
+
+
+def _claude_prices(model) -> tuple[float, float]:
+    """(input, output) USD per million tokens for this model name."""
+    name = str(model or "")
+    for prefix, prices in CLAUDE_MODEL_PRICES_USD.items():
+        if name.startswith(prefix):
+            return prices
+    return CLAUDE_INPUT_PRICE_PER_MILLION_USD, CLAUDE_OUTPUT_PRICE_PER_MILLION_USD
 
 
 def record_claude_response(feature: str, response, user_id: int | None = None) -> float:
@@ -69,21 +148,21 @@ def record_claude_response(feature: str, response, user_id: int | None = None) -
     if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
         return 0.0
 
-    usd = (
-        input_tokens / 1_000_000 * CLAUDE_INPUT_PRICE_PER_MILLION_USD
-        + output_tokens / 1_000_000 * CLAUDE_OUTPUT_PRICE_PER_MILLION_USD
-    )
-    _append(
-        {
-            "ts": time.time(),
-            "kind": "claude",
-            "feature": feature,
-            "user_id": _who(user_id),
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "usd": usd,
-        }
-    )
+    model = getattr(response, "model", None)
+    in_price, out_price = _claude_prices(model)
+    usd = input_tokens / 1_000_000 * in_price + output_tokens / 1_000_000 * out_price
+    entry = {
+        "ts": time.time(),
+        "kind": "claude",
+        "feature": feature,
+        "user_id": _who(user_id),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "usd": usd,
+    }
+    if isinstance(model, str):
+        entry["model"] = model
+    _append(entry)
     return usd
 
 

@@ -135,8 +135,7 @@ async def _block_gate(handler, event, data):
     Enforce the admin panel's 🚫 Block. It used to set a flag nothing ever
     read, so a blocked user kept full use of the bot. A blocked user's
     updates are dropped here, before any handler runs; a button tap is
-    still answered (otherwise Telegram shows a spinner indefinitely) and a
-    checkout is refused so no payment can go through. Admins are never
+    still answered (otherwise Telegram shows a spinner indefinitely). Admins are never
     blocked, so an accidental self-block can't lock anyone out of /admin.
     """
     user = data.get("event_from_user")
@@ -144,16 +143,9 @@ async def _block_gate(handler, event, data):
         cost_ledger.current_user.set(user.id)  # AI calls while handling this update are charged to them
     if user is None or subscriptions.is_admin(user.id) or not subscriptions.is_blocked(user.id):
         return await handler(event, data)
-    # Money already taken must still be recorded (and be refundable with its
-    # charge id): a user blocked between checkout and payment used to be
-    # charged with nothing recorded.
-    if event.message is not None and event.message.successful_payment is not None:
-        return await handler(event, data)
     try:
         if event.callback_query is not None:
             await event.callback_query.answer("Your access to this bot has been suspended.", show_alert=True)
-        elif event.pre_checkout_query is not None:
-            await event.pre_checkout_query.answer(ok=False, error_message="Your access to this bot has been suspended.")
         elif event.message is not None and event.message.text and event.message.text.startswith("/start"):
             await event.message.answer("Your access to this bot has been suspended.")
     except Exception:
@@ -197,8 +189,8 @@ register_book_qa_handlers(dp)
 # Admin panel (stats/subs/cost/broadcast/test/errors) -- see admin_flow.py.
 admin_flow.register_admin_handlers(dp)
 
-# Customer "My Plan" panel: usage, Telegram Stars upgrade, pay-another-way
-# contact-admin flow, referrals, payment history, language -- see customer_flow.py.
+# Customer "My Plan" panel: plan and usage, buying in the sales bot
+# language -- see customer_flow.py.
 customer_flow.register_customer_handlers(dp)
 
 # Drugs Info -> Drug LookUp (free-form Q&A grounded in a single drug's FDA
@@ -244,8 +236,6 @@ def _update_summary(update) -> str:
         return f"user {m.from_user.id if m.from_user else '?'} sent: {what[:120]}"
     if update.callback_query:
         return f"user {update.callback_query.from_user.id} tapped: {update.callback_query.data}"
-    if update.pre_checkout_query:
-        return f"user {update.pre_checkout_query.from_user.id} checkout: {update.pre_checkout_query.invoice_payload}"
     return f"update {update.update_id} ({update.event_type})"
 
 
@@ -287,31 +277,11 @@ async def cmd_start(message: Message):
     instead, so the keyboard itself IS the menu. /help still has the full
     rundown for anyone who wants the details on what each button does.
 
-    Also: records this user in the global index (touch_user -- captures
-    their @username too, which subscriptions._save() alone never does), and
-    parses a "?start=ref_<id>" deep-link payload (see customer_flow.py's
-    handle_referral for how that link is generated) so a brand-new user who
-    arrived via a friend's referral link gets credited once they later pay
-    -- see subscriptions.register_referral/maybe_credit_referral.
+    Also records this user in the global index (touch_user -- captures
+    their @username too, which subscriptions._save() alone never does).
     """
     user_id = message.from_user.id
-    # Whether this is their first-ever contact is what decides if a referral
-    # link counts, and only the users index records it -- a user who has just
-    # tapped /start has no subscription record for register_referral to see.
-    # Taken from touch_user itself so the answer can't depend on the order
-    # these two calls happen to be written in.
-    is_new_user = subscriptions.touch_user(user_id, message.from_user.username)
-
-    args = message.text.split(maxsplit=1)
-    if is_new_user and len(args) > 1:
-        payload = args[1].strip()
-        if payload.startswith("ref_"):
-            try:
-                referrer_id = int(payload[len("ref_"):])
-            except ValueError:
-                referrer_id = None
-            if referrer_id is not None:
-                subscriptions.register_referral(user_id, referrer_id)
+    subscriptions.touch_user(user_id, message.from_user.username)
 
     text = (
         "Welcome to the Medical Toolkit bot 👋\n\n"
@@ -464,7 +434,7 @@ async def cmd_help(message: Message):
         "/feedback - report a problem or give feedback; goes straight to the admin "
         "(same as the 🐞 Report a problem / Give Feedback button in the menu below).\n\n"
         "/support - get help directly from the admin (same as the 🆘 Support button in the menu below).\n\n"
-        "/paysupport - help with a payment or a refund request. /terms - terms of service.\n\n"
+        "/terms - terms of service.\n\n"
         "💊 Drugs Info (menu button) - AI-checked drug interactions, and Drug LookUp for asking "
         "anything about a drug, answered from its FDA label.\n\n"
         "🧮 Calculators (menu button) - the clinical calculators.\n\n"
@@ -1230,7 +1200,7 @@ async def handle_book_delivery_document(message: Message, state: FSMContext):
         return
 
     record = book_requests.get_request(request_id)
-    if record is None or record["status"] != "paid":
+    if record is None or record["status"] not in ("quoted", "paid"):
         await message.answer("This request is no longer awaiting delivery.")
         return
 

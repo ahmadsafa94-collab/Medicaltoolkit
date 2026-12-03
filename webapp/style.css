@@ -552,7 +552,7 @@ body.has-tabbar { padding-bottom: 60px; }
 
 .qa-thread:empty { display: none; }
 
-#lookup-thread .qa-msg, #lexi-thread .qa-msg, #ask-thread .qa-msg { white-space: pre-wrap; }
+#lookup-thread .qa-msg, #ask-thread .qa-msg { white-space: pre-wrap; }
 #interaction-result .qa-msg { white-space: pre-wrap; max-width: 100%; }
 
 
@@ -610,7 +610,7 @@ body.has-tabbar { padding-bottom: 60px; }
 .rich .gap { min-height: 0.6em; }
 .rich .cite-marker { unicode-bidi: isolate; cursor: pointer; }
 .rich strong { font-weight: 700; }
-#ask-thread .qa-msg.a, #lookup-thread .qa-msg.a, #lexi-thread .qa-msg.a, #qa-log .qa-msg.a, #interaction-result .qa-msg { white-space: normal; }
+#ask-thread .qa-msg.a, #lookup-thread .qa-msg.a, #qa-log .qa-msg.a, #interaction-result .qa-msg { white-space: normal; }
 .qa-msg.q { unicode-bidi: plaintext; text-align: start; }
 .quiz-question, .quiz-option, .flash-front, .flash-back { unicode-bidi: plaintext; text-align: start; }
 .qa-sources .src-line { cursor: pointer; }
@@ -945,8 +945,6 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .ev-what code { font-size: 11.5px; overflow-wrap: anywhere; }
 .ev-err { color: var(--danger, #c0392b); }
 #view-accounts .drug-input { width: 100%; box-sizing: border-box; margin: 4px 0; }
-#register-pane { display: flex; flex-direction: column; gap: 8px; }
-#register-pane[hidden] { display: none; }
 .acc-tag.paid { color: #b7791f; display: block; margin-top: 2px; }
 
 /* ---------- Specialty books: "Add to my library" toggle ---------- */
@@ -1416,3 +1414,53 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .pt-delete { color: var(--danger); }
 .pt-reason-title { flex: 1; }
 .pt-reason-other { padding: 6px 8px 0; }
+/* Plans (Basic / Pro / Max): the table buyers compare, and the profile's usage card */
+.plan-table { display: grid; gap: 8px; margin-top: 10px; }
+.plan-card { border: 1px solid rgba(128,128,128,0.25); border-radius: 12px; padding: 8px 12px; background: var(--bg); }
+.plan-card.is-current { border-color: var(--ok, #2fb36d); }
+.plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.plan-prices { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; margin: 4px 0; }
+.plan-card ul { margin: 4px 0 0; padding-left: 18px; font-size: 13px; }
+.plan-card li { margin: 1px 0; }
+.access-row.is-full b { color: #c0392b; }
+.acc-cost-line.is-over { color: #c0392b; }
+.tier-tag { display: block; margin-top: 2px; }
+.acc-tier-row { margin-top: 8px; }
+#acc-budget { font-size: 13px; margin-top: 6px; }
+
+/* Credit meter: fills as the month's credits are used. */
+.credit-meter { display: grid; gap: 6px; padding: 12px 14px; border-radius: 14px; background: var(--secondary-bg); border: 1px solid rgba(127,127,127,.18); margin: 8px 0; }
+.credit-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
+.credit-top span { display: inline-flex; align-items: center; gap: 6px; }
+.credit-top .ic { width: 16px; height: 16px; color: var(--link); }
+.credit-bar { height: 10px; border-radius: 999px; background: rgba(127,127,127,.2); overflow: hidden; }
+.credit-bar i { display: block; height: 100%; border-radius: inherit; background: var(--button); transition: width .4s ease; }
+.credit-meter.is-warn .credit-bar i { background: #f2994a; }
+.credit-meter.is-crit .credit-bar i { background: #eb5757; }
+.credit-meter.is-crit .credit-top b { color: #eb5757; }
+.credit-sub { font-size: 13px; }
+.acc-credit-line .credit-meter { padding: 8px 10px; margin: 4px 0; }
+.plan-packs { border-style: dashed; }
+.plan-note { font-size: 13px; margin: 4px 2px 10px; }
+
+/* "From page [ ] to page [ ]" for summaries and flashcards */
+.page-range-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(128,128,128,0.18); }
+.page-range { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 4px; }
+.page-range label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.page-range input { width: 84px; padding: 8px; font-size: 15px; border-radius: 10px; border: 1px solid rgba(128,128,128,0.3); background: var(--secondary-bg); color: var(--text); }
+.page-range-hint { font-size: 12px; margin: 0 0 10px; }
+.flash-source { display: inline-flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(128,128,128,0.12); margin: 4px 0 2px; }
+.flash-source .seg-btn { border: 0; background: transparent; padding: 7px 16px; border-radius: 9px; font: inherit; font-size: 14px; color: var(--text); cursor: pointer; }
+.flash-source .seg-btn.is-on { background: var(--secondary-bg); box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-weight: 600; }
+
+/* Admin "Add a user": plan / length / credit buttons */
+.choice-grid { display: grid; gap: 8px; margin: 4px 0 12px; }
+.choice-grid.choice-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice-grid.choice-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.choice-btn { display: grid; gap: 2px; justify-items: center; padding: 10px 4px; border-radius: 12px; border: 1.5px solid rgba(128,128,128,0.25); background: var(--secondary-bg); color: var(--text); font: inherit; cursor: pointer; min-width: 0; }
+.choice-btn strong { font-size: 14px; }
+.choice-btn span { font-size: 12px; color: var(--hint); }
+.choice-btn.is-on { border-color: var(--button); background: color-mix(in srgb, var(--button) 12%, var(--secondary-bg)); }
+.choice-btn.is-on span { color: var(--link); }
+.acc-new-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: rgba(128,128,128,0.08); font-size: 13px; margin: 0 0 12px; }
+.acc-new-total b { font-size: 15px; }

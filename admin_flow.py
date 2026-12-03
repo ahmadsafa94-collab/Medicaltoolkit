@@ -93,39 +93,19 @@ async def open_admin_panel(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer("🛠 *Admin Panel*", parse_mode="Markdown", reply_markup=admin_menu_kb())
 
 
-def _pct(part: int, whole: int) -> str:
-    """Whole-number percentage for the stats view; "--" rather than 0% when there's nothing to divide by yet."""
-    if not whole:
-        return "--"
-    return f"{round(100 * part / whole)}%"
-
-
 @router.callback_query(F.data == "admin:stats")
 async def handle_stats(callback: CallbackQuery):
     if not await _require_admin_callback(callback):
         return
     await callback.answer()
     stats = subscriptions.get_bot_stats()
-    revenue = subscriptions.get_revenue_stats()
-    total = stats["total_users"]
-    referred = stats["referred_signups"]
-    direct = stats["direct_signups"]
-    converted = stats["referral_conversions"]
 
     text = (
         "📊 *Bot-wide stats*\n\n"
         f"Total users: {total}\n"
         f"Premium users: {stats['premium_users']}\n"
         f"Active (7d): {stats['active_7d']}\n"
-        f"Active (30d): {stats['active_30d']}\n\n"
-        "How users joined:\n"
-        f"  🔗 Bot link direct: {direct} ({_pct(direct, total)})\n"
-        f"  🤝 Referral link: {referred} ({_pct(referred, total)})\n"
-        # Converted is measured against REFERRED signups, not all users --
-        # it answers "is the affiliate program bringing paying users?",
-        # which a share of the whole user base wouldn't.
-        f"     of whom {converted} bought Premium ({_pct(converted, referred)} of referred)\n\n"
-        f"This month ({revenue['period']}): {revenue['stars_total']} Stars across {revenue['payments_count']} payment(s)"
+        f"Active (30d): {stats['active_30d']}"
     )
     await callback.message.answer(text, parse_mode="Markdown")
 
@@ -194,27 +174,6 @@ async def handle_reports(callback: CallbackQuery):
     await callback.message.answer("\n".join(lines)[:4000])
 
 
-@router.callback_query(F.data == "admin:referrals")
-async def handle_referral_leaderboard(callback: CallbackQuery):
-    if not await _require_admin_callback(callback):
-        return
-    await callback.answer()
-    leaderboard = subscriptions.get_referral_leaderboard(10)
-    if not leaderboard:
-        await callback.message.answer("🤝 No affiliate conversions yet -- nobody's referral link has led to a paid signup.")
-        return
-    # Plain text -- who is a Telegram @username, which can legally contain
-    # underscores and break Telegram's legacy Markdown parser; see handle_cost.
-    lines = ["🤝 Top Referrers (by converted/paying signups)", ""]
-    for i, row in enumerate(leaderboard, start=1):
-        username = subscriptions.get_username(row["user_id"])
-        who = f"@{username}" if username else f"id {row['user_id']}"
-        lines.append(
-            f"{i}. {who} -- {row['converted_count']} converted, {row['bonus_days_earned']} bonus day(s) earned"
-        )
-    await callback.message.answer("\n".join(lines))
-
-
 @router.callback_query(F.data == "admin:bookrequests")
 async def handle_book_requests(callback: CallbackQuery):
     if not await _require_admin_callback(callback):
@@ -274,14 +233,17 @@ async def _send_lookup_result(answer_fn, target_id: int):
     # Plain text -- premium_source can be a free-form string like
     # "bookreq_<id>" containing underscores; see handle_cost.
     sub = subscriptions.get_status(target_id)
-    premium = subscriptions.is_premium(target_id)
-    lines = [f"👤 User {target_id}", "", f"Plan: {'Premium ⭐' if premium else 'Free'}"]
-    if premium and sub.get("premium_until"):
+    tier = subscriptions.tier_of(target_id)
+    lines = [f"👤 User {target_id}", "", f"Plan: {subscriptions.tier_label(tier)}"]
+    if sub.get("plan") == "premium" and sub.get("premium_until"):
         until = time.strftime("%Y-%m-%d", time.gmtime(sub["premium_until"]))
-        lines.append(f"Premium until: {until} (source: {sub.get('premium_source')})")
-    lines.append(f"Usage today: {sub['usage']}")
+        lines.append(f"Premium days until: {until} (source: {sub.get('premium_source')}, "
+                     f"plan {subscriptions.tier_label(subscriptions.clean_tier(sub.get('premium_tier')))})")
+    credits = subscriptions.credit_status(target_id)
+    if credits and not credits.get("unlimited"):
+        lines.extend(subscriptions.credit_bar_text(credits))
+    lines.append(f"Usage today: {sub['usage']}; this month: {sub['month_usage']}")
     lines.append(f"Blocked: {'yes' if sub.get('blocked') else 'no'}")
-    lines.append(f"Payments on file: {len(sub.get('payments', []))}")
     await answer_fn("\n".join(lines), reply_markup=admin_lookup_result_kb(target_id, sub.get("blocked", False)))
 
 
@@ -293,6 +255,36 @@ async def handle_grant(callback: CallbackQuery):
     target_id, days = int(target_id_str), int(days_str)
     subscriptions.grant_premium(target_id, days=days, source="admin")
     await callback.answer(f"Granted {days} day(s) of Premium.")
+    await _send_lookup_result(callback.message.answer, target_id)
+
+
+@router.callback_query(F.data.startswith("admin:tier:"))
+async def handle_set_tier(callback: CallbackQuery):
+    """Which plan this Telegram account's Premium days are on (Premium days are granted with the buttons below)."""
+    if not await _require_admin_callback(callback):
+        return
+    _, _, target_id_str, tier = callback.data.split(":", 3)
+    try:
+        subscriptions.set_premium_tier(int(target_id_str), tier)
+    except ValueError:
+        await callback.answer("Unknown plan.")
+        return
+    await callback.answer(f"Plan set to {subscriptions.tier_label(tier)}.")
+    await _send_lookup_result(callback.message.answer, int(target_id_str))
+
+
+@router.callback_query(F.data.startswith("admin:credits:"))
+async def handle_add_credits(callback: CallbackQuery):
+    """Add an extra credit pack (sold in the sales bot) to this Telegram account's own Premium."""
+    if not await _require_admin_callback(callback):
+        return
+    _, _, target_id_str, amount = callback.data.split(":", 3)
+    target_id = int(target_id_str)
+    if subscriptions.tier_of(target_id) in (None, "admin"):
+        await callback.answer("They have no plan to add credits to.", show_alert=True)
+        return
+    subscriptions.add_extra_credits(int(amount), user_id=target_id)
+    await callback.answer(f"Added {amount} credits.")
     await _send_lookup_result(callback.message.answer, target_id)
 
 
@@ -522,58 +514,6 @@ async def cmd_reply_user(message: Message):
         await message.answer(f"Couldn't reach user {target_id} (they may have blocked the bot).")
 
 
-@router.message(Command("lexitest"))
-async def cmd_lexitest(message: Message):
-    """
-    Calibrate the 📘 Lexicomp tab against the real VMOS phone.
-      /lexitest              -- is the phone reachable? what's on screen?
-      /lexitest packages     -- installed packages containing "lexi"
-      /lexitest <drug>       -- run a full fetch, bypassing the cache, and
-                                report each step plus the start of the text
-    """
-    if not await _require_admin_message(message):
-        return
-    import lexidrug
-    import vmos_client
-    from telegram_helpers import send_long_text
-
-    if not vmos_client.is_configured():
-        await message.answer("VMOS isn't configured. Set VMOS_ACCESS_KEY, VMOS_SECRET_KEY and VMOS_PAD_CODE.")
-        return
-
-    arg = (message.text or "").split(maxsplit=1)
-    arg = arg[1].strip() if len(arg) > 1 else ""
-    try:
-        if not arg:
-            status = await vmos_client.pad_status()
-            echo = await vmos_client.shell("echo ok; wm size")
-            nodes = await lexidrug._dump_screen()
-            screen = " | ".join(lexidrug._screen_lines(nodes)[:40])
-            await send_long_text(
-                message.answer,
-                f"Pad: {status}\nShell: {echo.strip()}\n\nOn screen now:\n{screen or '(no text)'}",
-            )
-        elif arg == "packages":
-            out = await vmos_client.shell("pm list packages | grep -i lexi")
-            await message.answer(out.strip() or "No package containing 'lexi' is installed.")
-        else:
-            await message.answer(f"Fetching {arg!r} from Lexidrug… (can take a minute)")
-            log: list[str] = []
-            started = time.monotonic()
-            try:
-                entry = await lexidrug.get_monograph(arg, log=log, refresh=True)
-            except lexidrug.LexidrugError as e:
-                await send_long_text(message.answer, f"❌ {e}\n\nSteps:\n" + "\n".join(log))
-                return
-            await send_long_text(
-                message.answer,
-                f"✅ {entry['title']} in {time.monotonic() - started:.0f}s, {len(entry['text'])} chars\n\n"
-                "Steps:\n" + "\n".join(log) + "\n\nStart of text:\n" + entry["text"][:2500],
-            )
-    except vmos_client.VmosError as e:
-        await message.answer(f"❌ VMOS API error: {e}")
-
-
 # ---------------------------------------------------------------------------
 # 🏥 Specialty libraries -- adding books by sending them in chat
 # ---------------------------------------------------------------------------
@@ -674,9 +614,9 @@ async def _await_shared_pdfs(answer_fn, state: FSMContext, specialty: str) -> No
 async def cmd_price_book(message: Message):
     """
     /pricebook <request_id> <price_usd> -- quotes a customer's 📚 Request a
-    Book (book_requests.py) submission. Sends the customer an "✅ Accept &
-    Pay" button that starts a Telegram Stars invoice for the USD amount
-    given here, converted via config.USD_TO_STARS_RATE.
+    Book (book_requests.py) submission. Sends the customer an "✅ Accept"
+    button, which sends them to the sales bot to pay; deliver with
+    /deliverbook once the payment shows up there.
     """
     if not await _require_admin_message(message):
         return
@@ -704,8 +644,7 @@ async def cmd_price_book(message: Message):
         await message.answer(f"This request is already '{record['status']}', not pending a quote.")
         return
 
-    updated = book_requests.set_quote(request_id, price_usd)
-    stars = updated["stars"]
+    book_requests.set_quote(request_id, price_usd)
 
     from bot_instance import bot as tg_bot
 
@@ -714,12 +653,12 @@ async def cmd_price_book(message: Message):
             chat_id=record["user_id"],
             text=(
                 f"📚 Your requested book is available!\n\n{record['url']}\n\n"
-                f"Price: ${price_usd:.2f} ({stars} Telegram Stars)\n\n"
-                "Tap below to accept and pay, or decline."
+                f"Price: ${price_usd:.2f}\n\n"
+                "Tap below to accept (you pay in the sales bot), or decline."
             ),
-            reply_markup=book_request_offer_kb(request_id, price_usd, stars),
+            reply_markup=book_request_offer_kb(request_id, price_usd),
         )
-        await message.answer(f"Quote sent to user {record['user_id']}: ${price_usd:.2f} ({stars} Stars).")
+        await message.answer(f"Quote sent to user {record['user_id']}: ${price_usd:.2f}.")
     except TelegramAPIError:
         logger.exception("Failed to send book quote to user %s", record["user_id"])
         await message.answer(f"Couldn't reach user {record['user_id']} (they may have blocked the bot).")
@@ -728,7 +667,9 @@ async def cmd_price_book(message: Message):
 @router.message(Command("deliverbook"))
 async def cmd_deliver_book(message: Message, state: FSMContext):
     """
-    /deliverbook <request_id> -- starts delivery of a PAID book request.
+    /deliverbook <request_id> -- starts delivery of a book request: one the
+    customer has paid for in the sales bot (status "quoted" -- check the
+    payment there first), or an older one already marked "paid".
     The admin's very next message must be the PDF document itself; see
     bot.py's handle_book_delivery_document for what happens once it
     arrives -- that handler lives on the Dispatcher directly (not this
@@ -750,8 +691,8 @@ async def cmd_deliver_book(message: Message, state: FSMContext):
     if record is None:
         await message.answer(f"No book request found with id {request_id}.")
         return
-    if record["status"] != "paid":
-        await message.answer(f"This request is '{record['status']}', not paid yet -- nothing to deliver.")
+    if record["status"] not in ("quoted", "paid"):
+        await message.answer(f"This request is '{record['status']}' -- nothing to deliver.")
         return
 
     await state.set_state(AdminStates.awaiting_book_delivery)
