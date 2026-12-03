@@ -3422,6 +3422,8 @@ function drugsTab(name) {
   document.getElementById("drugs-pane-lexi").hidden = name !== "lexi";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
   document.getElementById("drugs-pane-calc").hidden = name !== "calc";
+  document.getElementById("drugs-pane-patients").hidden = name !== "patients";
+  if (name === "patients") openPatients();
   if (name === "calc") openCalculators();
   if (name === "lexi") checkLexiStatus();
   if (name === "web") loadWebSites();
@@ -7973,3 +7975,436 @@ function caseFeedbackHtml(c) {
     </div>
     <p class="muted">Written by AI from “${escapeHtml(c.chapter_title)}”. Check anything important against the book.</p>`;
 }
+
+
+// =====================================================================
+// Patients (Drugs > Patients): a medication list per patient, checked on
+// every change (patients.py). Fixed-rule alerts are free and automatic;
+// "Full review" adds the AI's reading of each dose against the label.
+// =====================================================================
+
+let ptList = null;        // {patients, limit, can_add, max_drugs}
+let ptState = null;       // the open patient: {patient, alerts, kidney, unresolved, review, reasons}
+let ptSeq = 0;            // only the newest request may redraw
+let ptBusy = false;
+const PT_SEV = ["contraindicated", "major", "moderate", "minor", "possible"];
+const PT_SEV_LABEL = { contraindicated: "Contraindicated", major: "Major", moderate: "Moderate", minor: "Minor", possible: "To check" };
+const PT_TYPE = { interaction: "Interaction", renal: "Kidney", hepatic: "Liver", pregnancy: "Pregnancy", age: "Age",
+  allergy: "Allergy", disease: "Diagnosis", dose: "Dose", complaint: "Complaint" };
+
+function ptView() { return document.getElementById("pt-view"); }
+
+async function openPatients() {
+  if (ptState) return;  // a patient is open: leave it as it is
+  const mine = ++ptSeq;
+  try {
+    ptList = await api("/api/patients");
+  } catch (e) {
+    if (mine === ptSeq) ptView().innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  if (mine === ptSeq) renderPatientList();
+}
+
+function ptCountsHtml(counts) {
+  return PT_SEV.filter((s) => counts && counts[s])
+    .map((s) => `<span class="ix-badge ix-${s}" title="${PT_SEV_LABEL[s]}">${counts[s]}</span>`).join(" ");
+}
+
+function renderPatientList() {
+  ptState = null;
+  const rows = ptList.patients.map((p) => `
+    <button class="pt-row" data-pt="${p.id}">
+      <span class="case-avatar">${ic("user")}</span>
+      <span class="pt-row-main"><strong dir="auto">${escapeHtml(p.label)}</strong>
+        <span class="muted">${[p.age != null ? `${p.age} y` : "", p.sex === "F" ? "female" : p.sex === "M" ? "male" : "",
+          `${p.drugs} ${p.drugs === 1 ? "drug" : "drugs"}`].filter(Boolean).join(" · ")}</span>
+        ${p.diagnoses.length ? `<span class="muted" dir="auto">${escapeHtml(p.diagnoses.slice(0, 3).join(", "))}</span>` : ""}</span>
+      <span class="pt-row-counts">${ptCountsHtml(p.counts) || (p.drugs ? `<span class="pt-clear">${ic("circle-check")}</span>` : "")}</span>
+    </button>`).join("");
+  ptView().innerHTML = `
+    <p class="muted pt-intro">Keep a patient's complaints, diagnoses and drugs together. The list is checked every time you change it:
+      interactions, kidney and liver dosing, pregnancy, age, allergies and diagnoses.</p>
+    ${rows || `<p class="pt-empty">No patients yet.</p>`}
+    <div class="pt-actions">
+      <button class="btn" id="pt-add" ${ptList.can_add ? "" : "disabled"}>${ic("plus")} Add a patient</button>
+    </div>
+    ${ptList.can_add ? "" : `<p class="muted">The free plan keeps ${ptList.limit} patients. Delete one, or upgrade to Premium for unlimited patients.</p>`}
+    <p class="muted pt-privacy">${ic("lock")} Use initials or a nickname, never a full name or ID number. Only you can see your patients.</p>`;
+}
+
+function ptFormHtml(p) {
+  const v = (x) => (x == null ? "" : escapeHtml(String(x)));
+  return `
+    <button class="link-btn" id="pt-form-cancel">${ic("chevron-left")} Back</button>
+    <h2 class="calc-title">${p.id ? "Patient details" : "New patient"}</h2>
+    <label class="calc-field"><span class="calc-label">Label</span>
+      <input class="calc-num" id="pf-label" maxlength="24" value="${v(p.label)}" placeholder="Initials or nickname, e.g. A.S. bed 4" />
+      <span class="calc-hint">No full names or ID numbers.</span></label>
+    <div class="pt-grid">
+      <label class="calc-field"><span class="calc-label">Age (years)</span><input class="calc-num" id="pf-age" inputmode="decimal" value="${v(p.age)}" /></label>
+      <label class="calc-field"><span class="calc-label">Weight (kg)</span><input class="calc-num" id="pf-weight" inputmode="decimal" value="${v(p.weight)}" /></label>
+    </div>
+    <div class="calc-field"><span class="calc-label">Sex</span>
+      <div class="calc-opts" id="pf-sex">
+        <button type="button" class="calc-opt${p.sex === "M" ? " is-on" : ""}" data-v="M">Male</button>
+        <button type="button" class="calc-opt${p.sex === "F" ? " is-on" : ""}" data-v="F">Female</button>
+      </div></div>
+    <label class="calc-check" id="pf-preg-row" ${p.sex === "F" ? "" : "hidden"}><input type="checkbox" id="pf-pregnant" ${p.pregnant ? "checked" : ""} />
+      <span class="calc-check-text">Pregnant</span></label>
+    <label class="calc-field"><span class="calc-label">Serum creatinine</span>
+      <span class="calc-num-row"><input class="calc-num" id="pf-cr" inputmode="decimal" value="${v(p.cr)}" placeholder="optional" />
+        <select class="calc-unit" id="pf-cr-unit"><option ${p.cr_unit !== "µmol/L" ? "selected" : ""}>mg/dL</option><option ${p.cr_unit === "µmol/L" ? "selected" : ""}>µmol/L</option></select></span>
+      <span class="calc-hint">With age, sex and weight it gives the kidney function that doses are checked against.</span></label>
+    <label class="calc-field"><span class="calc-label">Liver</span>
+      <select class="calc-unit pt-wide" id="pf-liver">
+        <option value="">No impairment</option>
+        ${["A", "B", "C"].map((c) => `<option value="${c}" ${p.liver === c ? "selected" : ""}>Cirrhosis, Child-Pugh ${c}</option>`).join("")}
+      </select></label>
+    <label class="calc-field"><span class="calc-label">Allergies</span>
+      <input class="calc-num" id="pf-allergies" value="${v((p.allergies || []).join(", "))}" placeholder="e.g. penicillin, sulfa" />
+      <span class="calc-hint">Separate with commas.</span></label>
+    <div class="pt-actions"><button class="btn" id="pt-form-save">${p.id ? "Save" : "Create patient"}</button></div>
+    <div id="pt-form-error"></div>`;
+}
+
+function showPatientForm(p) {
+  ptView().innerHTML = ptFormHtml(p);
+  let sex = p.sex || null;
+  document.getElementById("pf-sex").addEventListener("click", (e) => {
+    const b = e.target.closest(".calc-opt");
+    if (!b) return;
+    sex = b.dataset.v;
+    document.querySelectorAll("#pf-sex .calc-opt").forEach((x) => x.classList.toggle("is-on", x === b));
+    document.getElementById("pf-preg-row").hidden = sex !== "F";
+  });
+  document.getElementById("pt-form-cancel").addEventListener("click", () => (p.id ? renderPatient() : backToPatientList()));
+  document.getElementById("pt-form-save").addEventListener("click", async () => {
+    const val = (id) => document.getElementById(id).value.trim();
+    const body = Object.assign({}, p, {
+      label: val("pf-label"), age: val("pf-age"), weight: val("pf-weight"), sex,
+      pregnant: sex === "F" && document.getElementById("pf-pregnant").checked,
+      cr: val("pf-cr"), cr_unit: val("pf-cr-unit"), liver: val("pf-liver") || null, allergies: val("pf-allergies"),
+    });
+    const btn = document.getElementById("pt-form-save");
+    btn.disabled = true;
+    try {
+      if (p.id) {
+        await savePatient(body);
+      } else {
+        const made = await api("/api/patients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        await loadPatient(made.patient.id);
+      }
+    } catch (e) {
+      btn.disabled = false;
+      const err = document.getElementById("pt-form-error");
+      if (err) err.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    }
+  });
+}
+
+function backToPatientList() {
+  ptState = null;
+  ptView().innerHTML = `<p class="muted">Loading…</p>`;
+  openPatients();
+}
+
+async function loadPatient(id) {
+  const mine = ++ptSeq;
+  ptView().innerHTML = `<p class="spinner-line">${ic("hourglass")} Checking the list…</p>`;
+  let data;
+  try {
+    data = await api(`/api/patients/${id}`);
+  } catch (e) {
+    if (mine === ptSeq) { alertMsg(e.message); backToPatientList(); }
+    return;
+  }
+  if (mine !== ptSeq) return;
+  ptState = data;
+  renderPatient();
+}
+
+// Saves the whole record; the answer carries the re-checked alerts. Throws on a refused value.
+async function savePatient(patient) {
+  const mine = ++ptSeq;
+  ptSetChecking(true);
+  let data;
+  try {
+    data = await api(`/api/patients/${patient.id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patient) });
+  } catch (e) {
+    if (mine === ptSeq) ptSetChecking(false);
+    throw e;
+  }
+  if (mine !== ptSeq) return;
+  ptState = data;
+  renderPatient();
+}
+
+async function ptChange(fn) {
+  const patient = JSON.parse(JSON.stringify(ptState.patient));
+  fn(patient);
+  try {
+    await savePatient(patient);
+  } catch (e) {
+    alertMsg(e.message);
+  }
+}
+
+function ptSetChecking(on) {
+  const el = document.getElementById("pt-checking");
+  if (el) el.hidden = !on;
+}
+
+function ptWorst(name) {
+  let worst = null;
+  ptState.alerts.forEach((a) => {
+    if (a.dismissed || !a.drugs.includes(name)) return;
+    if (worst === null || PT_SEV.indexOf(a.severity) < PT_SEV.indexOf(worst)) worst = a.severity;
+  });
+  return worst;
+}
+
+function ptChipsHtml(kind, items, placeholder) {
+  return `<div class="pt-chips">${items.map((t, i) =>
+    `<span class="chip" dir="auto">${escapeHtml(t)}<button class="chip-x" data-rm="${kind}" data-i="${i}" title="Remove">✕</button></span>`).join("")}
+    <input class="pt-chip-input" data-add="${kind}" placeholder="${placeholder}" maxlength="120" enterkeyhint="done" /></div>`;
+}
+
+function ptAlertHtml(a) {
+  const field = (name, text) => text
+    ? `<div class="ix-field"><span class="ix-field-name">${name}</span><span dir="auto">${escapeHtml(text)}</span></div>` : "";
+  return `
+    <div class="ix-card ix-card-${a.severity}${a.dismissed ? " is-dismissed" : ""}">
+      <div class="ix-card-head">
+        <span class="ix-badge ix-${a.severity}">${PT_SEV_LABEL[a.severity]}</span>
+        <span class="pt-type">${PT_TYPE[a.type] || ""}</span>
+        <strong class="ix-pair" dir="auto">${escapeHtml(a.drugs.join(" + "))}</strong>
+      </div>
+      <p class="ix-title" dir="auto">${escapeHtml(a.title)}</p>
+      ${a.dismissed
+        ? `<p class="muted">Dismissed${a.dismiss_reason ? `: ${escapeHtml(a.dismiss_reason)}` : ""}</p>
+           <button class="mini-btn" data-restore="${escapeHtml(a.key)}">${ic("rotate-cw")} Show again</button>`
+        : `${field("What can happen", a.detail)}${field("What to do", a.action)}
+           ${a.quote ? `<details class="ix-quotes"><summary>Label says</summary><blockquote dir="auto">“${escapeHtml(a.quote)}”</blockquote></details>` : ""}
+           ${a.source ? `<p class="ix-sources">Source: ${escapeHtml(a.source)}</p>` : ""}
+           <button class="mini-btn pt-dismiss" data-dismiss="${escapeHtml(a.key)}" data-sev="${a.severity}">Dismiss</button>`}
+    </div>`;
+}
+
+function renderPatient() {
+  const s = ptState;
+  const p = s.patient;
+  const k = s.kidney;
+  const active = s.alerts.filter((a) => !a.dismissed);
+  const quiet = s.alerts.filter((a) => a.dismissed);
+  const counts = {};
+  active.forEach((a) => { counts[a.severity] = (counts[a.severity] || 0) + 1; });
+  const facts = [
+    p.age != null ? `${p.age} y` : null, p.sex === "F" ? "Female" : p.sex === "M" ? "Male" : null,
+    p.weight ? `${p.weight} kg` : null, k.value != null ? k.basis : null,
+    p.liver ? `Child-Pugh ${p.liver}` : null, p.pregnant ? "Pregnant" : null,
+    p.allergies.length ? `Allergy: ${p.allergies.join(", ")}` : null,
+  ].filter(Boolean);
+  const missing = [];
+  if (p.age == null) missing.push("age");
+  if (!p.sex) missing.push("sex");
+  if (p.cr == null) missing.push("creatinine");
+  const rev = s.review;
+  const drugs = p.drugs.map((d, i) => {
+    const worst = ptWorst(d.name);
+    const unresolved = s.unresolved.includes(d.name);
+    return `<div class="pt-drug${worst ? ` sev-${worst}` : ""}${unresolved ? " is-unresolved" : ""}">
+      <div class="pt-drug-main"><strong dir="auto">${escapeHtml(d.name)}</strong>
+        ${worst ? `<span class="ix-badge ix-${worst}">${PT_SEV_LABEL[worst]}</span>` : unresolved ? "" : `<span class="pt-clear">${ic("circle-check")}</span>`}
+        ${unresolved ? `<span class="pt-unres">No FDA label found: not checked. Check the spelling or use the generic name.</span>` : ""}</div>
+      <input class="pt-dose" data-dose="${i}" value="${escapeHtml(d.dose || "")}" placeholder="Dose, e.g. 500 mg twice daily" maxlength="80" />
+      <button class="mini-btn" data-rm="drug" data-i="${i}" title="Remove">${ic("trash-2")}</button>
+    </div>`;
+  }).join("");
+
+  ptView().innerHTML = `
+    <div class="pt-top"><button class="link-btn" id="pt-back">${ic("chevron-left")} Patients</button>
+      <span id="pt-checking" class="muted" hidden>${ic("hourglass")} Checking…</span></div>
+    <div class="case-card pt-head">
+      <div class="case-avatar">${ic("user")}</div>
+      <div class="pt-head-main"><strong dir="auto">${escapeHtml(p.label)}</strong>
+        <br><span class="muted" dir="auto">${escapeHtml(facts.join(" · ")) || "No details yet"}</span></div>
+      <button class="mini-btn" id="pt-edit" title="Edit details">${ic("pencil")}</button>
+    </div>
+    ${missing.length ? `<p class="muted pt-missing">${ic("lightbulb")} Add ${escapeHtml(missing.join(", "))} to check kidney dosing.</p>` : ""}
+
+    <h3 class="calc-cat">Complaints</h3>${ptChipsHtml("complaints", p.complaints, "Add a complaint")}
+    <h3 class="calc-cat">Diagnoses</h3>${ptChipsHtml("diagnoses", p.diagnoses, "Add a diagnosis")}
+
+    <h3 class="calc-cat">Medications</h3>
+    ${drugs || `<p class="muted">No drugs yet.</p>`}
+    <div class="drug-input-row pt-add-row">
+      <input id="pt-drug-input" class="drug-input" type="text" placeholder="Add a drug, e.g. metformin" autocomplete="off" maxlength="80" />
+      <button class="btn" id="pt-drug-add">Add</button>
+    </div>
+    <div id="pt-drug-suggestions" class="suggestions" hidden></div>
+
+    <h3 class="calc-cat">Alerts</h3>
+    <div class="ix-summary">${ptCountsFullHtml(counts) || (p.drugs.length ? `<span class="pt-clear">${ic("circle-check")} No alerts from the automatic checks</span>` : `<span class="muted">Add drugs to check them.</span>`)}</div>
+    ${rev && rev.fresh && rev.summary ? `<div class="ix-bottom" dir="auto"><strong>Review:</strong> ${escapeHtml(rev.summary)}</div>` : ""}
+    <div class="pt-review-row">
+      <button class="btn" id="pt-review" ${p.drugs.length ? "" : "disabled"}>${ic("sparkles")} ${rev && rev.fresh ? "Review again" : "Full review with dosing"}</button>
+      <button class="btn secondary" id="pt-export" ${p.drugs.length ? "" : "disabled"}>${ic("file-text")} PDF</button>
+    </div>
+    <p class="muted pt-review-note">${rev && rev.fresh
+      ? `Fully reviewed ${new Date(rev.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`
+      : rev ? "The list changed since the last full review: the alerts below are from the automatic checks only."
+        : "The alerts below are automatic. A full review also reads each dose against the drug's FDA label for this patient (uses one question)."}</p>
+    <div id="pt-review-result"></div>
+    <div class="ix-result">${active.map(ptAlertHtml).join("")}</div>
+    ${rev && rev.fresh && rev.ok.length ? `<details class="pt-ok"><summary>${ic("circle-check")} ${rev.ok.length} ${rev.ok.length === 1 ? "dose" : "doses"} within the label</summary>
+      <ul class="case-list">${rev.ok.map((o) => `<li dir="auto"><strong>${escapeHtml(o.drug)}</strong>: ${escapeHtml(o.note)}</li>`).join("")}</ul></details>` : ""}
+    ${rev && rev.fresh && rev.missing.length ? `<p class="muted" dir="auto">${ic("lightbulb")} Would sharpen the review: ${escapeHtml(rev.missing.join("; "))}</p>` : ""}
+    ${quiet.length ? `<details class="pt-ok"><summary>${quiet.length} dismissed</summary><div class="ix-result">${quiet.map(ptAlertHtml).join("")}</div></details>` : ""}
+    <p class="muted ix-note">From FDA labels and fixed prescribing rules (interaction lists, AGS Beers Criteria, guideline cautions). It supports,
+      and does not replace, clinical judgment; a missing alert does not prove a combination is safe.</p>
+    <div class="pt-actions"><button class="btn secondary pt-delete" id="pt-delete">${ic("trash-2")} Delete this patient</button></div>`;
+
+  wireDrugSuggest("pt-drug-input", "pt-drug-suggestions", (name) => ptAddDrug(name));
+}
+
+function ptCountsFullHtml(counts) {
+  return PT_SEV.filter((s) => counts[s]).map((s) => `<span class="ix-badge ix-${s}">${counts[s]} ${PT_SEV_LABEL[s]}</span>`).join("");
+}
+
+function ptAddDrug(raw) {
+  const name = (raw || "").trim();
+  if (!name) return;
+  const p = ptState.patient;
+  if (p.drugs.some((d) => d.name.toLowerCase() === name.toLowerCase())) return alertMsg(`${name} is already in the list.`);
+  if (p.drugs.length >= (ptList ? ptList.max_drugs : 15)) return alertMsg("This list is full.");
+  ptChange((x) => x.drugs.push({ name, dose: "" }));
+}
+
+async function ptPickReason(reasons) {
+  return new Promise((resolve) => {
+    const sheet = document.createElement("div");
+    sheet.className = "sheet-backdrop sel-search-backdrop";
+    sheet.innerHTML = `<div class="sel-search-sheet" role="dialog" aria-label="Why dismiss this alert?">
+      <div class="sel-search-head"><strong class="pt-reason-title">Why dismiss this alert?</strong>
+        <button class="mini-btn sel-search-close" title="Cancel">✕</button></div>
+      <div class="sel-search-list">${reasons.map((r) => `<button class="sel-search-item" data-r="${escapeHtml(r)}">${escapeHtml(r)}</button>`).join("")}
+        <div class="drug-input-row pt-reason-other"><input class="drug-input" id="pt-reason-input" maxlength="120" placeholder="Another reason" />
+          <button class="btn" id="pt-reason-ok">OK</button></div></div></div>`;
+    document.body.appendChild(sheet);
+    const done = (v) => { sheet.remove(); resolve(v); };
+    sheet.addEventListener("click", (e) => {
+      if (e.target === sheet || e.target.closest(".sel-search-close")) return done(null);
+      const item = e.target.closest("[data-r]");
+      if (item) return done(item.dataset.r);
+      if (e.target.closest("#pt-reason-ok")) done(sheet.querySelector("#pt-reason-input").value.trim() || "No reason given");
+    });
+  });
+}
+
+async function ptDismiss(body) {
+  const mine = ++ptSeq;
+  ptSetChecking(true);
+  try {
+    const data = await api(`/api/patients/${ptState.patient.id}/dismiss`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (mine !== ptSeq) return;
+    ptState = data;
+    renderPatient();
+  } catch (e) {
+    if (mine === ptSeq) ptSetChecking(false);
+    alertMsg(e.message);
+  }
+}
+
+async function ptFullReview() {
+  if (ptBusy) return;
+  const id = ptState.patient.id;
+  const mine = ++ptSeq;
+  ptBusy = true;
+  const btn = document.getElementById("pt-review");
+  btn.disabled = true;
+  document.getElementById("pt-review-result").innerHTML =
+    `<p class="spinner-line">${ic("hourglass")} Reading every label for this patient… this takes up to a minute.</p>`;
+  let data;
+  try {
+    data = await api(`/api/patients/${id}/review`, { method: "POST" });
+  } catch (e) {
+    ptBusy = false;
+    if (mine !== ptSeq) return;
+    btn.disabled = false;
+    document.getElementById("pt-review-result").innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  ptBusy = false;
+  if (mine !== ptSeq || !ptState || ptState.patient.id !== id) return;
+  ptState = data;
+  renderPatient();
+}
+
+(function wirePatients() {
+  const view = ptView();
+  view.addEventListener("click", async (e) => {
+    const row = e.target.closest("[data-pt]");
+    if (row) return loadPatient(row.dataset.pt);
+    if (e.target.closest("#pt-add")) return showPatientForm({ allergies: [], complaints: [], diagnoses: [], drugs: [] });
+    if (!ptState) return;
+    if (e.target.closest("#pt-back")) return backToPatientList();
+    if (e.target.closest("#pt-edit")) return showPatientForm(ptState.patient);
+    if (e.target.closest("#pt-drug-add")) return ptAddDrug(document.getElementById("pt-drug-input").value);
+    if (e.target.closest("#pt-review")) return ptFullReview();
+    if (e.target.closest("#pt-export")) {
+      const btn = e.target.closest("#pt-export");
+      const label = btn.innerHTML;
+      btn.disabled = true;
+      try {
+        await api(`/api/patients/${ptState.patient.id}/export`, { method: "POST" });
+        btn.innerHTML = `${ic("circle-check")} Sent to your chat`;
+        setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
+      } catch (err) {
+        btn.disabled = false;
+        alertMsg(err.message);
+      }
+      return;
+    }
+    if (e.target.closest("#pt-delete")) {
+      if (!(await askConfirm(`Delete ${ptState.patient.label} and their list? This can't be undone.`))) return;
+      try { await api(`/api/patients/${ptState.patient.id}`, { method: "DELETE" }); } catch (err) { return alertMsg(err.message); }
+      return backToPatientList();
+    }
+    const rm = e.target.closest("[data-rm]");
+    if (rm) {
+      const kind = rm.dataset.rm === "drug" ? "drugs" : rm.dataset.rm;
+      return ptChange((x) => x[kind].splice(parseInt(rm.dataset.i, 10), 1));
+    }
+    const dis = e.target.closest("[data-dismiss]");
+    if (dis) {
+      const reason = await ptPickReason(ptState.reasons);
+      if (reason) ptDismiss({ key: dis.dataset.dismiss, severity: dis.dataset.sev, reason });
+      return;
+    }
+    const res = e.target.closest("[data-restore]");
+    if (res) ptDismiss({ key: res.dataset.restore, restore: true });
+  });
+  view.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !ptState) return;
+    if (e.target.matches("[data-add]")) {
+      const text = e.target.value.trim();
+      const kind = e.target.dataset.add;
+      if (text) ptChange((x) => { if (!x[kind].some((t) => t.toLowerCase() === text.toLowerCase())) x[kind].push(text); });
+    } else if (e.target.matches("#pt-drug-input")) ptAddDrug(e.target.value);
+    else if (e.target.matches(".pt-dose")) e.target.blur();
+  });
+  view.addEventListener("change", (e) => {
+    if (!ptState) return;
+    if (e.target.matches(".pt-dose")) {
+      const i = parseInt(e.target.dataset.dose, 10);
+      const dose = e.target.value.trim();
+      if ((ptState.patient.drugs[i].dose || "") !== dose) ptChange((x) => { x.drugs[i].dose = dose; });
+    } else if (e.target.matches("[data-add]") && e.target.value.trim()) {
+      // Leaving the field with text in it adds it too (phones often have no Enter key here).
+      const text = e.target.value.trim();
+      const kind = e.target.dataset.add;
+      ptChange((x) => { if (!x[kind].some((t) => t.toLowerCase() === text.toLowerCase())) x[kind].push(text); });
+    }
+  });
+})();

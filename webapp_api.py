@@ -30,6 +30,7 @@ holding one HTTP request open for however long a multi-minute job takes.
 import book_check
 import book_dupes
 import calculators
+import patients
 import case_practice
 import book_store
 import cost_ledger
@@ -2171,6 +2172,216 @@ async def drug_interactions(request: Request):
     return JSONResponse({"answer": answer, "result": result, "drugs": resolved})
 
 
+# ---------------------------------------------------------------------------
+# Patient medication lists -- patients.py
+# ---------------------------------------------------------------------------
+
+_PATIENT_REVIEW_TIMEOUT_SECONDS = 110
+_label_cache: dict[str, tuple[float, dict]] = {}   # drug name -> (fetched at, sections); labels change rarely
+_LABEL_CACHE_SECONDS = 6 * 3600
+
+
+def _patient_limit(user_id: int) -> int:
+    return patients.MAX_PATIENTS if subscriptions.is_premium(user_id) else patients.FREE_PATIENTS
+
+
+def _patient_or_404(user_id: int, pid: str) -> dict:
+    p = patients.get(user_id, pid)
+    if p is None:
+        raise ApiError(status_code=404, detail="This patient is no longer in your list.")
+    return p
+
+
+async def _patient_drugs(p: dict) -> tuple[list[dict], list[str]]:
+    """The labels of the patient's drugs. A drug with no label is reported, not an error for the whole list."""
+    drugs, unresolved = [], []
+    now = time.time()
+    for d in p["drugs"]:
+        key = d["name"].lower()
+        cached = _label_cache.get(key)
+        if cached and now - cached[0] < _LABEL_CACHE_SECONDS:
+            sections = cached[1]
+        else:
+            sections = None
+            for attempt in dict.fromkeys([d["name"], patients.ALIASES.get(key)]):
+                if not attempt:
+                    continue
+                try:
+                    sections = await asyncio.wait_for(drug_lookup.lookup_drug(attempt), timeout=_DRUG_LOOKUP_TIMEOUT_SECONDS)
+                    break
+                except Exception:
+                    continue
+            if sections is None:
+                unresolved.append(d["name"])
+                continue
+            if len(_label_cache) > 500:
+                _label_cache.clear()
+            _label_cache[key] = (now, sections)
+        # A copy: the checker caches tags on the dict, and "typed" differs per patient.
+        drugs.append({"name": d["name"], "sections": sections, "typed": d["name"], "dose": d.get("dose") or ""})
+    await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
+    return drugs, unresolved
+
+
+def _patient_result(user_id: int, p: dict, drugs: list[dict], unresolved: list[str]) -> dict:
+    review = p.get("review") or None
+    fresh = bool(review) and review.get("signature") == patients.signature(p)
+    if fresh:
+        judged = {a["drugs"][0].lower() for a in review["dose_alerts"] if a["type"] == "dose"}
+        judged |= {o["drug"].lower() for o in review.get("ok") or []}
+        # The AI read the dose against the label: its verdict replaces the generic "check the dose" notes.
+        own = [a for a in patients.patient_alerts(p, drugs)
+               if not (a["key"].split("|")[0] in ("renal", "hepatic") and a["drugs"][0].lower() in judged)]
+        alerts = [dict(a) for a in review["interactions"] + review["dose_alerts"]] + own
+    else:
+        alerts = patients.quick_alerts(p, drugs)
+    alerts = patients.sort_alerts(patients.apply_dismissals(p, alerts))
+    tally = patients.counts(alerts)
+    if tally != (p.get("counts") or {}):
+        patients.update(user_id, p["id"], lambda rec: rec.__setitem__("counts", tally))
+    return {
+        "patient": patients.public(p), "alerts": alerts, "kidney": patients.kidney(p), "unresolved": unresolved,
+        "review": {
+            "at": review.get("at"), "fresh": fresh, "summary": review.get("summary") if fresh else "",
+            "ok": review.get("ok") if fresh else [], "missing": review.get("missing") if fresh else [],
+        } if review else None,
+        "reasons": patients.DISMISS_REASONS,
+    }
+
+
+async def patients_list(request: Request):
+    user = require_user(request)
+    items = patients.list_patients(user["id"])
+    limit = _patient_limit(user["id"])
+    return JSONResponse({"patients": items, "limit": limit, "can_add": len(items) < limit,
+                         "max_drugs": patients.MAX_DRUGS})
+
+
+async def patient_create(request: Request):
+    user = require_user(request)
+    try:
+        p = patients.put(user["id"], patients.clean(await _json_body(request)), limit=_patient_limit(user["id"]))
+    except patients.PatientError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    return JSONResponse({"patient": patients.public(p)})
+
+
+async def patient_check(request: Request):
+    """
+    The patient and their alerts from the fixed rules (free). With a body,
+    the record is saved first -- one round trip per edit.
+    """
+    user = require_user(request)
+    p = _patient_or_404(user["id"], request.path_params["patient_id"])
+    if request.method == "PUT":
+        try:
+            p = patients.put(user["id"], patients.clean(await _json_body(request), old=p))
+        except patients.PatientError as e:
+            raise ApiError(status_code=400, detail=str(e))
+    drugs, unresolved = await _patient_drugs(p)
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+
+
+async def patient_delete(request: Request):
+    user = require_user(request)
+    patients.delete(user["id"], _patient_or_404(user["id"], request.path_params["patient_id"])["id"])
+    return JSONResponse({"ok": True})
+
+
+async def patient_review(request: Request):
+    """The full review: the interaction checker's AI pass and a dose review. One question from the allowance."""
+    user = require_user(request)
+    p = _patient_or_404(user["id"], request.path_params["patient_id"])
+    if not p["drugs"]:
+        raise ApiError(status_code=400, detail="Add at least one drug first.")
+    drugs, unresolved = await _patient_drugs(p)
+    if not drugs:
+        raise ApiError(status_code=404, detail="No FDA label was found for these drugs, so there is nothing to review.")
+    language = subscriptions.get_language(user["id"])
+    sig = patients.signature(p)
+
+    async def interactions():
+        if len(drugs) < 2:
+            return []
+        try:
+            result = await asyncio.to_thread(interaction_ai.check_interactions, drugs, language)
+        except interaction_ai.InteractionAIError as e:
+            raise patients.PatientError(str(e))
+        return patients._interaction_alerts(result["interactions"])
+
+    try:
+        with subscriptions.metered(user["id"], "questions"):
+            ix, dose = await asyncio.wait_for(
+                asyncio.gather(interactions(), asyncio.to_thread(patients.dose_review, p, drugs, language)),
+                timeout=_PATIENT_REVIEW_TIMEOUT_SECONDS,
+            )
+    except subscriptions.QuotaExceeded as e:
+        raise ApiError(status_code=402, detail=str(e))
+    except patients.PatientError as e:
+        raise ApiError(status_code=502, detail=f"{e} (not counted)")
+    except asyncio.TimeoutError:
+        raise ApiError(status_code=504, detail="The review took too long (not counted). Please try again.")
+    except Exception:
+        logger.exception("Patient review failed")
+        raise ApiError(status_code=500, detail="Couldn't review this list just now (not counted). Please try again.")
+
+    review = {"at": int(time.time()), "signature": sig, "interactions": ix, "dose_alerts": dose["alerts"],
+              "ok": dose["ok"], "summary": dose["summary"], "missing": dose["missing"]}
+    p = patients.update(user["id"], p["id"], lambda rec: rec.__setitem__("review", review)) or p
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+
+
+async def patient_dismiss(request: Request):
+    user = require_user(request)
+    p = _patient_or_404(user["id"], request.path_params["patient_id"])
+    body = await _json_body(request)
+    key = _text(body, "key", 200)
+    if not key:
+        raise ApiError(status_code=400, detail="Invalid alert.")
+
+    def change(rec):
+        dismissed = rec.setdefault("dismissed", {})
+        if body.get("restore"):
+            dismissed.pop(key, None)
+        else:
+            severity = body.get("severity") if body.get("severity") in patients.RANK else "possible"
+            dismissed[key] = {"reason": _text(body, "reason", 120), "severity": severity, "at": int(time.time())}
+            for stale in sorted(dismissed, key=lambda k: dismissed[k]["at"])[:-200]:
+                dismissed.pop(stale)
+
+    p = patients.update(user["id"], p["id"], change) or p
+    drugs, unresolved = await _patient_drugs(p)
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+
+
+async def patient_export(request: Request):
+    user = require_user(request)
+    p = _patient_or_404(user["id"], request.path_params["patient_id"])
+    drugs, unresolved = await _patient_drugs(p)
+    result = await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved)
+    review = p.get("review") if (result["review"] or {}).get("fresh") else None
+    title = f"Medication review: {p['label']}"
+    try:
+        pdf_bytes = await asyncio.to_thread(
+            pdf_export.generate_text_pdf, title, patients.report_text(p, result["alerts"], review)
+        )
+    except Exception:
+        logger.exception("Patient review PDF export failed")
+        raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
+    try:
+        await tg_bot.send_document(
+            chat_id=user["id"], document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(title)),
+            caption=f"📋 {title}",
+        )
+    except TelegramAPIError:
+        logger.exception("Failed to send patient review PDF to chat_id=%s", user["id"])
+        raise ApiError(
+            status_code=502,
+            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
+        )
+    return JSONResponse({"sent": True})
+
+
 async def drug_ask(request: Request):
     user = require_user(request)
     body = await _json_body(request)
@@ -3842,6 +4053,13 @@ routes = [
     Route("/api/request-book", request_book_endpoint, methods=["POST"]),
     Route("/api/drugs/search", drug_search, methods=["GET"]),
     Route("/api/drugs/resolve", drug_resolve, methods=["POST"]),
+    Route("/api/patients", patients_list, methods=["GET"]),
+    Route("/api/patients", patient_create, methods=["POST"]),
+    Route("/api/patients/{patient_id}", patient_check, methods=["GET", "PUT"]),
+    Route("/api/patients/{patient_id}", patient_delete, methods=["DELETE"]),
+    Route("/api/patients/{patient_id}/review", patient_review, methods=["POST"]),
+    Route("/api/patients/{patient_id}/dismiss", patient_dismiss, methods=["POST"]),
+    Route("/api/patients/{patient_id}/export", patient_export, methods=["POST"]),
     Route("/api/drugs/interactions", drug_interactions, methods=["POST"]),
     Route("/api/drugs/ask", drug_ask, methods=["POST"]),
     Route("/api/drugs/websites", drug_websites, methods=["GET"]),

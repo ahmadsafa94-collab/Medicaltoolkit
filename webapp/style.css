@@ -1364,3 +1364,55 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .case-list { margin: 4px 0 8px; padding-left: 20px; font-size: 14px; }
 .case-list li { margin: 4px 0; }
 .case-row .check-title { flex: 1; min-width: 0; }
+
+/* ---- Patients ---- */
+.subtabs { overflow-x: auto; scrollbar-width: none; }
+.subtabs::-webkit-scrollbar { display: none; }
+.subtabs .subtab { flex: 1 0 auto; white-space: nowrap; padding-left: 12px; padding-right: 12px; }
+.pt-intro { margin-top: 0; }
+.pt-row { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 10px 4px; background: none; border: 0;
+  border-bottom: 1px solid var(--border, rgba(128,128,128,0.2)); color: var(--text); font: inherit; cursor: pointer; }
+.pt-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pt-row-main .muted { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-row-counts { display: flex; gap: 4px; flex-shrink: 0; }
+.pt-clear { color: #2e9e5b; font-size: 13px; display: inline-flex; align-items: center; gap: 4px; }
+.pt-empty { text-align: center; color: var(--hint); padding: 18px 0 6px; }
+.pt-actions { margin-top: 14px; }
+.pt-privacy { font-size: 12px; margin-top: 10px; }
+.pt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pt-grid .calc-num, #pt-view .calc-field > .calc-num { width: 100%; }
+.pt-wide { max-width: none; width: 100%; }
+.pt-top { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
+.pt-head-main { flex: 1; min-width: 0; }
+.pt-missing { font-size: 13px; margin: 0 0 6px; }
+.pt-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pt-chip-input { flex: 1; min-width: 130px; padding: 7px 10px; border-radius: 999px; border: 1px dashed rgba(128,128,128,0.45);
+  background: none; color: var(--text); font: inherit; font-size: 13px; }
+.pt-chip-input:focus { outline: none; border-style: solid; border-color: var(--button); }
+.pt-drug { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; padding: 10px 10px 10px 12px; margin: 8px 0;
+  border-radius: 12px; border: 1px solid var(--border, rgba(128,128,128,0.25)); border-left: 5px solid #2e9e5b; background: var(--bg); }
+.pt-drug-main { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; overflow-wrap: anywhere; }
+.pt-dose { min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid rgba(128,128,128,0.3); background: var(--secondary-bg); color: var(--text); font: inherit; font-size: 14px; }
+.pt-dose:focus { outline: none; border-color: var(--button); }
+.pt-drug.is-unresolved { border-left-color: #8a94a6; border-left-style: dashed; }
+.pt-unres { font-size: 12px; color: var(--hint); flex-basis: 100%; }
+.pt-drug.sev-contraindicated { border-left-color: #d92d20; animation: pt-glow-red 1.8s ease-in-out infinite; }
+.pt-drug.sev-major { border-left-color: #ef6c00; animation: pt-glow-orange 2.2s ease-in-out infinite; }
+.pt-drug.sev-moderate { border-left-color: #f5c518; box-shadow: 0 0 0 1px rgba(245,197,24,0.35); }
+.pt-drug.sev-minor { border-left-color: #2e9e5b; }
+.pt-drug.sev-possible { border-left-color: #8a94a6; }
+@keyframes pt-glow-red { 0%, 100% { box-shadow: 0 0 0 1px rgba(217,45,32,0.35), 0 0 4px rgba(217,45,32,0.15); } 50% { box-shadow: 0 0 0 1px rgba(217,45,32,0.6), 0 0 16px rgba(217,45,32,0.55); } }
+@keyframes pt-glow-orange { 0%, 100% { box-shadow: 0 0 0 1px rgba(239,108,0,0.3), 0 0 3px rgba(239,108,0,0.12); } 50% { box-shadow: 0 0 0 1px rgba(239,108,0,0.5), 0 0 12px rgba(239,108,0,0.45); } }
+@media (prefers-reduced-motion: reduce) { .pt-drug { animation: none !important; } }
+.pt-add-row { margin-top: 6px; }
+.pt-review-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.pt-review-note { font-size: 12.5px; margin: 4px 0 10px; }
+.pt-type { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--hint); }
+.pt-dismiss { margin-top: 8px; opacity: 0.8; }
+.ix-card.is-dismissed { opacity: 0.7; }
+.pt-ok { margin: 12px 0; }
+.pt-ok summary { cursor: pointer; font-size: 14px; }
+.pt-ok .ix-result { margin-top: 8px; }
+.pt-delete { color: var(--danger); }
+.pt-reason-title { flex: 1; }
+.pt-reason-other { padding: 6px 8px 0; }

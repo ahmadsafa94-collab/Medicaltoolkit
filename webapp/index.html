@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=69" />
+  <link rel="stylesheet" href="style.css?v=70" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -85,9 +85,15 @@
     <div class="subtabs">
       <button class="subtab is-active" data-drugtab="interactions"><svg class="ic" aria-hidden="true"><use href="#i-arrow-left-right"/></svg> Interactions</button>
       <button class="subtab" data-drugtab="lookup"><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg> Drug LookUp</button>
+      <button class="subtab" data-drugtab="patients"><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Patients</button>
       <button class="subtab" data-drugtab="calc"><svg class="ic" aria-hidden="true"><use href="#i-calculator"/></svg> Calculators</button>
       <button class="subtab" data-drugtab="lexi" hidden><svg class="ic" aria-hidden="true"><use href="#i-book"/></svg> Lexicomp</button>
       <button class="subtab" data-drugtab="web" hidden><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg> Websites</button>
+    </div>
+
+    <!-- ---- Patients: medication lists checked as they change (drawn by app.js) ---- -->
+    <div id="drugs-pane-patients" class="drugs-pane" hidden>
+      <div id="pt-view" class="panel"><p class="muted">Loading…</p></div>
     </div>
 
     <!-- ---- Calculators (drawn by app.js from /api/calculators) ---- -->
@@ -787,6 +793,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=69"></script>
+  <script src="app.js?v=70"></script>
 </body>
 </html>
