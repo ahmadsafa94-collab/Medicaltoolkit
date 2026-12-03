@@ -6699,7 +6699,59 @@ function money(usd) {
   return usd < 0.01 ? "<$0.01" : `$${usd.toFixed(2)}`;
 }
 
+// --- TEMPORARY: patient model test (admin) -------------------------------
+let mtTimer = null;
+
+function mtVerdictHtml(name, v) {
+  if (!v) return `<p class="muted">${escapeHtml(name)}: no verdict</p>`;
+  return `<p><b>${escapeHtml(name)}</b>: ${escapeHtml(String(v.score))}/10 · leaks ${escapeHtml(String(v.leaks))} · wrong facts ${escapeHtml(String(v.wrong_facts))} · other ${escapeHtml(String(v.rule_breaks))}<br><span class="muted">${escapeHtml(v.notes || "")}</span></p>`;
+}
+
+function mtConvHtml(msgs) {
+  return (msgs || []).map((m) => `<p style="margin:4px 0;"><b>${m.role === "student" ? "You" : m.role === "patient" ? "Patient" : "Finding"}:</b> ${escapeHtml(m.text)}</p>`).join("");
+}
+
+async function loadModelTest() {
+  const box = document.getElementById("mt-result");
+  if (!box) return;
+  let r;
+  try { r = await api("/api/admin/model-test"); } catch (e) { box.innerHTML = `<p class="muted">${escapeHtml(e.message)}</p>`; return; }
+  clearTimeout(mtTimer);
+  if (r.status === "none") { box.innerHTML = ""; return; }
+  if (r.status === "running") {
+    box.innerHTML = `<p class="spinner-line">${ic("hourglass")} ${escapeHtml(r.progress || "Running...")} (${(r.cases || []).length} done)</p>`;
+    mtTimer = setTimeout(loadModelTest, 5000);
+    return;
+  }
+  const done = (r.cases || []).filter((c) => !c.error);
+  const avg = (k, f) => done.length ? (done.reduce((a, c) => a + Number(((c[k] || {}).verdict || {})[f] || 0), 0) / done.length) : 0;
+  const sum = (k, f) => done.reduce((a, c) => a + Number(((c[k] || {}).verdict || {})[f] || 0), 0);
+  const wins = (w) => done.filter((c) => c.better === w).length;
+  const costs = r.costs || {};
+  const perTurn = (k) => { const c = costs[k]; return c && c.calls ? `${(c.usd / c.calls * 100).toFixed(3)} cents a message` : "–"; };
+  box.innerHTML = `
+    <p>${escapeHtml(r.status === "done" ? "Finished" : "Stopped: " + (r.error || ""))} · ${done.length} cases</p>
+    <div class="access-card">
+      <div class="access-row"><span>Current (${escapeHtml(r.current)})</span><b>${avg("current", "score").toFixed(1)}/10 · leaks ${sum("current", "leaks")} · wrong ${sum("current", "wrong_facts")}</b></div>
+      <div class="access-row"><span>Haiku (${escapeHtml(r.candidate)})</span><b>${avg("candidate", "score").toFixed(1)}/10 · leaks ${sum("candidate", "leaks")} · wrong ${sum("candidate", "wrong_facts")}</b></div>
+      <div class="access-row"><span>Judge preferred</span><b>current ${wins("current")} · Haiku ${wins("candidate")} · same ${wins("same")}</b></div>
+      <div class="access-row"><span>Measured cost</span><b>current ${perTurn("model_test_current")} · Haiku ${perTurn("model_test_candidate")}</b></div>
+    </div>
+    ${(r.cases || []).map((c, i) => c.error ? `<p class="muted">Case ${i + 1}: failed (${escapeHtml(c.error)})</p>` : `
+      <details style="margin-top:8px;"><summary>Case ${i + 1}: ${escapeHtml(c.diagnosis || "")} · preferred: ${escapeHtml({ candidate: "Haiku", current: "current" }[c.better] || c.better)}</summary>
+        ${mtVerdictHtml("Current", c.current.verdict)}${mtVerdictHtml("Haiku", c.candidate.verdict)}
+        <details><summary>Current conversation</summary>${mtConvHtml(c.current.messages)}</details>
+        <details><summary>Haiku conversation</summary>${mtConvHtml(c.candidate.messages)}</details>
+      </details>`).join("")}`;
+}
+
+document.getElementById("mt-start").addEventListener("click", async () => {
+  try { await api("/api/admin/model-test", { method: "POST" }); } catch (e) { alertMsg(e.message); }
+  loadModelTest();
+});
+
 async function openAccounts() {
+  loadModelTest();
   showView("view-accounts");
   document.getElementById("acc-list-pane").hidden = false;
   document.getElementById("acc-log-pane").hidden = true;

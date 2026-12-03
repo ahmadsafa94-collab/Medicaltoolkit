@@ -383,8 +383,13 @@ def _case_sheet(hidden: dict) -> str:
     )
 
 
-def reply(user_id: int, case: dict, text: str) -> dict:
-    """Blocking. One turn: appends the student's message and the answer, saves, returns the answer message."""
+def reply(user_id: int, case: dict, text: str, model: str | None = None, purpose: str = "case_turn",
+          persist: bool = True) -> dict:
+    """
+    Blocking. One turn: appends the student's message and the answer, saves,
+    returns the answer message. model/purpose/persist exist for the admin's
+    model comparison (case_model_test.py), which plays cases it doesn't save.
+    """
     if case.get("feedback"):
         raise CaseError("This case is finished.")
     text = (text or "").strip()
@@ -430,15 +435,16 @@ def reply(user_id: int, case: dict, text: str) -> dict:
         {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
     ]})
     raw = _ask(
-        "case_turn", [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], history, 400,
-        model=CASE_TURN_MODEL,
+        purpose, [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], history, 400,
+        model=model or CASE_TURN_MODEL,
     )
     role = "finding" if raw[:2].upper() == "F:" else "patient"
     answer = re.sub(r"^\s*[PF]:\s*", "", raw).strip() or "…"
     case["messages"].append({"role": "student", "text": text})
     msg = {"role": role, "text": answer}
     case["messages"].append(msg)
-    save(user_id, case)
+    if persist:
+        save(user_id, case)
     return {"message": msg, "turns_left": MAX_TURNS - turns - 1}
 
 
