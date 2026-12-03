@@ -50,6 +50,7 @@ from config import (
     CREDIT_ESTIMATES,
     CREDIT_USD,
     DEFAULT_TIER,
+    SALE_DURATIONS,
     SALES_BOT_USERNAME,
     TIER_ORDER,
     TIERS,
@@ -911,7 +912,8 @@ def usage_summary(user_id: int) -> dict:
 def tier_catalog() -> list[dict]:
     """Every tier with its credits, limits and prices, for the plan comparison customers see."""
     return [{"tier": t, **TIERS[t],
-             "prices_usd": {str(d): p for d, p in TIERS[t]["prices_usd"].items()}} for t in TIER_ORDER]
+             "prices_usd": {str(d): p for d, p in TIERS[t]["prices_usd"].items() if d in SALE_DURATIONS}}
+            for t in TIER_ORDER]
 
 
 # ---------------------------------------------------------------------------

@@ -262,12 +262,14 @@ SALES_BOT_NAME = "Medic SalesBot"
 #                one); signing in on one more signs the oldest out. 1 on
 #                every plan: one login at a time, so an account can't be
 #                shared.
-#   prices_usd   what the plan sells for, by days (shown to customers; the
-#                sale itself happens in the sales bot above)
+#   prices_usd   what the plan sells for, by days (the sale itself happens
+#                in the sales bot above). Only the lengths in SALE_DURATIONS
+#                are shown to customers; the others are kept for later.
 #
 # Credits are set so a customer who uses all of them every month still
-# costs at most ~70% of the yearly price (150 x 12 = $18 of $29, 350 x 12 =
-# $42 of $59, 700 x 12 = $84 of $119).
+# costs at most about half of what they pay: a month of credits is $1.50 /
+# $3.50 / $7 of AI against $4 / $8 / $15 a month, and ~70% of the yearly
+# price (150 x 12 = $18 of $29, 350 x 12 = $42 of $59, 700 x 12 = $84 of $119).
 CREDIT_USD = 0.01
 TIERS = {
     "basic": {
@@ -278,7 +280,7 @@ TIERS = {
         "multi_book": False,
         "export": False,
         "devices": 1,
-        "prices_usd": {90: 9, 180: 16, 365: 29},
+        "prices_usd": {30: 4, 90: 9, 180: 16, 365: 29},
     },
     "pro": {
         "label": "Pro",
@@ -288,7 +290,7 @@ TIERS = {
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "prices_usd": {90: 19, 180: 34, 365: 59},
+        "prices_usd": {30: 8, 90: 19, 180: 34, 365: 59},
     },
     "max": {
         "label": "Max",
@@ -298,10 +300,13 @@ TIERS = {
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "prices_usd": {90: 39, 180: 69, 365: 119},
+        "prices_usd": {30: 15, 90: 39, 180: 69, 365: 119},
     },
 }
 TIER_ORDER = ("basic", "pro", "max")
+# Plan lengths on sale now (days): 1 and 3 months while sales are studied.
+# Add 180 / 365 back here to show the 6-month and yearly prices again.
+SALE_DURATIONS = (30, 90)
 # Accounts and Premium grants made before tiers existed are on this tier,
 # so nobody loses a feature they already had.
 DEFAULT_TIER = "pro"

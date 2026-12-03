@@ -5739,7 +5739,7 @@ function planTableHtml() {
   const current = me && me.plan && me.plan.tier;
   const priceText = (prices) => Object.entries(prices)
     .sort((a, b) => Number(a[0]) - Number(b[0]))
-    .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : `${Math.round(Number(days) / 30)} months`}</span>`)
+    .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : ((m) => `${m} month${m === 1 ? "" : "s"}`)(Math.round(Number(days) / 30))}</span>`)
     .join("");
   const packs = (me && me.credit_packs) || [];
   return plans.map((p) => {
