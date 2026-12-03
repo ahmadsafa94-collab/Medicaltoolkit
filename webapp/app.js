@@ -1483,6 +1483,7 @@ document.querySelectorAll(".action-btn").forEach((btn) => {
     else if (action === "ask") askAboutCurrentBook();
     else if (action === "quiz") handleQuizMenu();
     else if (action === "flashcards") handleFlashcardsMenu();
+    else if (action === "case") handleCaseMenu();
   });
 });
 
@@ -3420,6 +3421,8 @@ function drugsTab(name) {
   document.getElementById("drugs-pane-lookup").hidden = name !== "lookup";
   document.getElementById("drugs-pane-lexi").hidden = name !== "lexi";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
+  document.getElementById("drugs-pane-calc").hidden = name !== "calc";
+  if (name === "calc") openCalculators();
   if (name === "lexi") checkLexiStatus();
   if (name === "web") loadWebSites();
 }
@@ -7241,7 +7244,7 @@ function jobTypeLabel(type) {
     const p = type.split(":");
     return p[1] === "book" ? "Book summary" : p[1] === "pages" ? `Summary of pages ${p[2].replace("-", "–")}` : "Chapter summary";
   }
-  return { quiz: "Quiz", flashcards: "Flashcards", chapters: "Chapter division", send_chapters: "Chapter files" }[type] || "Your request";
+  return { quiz: "Quiz", flashcards: "Flashcards", case: "Patient case", chapters: "Chapter division", send_chapters: "Chapter files" }[type] || "Your request";
 }
 
 function jobBanner() {
@@ -7295,6 +7298,7 @@ async function openJobResult(j) {
   if (j.type.startsWith("summary:")) handleSummarizeMenu();
   else if (j.type === "quiz") handleQuizMenu();
   else if (j.type === "flashcards") await handleFlashcardsMenu();
+  else if (j.type === "case") handleCaseMenu();
   else if (j.type === "chapters") {
     await openBook(j.book_id);  // fresh chapter list
     handleChapters();
@@ -7322,13 +7326,16 @@ async function resumeBookJob(prefix) {
   if (!j) return;
   if (j.status === "error") {
     markJobSeen(j.book_id, j.type, j.finished_at);
-    const box = document.getElementById(prefix === "quiz" ? "quiz-result" : prefix === "flashcards" ? "flash-gen-result" : "summarize-result");
+    const box = document.getElementById(prefix === "case" ? "case-result" : prefix === "quiz" ? "quiz-result" : prefix === "flashcards" ? "flash-gen-result" : "summarize-result");
     if (box) box.innerHTML = `<p class="error-text">${escapeHtml(jobTypeLabel(j.type))}: ${escapeHtml(j.error || "Something went wrong.")}</p>`;
     return;
   }
   if (j.type.startsWith("summary:")) followSummaryJob(j.type);
   else if (j.type === "quiz") followQuizJob();
-  else if (j.type === "flashcards") {
+  else if (j.type === "case") {
+    if (j.status === "running") followCaseJob();
+    else markJobSeen(j.book_id, j.type, j.finished_at);  // the new case is already in the list shown
+  } else if (j.type === "flashcards") {
     if (j.status === "running") followFlashcardJob();
     else markJobSeen(j.book_id, j.type, j.finished_at);  // the cards are already in the deck shown
   }
@@ -7431,4 +7438,538 @@ async function offerLibraryCopy(d) {
     return;
   }
   await toggleInLibrary({ book_id: d.book_id, title: d.title }, true);
+}
+
+
+// =====================================================================
+// Clinical calculators (Drugs > Calculators). Every form is drawn from
+// /api/calculators and every answer comes from the server (calculators.py),
+// so the formulas exist in one place.
+// =====================================================================
+
+let calcCatalog = null;     // {categories, calculators}
+let calcCurrent = null;     // the calculator whose form is open
+let calcValues = {};        // key -> value typed / ticked / chosen (and key__unit -> unit index)
+let calcTimer = null;
+let calcSeq = 0;            // only the newest request may draw its result
+const CALC_FAV_STORE = "mt_calc_favs";
+const CALC_RECENT_STORE = "mt_calc_recent";
+const CALC_UNIT_STORE = "mt_calc_units";
+
+function calcStored(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch (_) { return fallback; }
+}
+function calcStore(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* private mode: not remembered */ }
+}
+
+async function openCalculators() {
+  if (calcCatalog) { if (!calcCurrent) renderCalcList(); return; }
+  const box = document.getElementById("calc-list");
+  try {
+    calcCatalog = await api("/api/calculators");
+  } catch (e) {
+    box.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  renderCalcList();
+}
+
+function calcRowHtml(c, favs) {
+  const fav = favs.includes(c.id);
+  return `<div class="calc-row" data-calc="${c.id}">
+    <button class="calc-open"><strong>${escapeHtml(c.name)}</strong><span class="muted">${escapeHtml(c.about)}</span></button>
+    <button class="calc-fav${fav ? " is-on" : ""}" data-fav="${c.id}" title="${fav ? "Remove from favourites" : "Add to favourites"}" aria-pressed="${fav}">${ic("star")}</button>
+  </div>`;
+}
+
+function renderCalcList() {
+  const box = document.getElementById("calc-list");
+  if (!calcCatalog) return;
+  const words = document.getElementById("calc-search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  const favs = calcStored(CALC_FAV_STORE, []);
+  const all = calcCatalog.calculators;
+  const byId = Object.fromEntries(all.map((c) => [c.id, c]));
+  let html = "";
+  if (words.length) {
+    const hits = all.filter((c) => {
+      const hay = `${c.name} ${c.about} ${c.keywords} ${c.category}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+    html = hits.length
+      ? hits.map((c) => calcRowHtml(c, favs)).join("")
+      : `<p class="muted">No calculator matches. Try another word, e.g. “kidney”, “stroke”, “dose”.</p>`;
+  } else {
+    const favList = favs.map((id) => byId[id]).filter(Boolean);
+    const recent = calcStored(CALC_RECENT_STORE, []).map((id) => byId[id]).filter((c) => c && !favs.includes(c.id)).slice(0, 4);
+    if (favList.length) html += `<h3 class="calc-cat">${ic("star")} Favourites</h3>` + favList.map((c) => calcRowHtml(c, favs)).join("");
+    if (recent.length) html += `<h3 class="calc-cat">${ic("history")} Recent</h3>` + recent.map((c) => calcRowHtml(c, favs)).join("");
+    calcCatalog.categories.forEach((cat) => {
+      const items = all.filter((c) => c.category === cat);
+      if (items.length) html += `<h3 class="calc-cat">${escapeHtml(cat)}</h3>` + items.map((c) => calcRowHtml(c, favs)).join("");
+    });
+  }
+  box.innerHTML = html;
+}
+
+function calcToggleFav(id) {
+  let favs = calcStored(CALC_FAV_STORE, []);
+  favs = favs.includes(id) ? favs.filter((x) => x !== id) : favs.concat(id);
+  calcStore(CALC_FAV_STORE, favs);
+}
+
+// The unit a person picked once (µmol/L, lb…) is offered first from then on,
+// in every calculator that has the same choice of units.
+function calcUnitPref(input) {
+  const prefs = calcStored(CALC_UNIT_STORE, {});
+  const i = prefs[input.units.join("|")];
+  return Number.isInteger(i) && i < input.units.length ? i : 0;
+}
+
+function calcInputHtml(i) {
+  const hint = i.hint ? `<span class="calc-hint">${escapeHtml(i.hint)}</span>` : "";
+  if (i.type === "num") {
+    const unit = i.units.length > 1
+      ? `<select class="calc-unit" data-unit="${i.key}">${i.units.map((u, n) => `<option value="${n}" ${n === calcValues[i.key + "__unit"] ? "selected" : ""}>${escapeHtml(u)}</option>`).join("")}</select>`
+      : i.units.length ? `<span class="calc-unit-label">${escapeHtml(i.units[0])}</span>` : "";
+    const v = calcValues[i.key];
+    return `<label class="calc-field"><span class="calc-label">${escapeHtml(i.label)}${i.optional ? "" : ""}</span>
+      <span class="calc-num-row"><input type="text" inputmode="decimal" class="calc-num" data-key="${i.key}" value="${v == null ? "" : escapeHtml(String(v))}" placeholder="${i.optional ? "optional" : ""}" autocomplete="off" />${unit}</span>${hint}</label>`;
+  }
+  if (i.type === "check") {
+    const pts = i.points ? `<span class="calc-pts">${i.points > 0 ? "+" : "−"}${Math.abs(i.points)}</span>` : "";
+    return `<label class="calc-check"><input type="checkbox" data-key="${i.key}" ${calcValues[i.key] ? "checked" : ""} />
+      <span class="calc-check-text">${escapeHtml(i.label)}${hint}</span>${pts}</label>`;
+  }
+  if (i.type === "choice") {
+    return `<div class="calc-field"><span class="calc-label">${escapeHtml(i.label)}</span>${hint}
+      <div class="calc-opts" data-choice="${i.key}">${i.options.map((o, n) =>
+        `<button type="button" class="calc-opt${calcValues[i.key] === n ? " is-on" : ""}" data-opt="${n}">${escapeHtml(o)}</button>`).join("")}</div></div>`;
+  }
+  return `<label class="calc-field"><span class="calc-label">${escapeHtml(i.label)}</span>
+    <input type="date" class="calc-date" data-key="${i.key}" value="${escapeHtml(calcValues[i.key] || "")}" />${hint}</label>`;
+}
+
+function openCalc(id) {
+  const c = calcCatalog.calculators.find((x) => x.id === id);
+  if (!c) return;
+  calcCurrent = c;
+  calcValues = {};
+  c.inputs.forEach((i) => {
+    if (i.type === "num") {
+      if (i.units.length > 1) calcValues[i.key + "__unit"] = calcUnitPref(i);
+      // A default is in the base unit: only shown when that unit is the one selected.
+      if (i.default != null && !calcValues[i.key + "__unit"]) calcValues[i.key] = i.default;
+    } else if (i.type === "choice" && i.default != null) calcValues[i.key] = i.default;
+  });
+  calcStore(CALC_RECENT_STORE, [id].concat(calcStored(CALC_RECENT_STORE, []).filter((x) => x !== id)).slice(0, 8));
+  const view = document.getElementById("calc-form-view");
+  view.innerHTML = `
+    <button class="link-btn" id="calc-back">${ic("chevron-left")} All calculators</button>
+    <h2 class="calc-title">${escapeHtml(c.name)}</h2>
+    <p class="muted calc-about">${escapeHtml(c.about)}</p>
+    <div id="calc-inputs">${c.inputs.map(calcInputHtml).join("")}</div>
+    <div id="calc-result" class="calc-result" aria-live="polite"></div>
+    <div class="calc-actions"><button class="btn secondary" id="calc-reset">${ic("rotate-cw")} Clear</button></div>
+    <p class="muted calc-ref">${ic("book")} ${escapeHtml(c.ref)}</p>
+    <p class="muted calc-disclaimer">For trained health professionals. It supports, and does not replace, clinical judgment: check the result before acting on it.</p>`;
+  document.getElementById("calc-list-view").hidden = true;
+  view.hidden = false;
+  view.scrollIntoView({ block: "start" });
+  calcRun();
+}
+
+function closeCalc() {
+  calcCurrent = null;
+  calcSeq++;
+  document.getElementById("calc-form-view").hidden = true;
+  document.getElementById("calc-list-view").hidden = false;
+  renderCalcList();
+}
+
+// What is still missing before the server can be asked.
+function calcMissing() {
+  return calcCurrent.inputs.filter((i) =>
+    (i.type === "num" && !i.optional && (calcValues[i.key] == null || String(calcValues[i.key]).trim() === ""))
+    || (i.type === "choice" && calcValues[i.key] == null)
+    || (i.type === "date" && !calcValues[i.key]));
+}
+
+function calcRun() {
+  clearTimeout(calcTimer);
+  const box = document.getElementById("calc-result");
+  if (!box || !calcCurrent) return;
+  const missing = calcMissing();
+  if (missing.length) {
+    calcSeq++;
+    const n = missing.length;
+    box.className = "calc-result is-empty";
+    box.innerHTML = `<p class="muted">${n === calcCurrent.inputs.length ? "Fill in the fields to see the result." : `${n} more ${n === 1 ? "field" : "fields"} to fill in: ${escapeHtml(missing[0].label)}${n > 1 ? "…" : ""}`}</p>`;
+    return;
+  }
+  calcTimer = setTimeout(calcSend, 250);
+}
+
+async function calcSend() {
+  const mine = ++calcSeq;
+  const calc = calcCurrent;
+  const box = document.getElementById("calc-result");
+  let out;
+  try {
+    out = await api(`/api/calculators/${calc.id}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ values: calcValues }),
+    });
+  } catch (e) {
+    if (mine !== calcSeq || calcCurrent !== calc) return;
+    box.className = "calc-result tone-warn";
+    box.innerHTML = `<p class="calc-error">${ic("triangle-alert")} ${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  if (mine !== calcSeq || calcCurrent !== calc) return;
+  box.className = `calc-result tone-${out.tone}`;
+  box.innerHTML =
+    out.results.map(([label, value, unit], n) =>
+      `<div class="calc-res-row${n === 0 ? " is-main" : ""}">${label ? `<span class="calc-res-label">${escapeHtml(label)}</span>` : `<span class="calc-res-label"></span>`}
+        <span class="calc-res-value"><strong>${escapeHtml(value)}</strong> ${escapeHtml(unit || "")}</span></div>`).join("") +
+    (out.interpretation ? `<p class="calc-interp">${escapeHtml(out.interpretation)}</p>` : "") +
+    (out.notes.length ? `<ul class="calc-notes">${out.notes.map((t) => `<li>${escapeHtml(t)}</li>`).join("")}</ul>` : "");
+}
+
+(function wireCalculators() {
+  document.getElementById("calc-search").addEventListener("input", renderCalcList);
+  document.getElementById("calc-list").addEventListener("click", (e) => {
+    const fav = e.target.closest("[data-fav]");
+    if (fav) { calcToggleFav(fav.dataset.fav); renderCalcList(); return; }
+    const row = e.target.closest("[data-calc]");
+    if (row) openCalc(row.dataset.calc);
+  });
+  const view = document.getElementById("calc-form-view");
+  view.addEventListener("click", (e) => {
+    if (e.target.closest("#calc-back")) return closeCalc();
+    if (e.target.closest("#calc-reset")) return openCalc(calcCurrent.id);
+    const opt = e.target.closest(".calc-opt");
+    if (opt) {
+      const group = opt.parentNode;
+      calcValues[group.dataset.choice] = parseInt(opt.dataset.opt, 10);
+      group.querySelectorAll(".calc-opt").forEach((b) => b.classList.toggle("is-on", b === opt));
+      calcRun();
+    }
+  });
+  view.addEventListener("input", (e) => {
+    const t = e.target;
+    if (t.matches(".calc-num")) calcValues[t.dataset.key] = t.value.trim();
+    else if (t.matches(".calc-date")) calcValues[t.dataset.key] = t.value;
+    else return;
+    calcRun();
+  });
+  view.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.matches(".calc-unit")) {
+      const input = calcCurrent.inputs.find((i) => i.key === t.dataset.unit);
+      calcValues[t.dataset.unit + "__unit"] = parseInt(t.value, 10);
+      const prefs = calcStored(CALC_UNIT_STORE, {});
+      prefs[input.units.join("|")] = parseInt(t.value, 10);
+      calcStore(CALC_UNIT_STORE, prefs);
+    } else if (t.matches('input[type="checkbox"]')) calcValues[t.dataset.key] = t.checked;
+    else return;
+    calcRun();
+  });
+})();
+
+
+// =====================================================================
+// Patient case practice (beta): the AI plays a patient built from one
+// chapter (case_practice.py). The diagnosis stays on the server until the
+// student commits to one.
+// =====================================================================
+
+let caseLevel = "student";
+let caseOpen = null;      // the case on screen (public view)
+let caseBusy = false;
+
+async function handleCaseMenu() {
+  const chapters = currentBook.chapters || [];
+  if (!chapters.length) {
+    panel(`<p>${noChaptersText("practise a patient case")}</p>`);
+    return;
+  }
+  caseOpen = null;
+  caseLevel = "student";
+  panel(`
+    <p class="case-intro"><span class="beta-badge">BETA</span> Meet a patient built from a chapter of this book. Take the history,
+      examine, order tests, then give your diagnosis and plan and get feedback against the book.</p>
+    <p><strong>Chapter:</strong></p>
+    <select id="case-chapter" class="ask-select">${chapters.map((c, i) => `<option value="${i}">${escapeHtml(c.title)}</option>`).join("")}</select>
+    <p><strong>Level:</strong></p>
+    <div class="diff-row">
+      <button class="diff-btn selected" data-level="student">Student: typical presentation</button>
+      <button class="diff-btn" data-level="resident">Resident: with distractors</button>
+    </div>
+    <div style="margin-top:12px;"><button class="btn" id="case-start">${ic("stethoscope")} Meet the patient</button></div>
+    <p class="muted">Uses one quiz from your daily allowance. Works best on clinical chapters.</p>
+    <div id="case-result"></div>
+    <div id="case-list"></div>
+  `);
+  document.querySelectorAll("#book-panel [data-level]").forEach((b) => b.addEventListener("click", () => {
+    caseLevel = b.dataset.level;
+    document.querySelectorAll("#book-panel [data-level]").forEach((x) => x.classList.toggle("selected", x === b));
+  }));
+  document.getElementById("case-start").addEventListener("click", startCase);
+  resumeBookJob("case");
+  loadCaseList();
+}
+
+async function loadCaseList() {
+  const book = currentBook;
+  const myPanel = panelSeq;
+  let data;
+  try {
+    data = await api(`/api/books/${book.book_id}/cases`);
+  } catch (_) {
+    return;
+  }
+  const box = document.getElementById("case-list");
+  if (currentBook !== book || panelSeq !== myPanel || !box) return;
+  if (!data.cases.length) { box.innerHTML = ""; return; }
+  box.innerHTML = `<p><strong>Your cases:</strong></p>` + data.cases.map((c) => `
+    <div class="check-row case-row" data-case="${c.id}">
+      <span class="check-title"><strong>${escapeHtml(c.patient.name)}, ${escapeHtml(c.patient.age)}</strong>
+        <br><span class="muted">${escapeHtml(c.chapter_title)} · ${c.finished
+          ? `${escapeHtml(c.diagnosis || "")}${c.score != null ? ` · ${c.score}/100` : ""}`
+          : `in progress, ${c.turns} ${c.turns === 1 ? "turn" : "turns"}`}</span></span>
+      <button class="mini-btn" data-open>${c.finished ? "Review" : "Continue"}</button>
+      <button class="mini-btn" data-del title="Delete this case">${ic("trash-2")}</button>
+    </div>`).join("");
+  box.onclick = async (e) => {
+    const row = e.target.closest("[data-case]");
+    if (!row) return;
+    if (e.target.closest("[data-del]")) {
+      if (!(await askConfirm("Delete this case?"))) return;
+      try { await api(`/api/cases/${row.dataset.case}`, { method: "DELETE" }); } catch (err) { return alertMsg(err.message); }
+      loadCaseList();
+    } else if (e.target.closest("[data-open]")) {
+      openCase(row.dataset.case);
+    }
+  };
+}
+
+async function startCase() {
+  const result = document.getElementById("case-result");
+  result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Preparing your patient…</p>`;
+  try {
+    await api(`/api/books/${currentBook.book_id}/case`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chapter_index: parseInt(document.getElementById("case-chapter").value, 10), level: caseLevel }),
+    });
+  } catch (e) {
+    result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  followCaseJob();
+}
+
+function followCaseJob() {
+  const result = document.getElementById("case-result");
+  if (result && !result.querySelector(".spinner-line")) {
+    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Preparing your patient…</p>`;
+  }
+  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: the case will be waiting in “Your cases”.</p>`);
+  pollJob(currentBook.book_id, "case", {
+    onDone: (c) => renderCase(c),
+    onError: (msg) => {
+      const r = document.getElementById("case-result");
+      if (r) r.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
+    },
+  });
+}
+
+async function openCase(caseId) {
+  const book = currentBook;
+  const myPanel = panelSeq;
+  let c;
+  try {
+    c = await api(`/api/cases/${caseId}`);
+  } catch (e) {
+    alertMsg(e.message);
+    return;
+  }
+  if (currentBook !== book || panelSeq !== myPanel) return;
+  renderCase(c);
+}
+
+function caseMsgHtml(m) {
+  const who = m.role === "student" ? "You" : m.role === "patient" ? (caseOpen.patient.name || "Patient") : "Finding";
+  return `<div class="case-msg case-${m.role}"><span class="case-who">${escapeHtml(who)}</span><div dir="auto">${escapeHtml(m.text)}</div></div>`;
+}
+
+function renderCase(c) {
+  caseOpen = c;
+  caseBusy = false;
+  const head = `
+    <button class="link-btn" id="case-back">${ic("chevron-left")} Cases</button>
+    <div class="case-card">
+      <div class="case-avatar">${ic("user")}</div>
+      <div><strong>${escapeHtml(c.patient.name)}</strong>, ${escapeHtml(c.patient.age)}, ${escapeHtml(c.patient.sex)}
+        <br><span class="muted">${escapeHtml(c.setting)}</span></div>
+    </div>`;
+  const thread = `<div id="case-thread" class="case-thread">
+      <div class="case-msg case-patient"><span class="case-who">${escapeHtml(c.patient.name)}</span><div dir="auto">${escapeHtml(c.opening)}</div></div>
+      ${c.messages.map(caseMsgHtml).join("")}
+    </div>`;
+  if (c.finished) {
+    panel(head + thread + caseFeedbackHtml(c));
+    document.getElementById("case-read").addEventListener("click", () => openReader(c.start_page));
+    document.getElementById("case-new").addEventListener("click", handleCaseMenu);
+  } else {
+    panel(head + thread + `
+      <div class="case-chips">
+        <button class="chip-btn" data-say="What are the vital signs?">Vital signs</button>
+        <button class="chip-btn" data-say="I perform a general physical examination.">Examine</button>
+        <button class="chip-btn" data-fill="I examine the ">Examine a system…</button>
+        <button class="chip-btn" data-fill="I order ">Order a test…</button>
+      </div>
+      <div class="drug-input-row case-input-row">
+        <textarea id="case-input" class="drug-input" rows="1" maxlength="600" placeholder="Ask the patient, examine, or order a test"></textarea>
+        <button class="btn" id="case-send" title="Send">${ic("send")}</button>
+      </div>
+      <p class="muted" id="case-turns"></p>
+      <button class="btn" id="case-diagnose">${ic("circle-check")} Give my diagnosis</button>
+      <div id="case-answer" hidden>
+        <p><strong>Your diagnosis:</strong></p>
+        <input id="case-dx" class="drug-input case-wide" maxlength="400" placeholder="e.g. Acute pancreatitis" />
+        <p><strong>Your management plan:</strong></p>
+        <textarea id="case-plan" class="drug-input case-wide" rows="4" maxlength="1500" placeholder="Immediate treatment, further tests, follow-up"></textarea>
+        <div><button class="btn" id="case-submit">Submit and see feedback</button>
+          <button class="btn secondary" id="case-cancel">Keep asking</button></div>
+      </div>
+      <div id="case-result"></div>`);
+    caseTurnsLeft(c.turns_left);
+    const input = document.getElementById("case-input");
+    document.getElementById("case-send").addEventListener("click", () => sendCaseMessage(input.value));
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendCaseMessage(input.value); }
+    });
+    document.querySelectorAll("#book-panel .chip-btn").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.say) return sendCaseMessage(b.dataset.say);
+      input.value = b.dataset.fill;
+      input.focus();
+    }));
+    document.getElementById("case-diagnose").addEventListener("click", () => {
+      document.getElementById("case-answer").hidden = false;
+      document.getElementById("case-diagnose").hidden = true;
+      document.getElementById("case-dx").focus();
+    });
+    document.getElementById("case-cancel").addEventListener("click", () => {
+      document.getElementById("case-answer").hidden = true;
+      document.getElementById("case-diagnose").hidden = false;
+    });
+    document.getElementById("case-submit").addEventListener("click", submitCase);
+  }
+  document.getElementById("case-back").addEventListener("click", handleCaseMenu);
+  const t = document.getElementById("case-thread");
+  if (!c.finished && t.lastElementChild) t.lastElementChild.scrollIntoView({ block: "nearest" });
+}
+
+function caseTurnsLeft(n) {
+  const el = document.getElementById("case-turns");
+  if (!el) return;
+  el.textContent = n > 5 ? "" : n > 0 ? `${n} ${n === 1 ? "turn" : "turns"} left in this case.` : "No turns left: give your diagnosis.";
+  const out = n <= 0;
+  ["case-input", "case-send"].forEach((id) => { document.getElementById(id).disabled = out; });
+  document.querySelectorAll("#book-panel .chip-btn").forEach((b) => { b.disabled = out; });
+}
+
+async function sendCaseMessage(text) {
+  text = (text || "").trim();
+  if (!text || caseBusy || !caseOpen) return;
+  const c = caseOpen;
+  const thread = document.getElementById("case-thread");
+  const input = document.getElementById("case-input");
+  caseBusy = true;
+  input.value = "";
+  thread.insertAdjacentHTML("beforeend", caseMsgHtml({ role: "student", text }) +
+    `<div class="case-msg case-patient case-typing" id="case-typing"><span class="case-who">…</span></div>`);
+  thread.lastElementChild.scrollIntoView({ block: "nearest" });
+  let out;
+  try {
+    out = await api(`/api/cases/${c.id}/message`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+  } catch (e) {
+    caseBusy = false;
+    if (caseOpen !== c || !document.getElementById("case-typing")) return;
+    document.getElementById("case-typing").remove();
+    thread.lastElementChild.remove();  // the message that wasn't answered
+    input.value = text;
+    alertMsg(e.message);
+    return;
+  }
+  caseBusy = false;
+  if (caseOpen !== c || !document.getElementById("case-typing")) return;
+  c.messages.push({ role: "student", text }, out.message);
+  document.getElementById("case-typing").outerHTML = caseMsgHtml(out.message);
+  thread.lastElementChild.scrollIntoView({ block: "nearest" });
+  caseTurnsLeft(out.turns_left);
+}
+
+async function submitCase() {
+  if (caseBusy || !caseOpen) return;
+  const c = caseOpen;
+  const diagnosis = document.getElementById("case-dx").value.trim();
+  const plan = document.getElementById("case-plan").value.trim();
+  if (!diagnosis && !(await askConfirm("Finish without a diagnosis? The answer will be shown."))) return;
+  const result = document.getElementById("case-result");
+  caseBusy = true;
+  document.getElementById("case-submit").disabled = true;
+  result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Reviewing your consultation…</p>`;
+  let done;
+  try {
+    done = await api(`/api/cases/${c.id}/finish`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ diagnosis, plan }),
+    });
+  } catch (e) {
+    caseBusy = false;
+    if (caseOpen !== c || !document.getElementById("case-submit")) return;
+    document.getElementById("case-submit").disabled = false;
+    result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;
+    return;
+  }
+  caseBusy = false;
+  if (caseOpen !== c || !document.getElementById("case-submit")) return;
+  renderCase(done);
+  const fb = document.getElementById("case-feedback");
+  if (fb) fb.scrollIntoView({ block: "start" });
+}
+
+function caseFeedbackHtml(c) {
+  const f = c.feedback;
+  const verdict = { correct: ["Correct diagnosis", "ok"], partly: ["Partly correct", "warn"], incorrect: ["Not the diagnosis", "bad"] }[f.verdict];
+  const list = (title, items) => items && items.length
+    ? `<p><strong>${title}</strong></p><ul class="case-list">${items.map((t) => `<li dir="auto">${escapeHtml(t)}</li>`).join("")}</ul>` : "";
+  return `
+    <div id="case-feedback" class="calc-result tone-${verdict[1]} case-feedback">
+      <div class="calc-res-row is-main"><span class="calc-res-label">${verdict[0]}</span>
+        ${f.score != null ? `<span class="calc-res-value"><strong>${f.score}</strong> / 100</span>` : ""}</div>
+      <p><strong>Diagnosis:</strong> <span dir="auto">${escapeHtml(f.true_diagnosis)}</span></p>
+      ${c.answer && c.answer.diagnosis ? `<p class="muted">You said: <span dir="auto">${escapeHtml(c.answer.diagnosis)}</span></p>` : ""}
+      ${f.diagnosis_comment ? `<p dir="auto">${escapeHtml(f.diagnosis_comment)}</p>` : ""}
+      ${list("What you did well", f.did_well)}
+      ${list("What was missed", f.missed)}
+      ${f.plan_comment ? `<p><strong>Your plan</strong></p><p dir="auto">${escapeHtml(f.plan_comment)}</p>` : ""}
+      <p><strong>Management in the book</strong></p><div dir="auto">${richText(f.management)}</div>
+      ${list("Differentials", f.differentials)}
+      ${list("Learning points", f.teaching_points)}
+    </div>
+    <div style="margin-top:12px;">
+      <button class="btn" id="case-read">${ic("book-open")} Read the chapter (p. ${c.start_page})</button>
+      <button class="btn secondary" id="case-new">${ic("plus")} New case</button>
+    </div>
+    <p class="muted">Written by AI from “${escapeHtml(c.chapter_title)}”. Check anything important against the book.</p>`;
 }

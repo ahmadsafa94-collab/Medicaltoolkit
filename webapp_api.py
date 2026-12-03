@@ -29,6 +29,8 @@ holding one HTTP request open for however long a multi-minute job takes.
 
 import book_check
 import book_dupes
+import calculators
+import case_practice
 import book_store
 import cost_ledger
 import asyncio
@@ -460,6 +462,7 @@ def _delete_user_book_data(user_id: int, book_id: str) -> None:
     """Everything of this user's that hangs off the book -- notes and flashcards too, which used to stay behind."""
     library.delete_qa_sessions_for_book(user_id, book_id)
     library.delete_quiz_attempts_for_book(user_id, book_id)
+    case_practice.delete_for_book(user_id, book_id)
     notes.delete_notes_for_book(user_id, book_id)
     reader_tools.delete_highlights_for_book(user_id, book_id)
     flashcards.delete_deck(user_id, book_id)
@@ -673,7 +676,7 @@ async def get_job_status(request: Request):
 
 
 # The work a user can leave and come back to (not indexing, which has its own badges).
-_USER_JOB_PREFIXES = ("summary:", "quiz", "flashcards", "chapters", "send_chapters")
+_USER_JOB_PREFIXES = ("summary:", "quiz", "flashcards", "chapters", "send_chapters", "case")
 
 
 async def list_user_jobs(request: Request):
@@ -1225,6 +1228,130 @@ async def create_quiz(request: Request):
 
     started = start_metered_job(book_id, "quiz", job(), user["id"], "quizzes")
     return JSONResponse({"started": started})
+
+
+# ---------------------------------------------------------------------------
+# Clinical case practice (beta) -- case_practice.py
+# ---------------------------------------------------------------------------
+
+CASE_AI_TIMEOUT_SECONDS = 120
+
+
+async def create_case(request: Request):
+    """Builds a patient case from one chapter (a job: it takes 10-30 s). Costs one quiz from the allowance."""
+    user = require_user(request)
+    book_id = request.path_params["book_id"]
+    book = _book_or_404(user["id"], book_id)
+    chapters = book.get("chapters") or []
+    if not chapters:
+        raise ApiError(status_code=409, detail="Divide this book into chapters first.")
+    body = await _json_body(request)
+    index = _valid_chapter_indices([body.get("chapter_index")], chapters)[0]
+    level = body.get("level")
+    if level not in case_practice.LEVELS:
+        raise ApiError(status_code=400, detail="Pick a level.")
+
+    async def job():
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(
+                    case_practice.create, user["id"], book_id, book["title"], book["pdf_path"], chapters[index], level,
+                    subscriptions.get_language(user["id"]),
+                ),
+                timeout=CASE_AI_TIMEOUT_SECONDS,
+            )
+        except case_practice.CaseError as e:
+            raise RuntimeError(str(e))
+
+    started = start_metered_job(book_id, "case", job(), user["id"], "quizzes")
+    return JSONResponse({"started": started})
+
+
+async def list_cases(request: Request):
+    user = require_user(request)
+    book_id = request.path_params["book_id"]
+    _book_or_404(user["id"], book_id)
+    return JSONResponse({"cases": case_practice.list_cases(user["id"], book_id), "max_turns": case_practice.MAX_TURNS})
+
+
+def _case_or_404(user_id: int, case_id: str) -> dict:
+    case = case_practice.load(user_id, case_id)
+    if case is None:
+        raise ApiError(status_code=404, detail="This case is no longer available.")
+    return case
+
+
+_case_busy: set = set()  # (user, case) with an AI call in flight: one turn at a time
+
+
+async def _case_call(user_id: int, case_id: str, fn, *args):
+    key = (user_id, case_id)
+    if key in _case_busy:
+        raise ApiError(status_code=409, detail="Still answering your last message.")
+    _case_busy.add(key)
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(fn, user_id, *args), timeout=CASE_AI_TIMEOUT_SECONDS)
+    except case_practice.CaseError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    except asyncio.TimeoutError:
+        raise ApiError(status_code=504, detail="The AI took too long. Please try again.")
+    finally:
+        _case_busy.discard(key)
+
+
+async def get_case(request: Request):
+    user = require_user(request)
+    return JSONResponse(case_practice.public(_case_or_404(user["id"], request.path_params["case_id"])))
+
+
+async def case_message(request: Request):
+    user = require_user(request)
+    case = _case_or_404(user["id"], request.path_params["case_id"])
+    body = await _json_body(request)
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise ApiError(status_code=400, detail="Type a question, an examination or a test.")
+    return JSONResponse(await _case_call(user["id"], case["id"], case_practice.reply, case, text))
+
+
+async def case_finish(request: Request):
+    user = require_user(request)
+    case = _case_or_404(user["id"], request.path_params["case_id"])
+    body = await _json_body(request)
+    diagnosis, plan = body.get("diagnosis") or "", body.get("plan") or ""
+    if not isinstance(diagnosis, str) or not isinstance(plan, str):
+        raise ApiError(status_code=400, detail="Invalid answer.")
+    return JSONResponse(await _case_call(user["id"], case["id"], case_practice.assess, case, diagnosis, plan))
+
+
+async def delete_case(request: Request):
+    user = require_user(request)
+    case = _case_or_404(user["id"], request.path_params["case_id"])
+    try:
+        os.remove(case_practice._path(user["id"], case["id"]))
+    except OSError:
+        pass
+    return JSONResponse({"ok": True})
+
+
+# ---------------------------------------------------------------------------
+# Clinical calculators -- calculators.py. Pure arithmetic: free, no allowance.
+# ---------------------------------------------------------------------------
+
+async def calc_catalog(request: Request):
+    require_user(request)
+    return JSONResponse({"categories": calculators.CATEGORIES, "calculators": calculators.catalog()})
+
+
+async def calc_compute(request: Request):
+    require_user(request)
+    body = await _json_body(request)
+    try:
+        return JSONResponse(calculators.compute(request.path_params["calc_id"], body.get("values")))
+    except KeyError:
+        raise ApiError(status_code=404, detail="Unknown calculator.")
+    except calculators.CalcError as e:
+        raise ApiError(status_code=400, detail=str(e))
 
 
 async def save_quiz_attempt_endpoint(request: Request):
@@ -3684,6 +3811,14 @@ routes = [
     Route("/api/books/{book_id}/ask/export", _full_only(export_answer_pdf, "Exporting"), methods=["POST"]),
     Route("/api/books/{book_id}/qa/sessions", list_qa_sessions_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/qa/sessions/{session_id}", get_qa_session_endpoint, methods=["GET"]),
+    Route("/api/books/{book_id}/case", create_case, methods=["POST"]),
+    Route("/api/books/{book_id}/cases", list_cases, methods=["GET"]),
+    Route("/api/cases/{case_id}", get_case, methods=["GET"]),
+    Route("/api/cases/{case_id}", delete_case, methods=["DELETE"]),
+    Route("/api/cases/{case_id}/message", case_message, methods=["POST"]),
+    Route("/api/cases/{case_id}/finish", case_finish, methods=["POST"]),
+    Route("/api/calculators", calc_catalog, methods=["GET"]),
+    Route("/api/calculators/{calc_id}", calc_compute, methods=["POST"]),
     Route("/api/books/{book_id}/quiz", create_quiz, methods=["POST"]),
     Route("/api/books/{book_id}/quiz/attempts", save_quiz_attempt_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/quiz/attempts", list_quiz_attempts_endpoint, methods=["GET"]),
