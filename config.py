@@ -72,6 +72,11 @@ CLAUDE_MODEL = "claude-sonnet-5"
 # main model here made the bot noticeably slower in other languages for
 # no gain in quality on a handful of button captions.
 TRANSLATION_MODEL = "claude-haiku-4-5-20251001"
+# Small fixed jobs where a trial (Dec 2026) found Claude Haiku 5.5 equal to the
+# main model: a question rewritten into English for book search, the
+# medical-book check on upload, and search-box queries for websites. Drug-name
+# matching and interface translations were NOT equal and stay where they are.
+SMALL_JOB_MODEL = os.environ.get("SMALL_JOB_MODEL", "claude-haiku-5-5")
 
 # Embedding model for "Ask my book" semantic search. voyage-context-4
 # embeds each passage together with the text around it (pdf_qa sends a book

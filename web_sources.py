@@ -1237,14 +1237,14 @@ async def search_terms(question: str, model: str | None = None) -> str:
     included) does badly with a whole sentence. Falls back to the question.
     """
     import pdf_qa  # lazy: pdf_qa is heavy and only needed here
-    from config import TRANSLATION_MODEL
+    from config import SMALL_JOB_MODEL
 
     try:
         response = await asyncio.to_thread(
             pdf_qa.claude_client.messages.create,
-            model=model or TRANSLATION_MODEL,
+            model=model or SMALL_JOB_MODEL,
+            thinking={"type": "disabled"},
             max_tokens=60,
-            **({"thinking": {"type": "disabled"}} if model else {}),
             system=(
                 "Turn the user's question into a short search query for a medical website's search box: "
                 "2 to 6 key terms in English, the standard medical terms, no question words, no quotes, "

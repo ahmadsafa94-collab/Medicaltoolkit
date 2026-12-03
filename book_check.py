@@ -31,7 +31,7 @@ import uuid
 
 import book_store
 import cost_ledger
-from config import CLAUDE_MODEL, STORAGE_DIR
+from config import SMALL_JOB_MODEL, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -129,7 +129,7 @@ def judge_sample(sample: str, pages: int, filename: str = "", title: str = "", m
     content = f"File name: {filename}\nTitle given: {title}\nPages: {pages}\n\nPAGE TEXT SAMPLE:\n{sample}"
     try:
         response = client.messages.create(
-            model=model or CLAUDE_MODEL,
+            model=model or SMALL_JOB_MODEL,
             thinking={"type": "disabled"},
             max_tokens=400,
             system=_SYSTEM,
