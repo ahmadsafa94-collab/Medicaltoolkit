@@ -23,8 +23,7 @@ import time
 import uuid
 
 import cost_ledger
-import subscriptions
-from config import STORAGE_DIR
+from config import CLAUDE_MODEL, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -242,7 +241,7 @@ def explain(book_title: str, page: int | None, passage: str, context: str, langu
         + (f"SURROUNDING PAGE TEXT (for context):\n{context}\n" if context else "")
     )
     response = client.messages.create(
-        model=subscriptions.answer_model(),
+        model=CLAUDE_MODEL,
         thinking={"type": "disabled"},
         max_tokens=900,
         system=system,

@@ -9,10 +9,13 @@ grant, or an older purchase) has
 their premium_tier. Anyone else is a guest (the FREE_* limits). Anything
 made before tiers existed is on config.DEFAULT_TIER.
 
-Limits are per UTC day, except "books" (uploads / chapter divisions), which
-is per calendar month. On top of the visible caps, each tier has a hidden
-monthly AI budget: past it, answers come from a cheaper model
-(answer_model) until the month ends.
+Paid plans use monthly CREDITS (1 credit = config.CREDIT_USD of real AI
+cost, read from cost_ledger): config.TIERS[tier]["monthly_credits"] every
+credit month, which starts on the day of the month the plan started.
+Extra credits from a pack (add_extra_credits) are used after the monthly
+ones and don't reset. At 0 left, every metered AI action is refused
+(CreditsExhausted) until the next credit month -- see credit_status().
+Guests keep the small per-day caps in FREE_LIMITS (and "books" per month).
 
 Storage layout (small per-purpose JSON files, same pattern as library.py):
   STORAGE_DIR/{user_id}/subscription.json   -- one user's plan/usage
@@ -32,6 +35,7 @@ Design notes:
     back to "free" the next time anything checks their status.
 """
 
+import calendar
 import json
 import language
 import logging
@@ -43,8 +47,8 @@ import time
 from config import (
     STORAGE_DIR,
     ADMIN_USER_IDS,
-    CLAUDE_MODEL,
-    BUDGET_FALLBACK_MODEL,
+    CREDIT_ESTIMATES,
+    CREDIT_USD,
     DEFAULT_TIER,
     SALES_BOT_USERNAME,
     TIER_ORDER,
@@ -158,6 +162,26 @@ class FeatureNotInPlan(Exception):
         else:
             msg = f"{what} isn't part of the {tier_label(tier)} plan: it comes with {included} -- {_upgrade_hint(tier)}."
         super().__init__(msg)
+
+
+def _date_text(ts: float) -> str:
+    t = time.gmtime(ts)
+    return f"{calendar.month_abbr[t.tm_mon]} {t.tm_mday}"
+
+
+class CreditsExhausted(QuotaExceeded):
+    """A paid plan's credits for this credit month (and any extra credits) are used up: AI pauses until the refill."""
+
+    def __init__(self, tier: str, resets_at: float):
+        self.feature = "credits"
+        self.tier = tier
+        self.resets_at = resets_at
+        Exception.__init__(
+            self,
+            f"You've used all the credits in your {tier_label(tier)} plan for this month. They refill on "
+            f"{_date_text(resets_at)}. To keep going now, buy an extra credit pack or a bigger plan in {SALES_BOT}. "
+            "Calculators, dose lookup and your books still work in the meantime.",
+        )
 
 
 class ShelfLimitReached(Exception):
@@ -299,31 +323,37 @@ def clean_tier(tier) -> str:
     return tier if tier in TIERS else DEFAULT_TIER
 
 
-def tier_of(user_id: int) -> str | None:
+def _plan(user_id: int) -> tuple[str | None, tuple | None]:
     """
-    "admin", a tier from config.TIERS, or None for a guest. Every quota,
-    shelf and feature check funnels through here.
+    (tier, owner) for this user. tier: "admin", a tier from config.TIERS, or
+    None for a guest. owner: whose credits this user spends --
+    ("account", username) or ("sub", telegram_id) -- or None (admin, guest).
 
     A username/password account linked to this Telegram account (logged in
-    in the mini app) gives its tier: one the admin made until its end date;
-    one its owner registered after an older in-bot purchase while the payer's Premium lasts
-    (which may be a different Telegram account than the one logged in now).
-    Otherwise this account's own Premium days, if any.
+    in the mini app) gives its tier and its credits: one the admin made
+    until its end date; one its owner registered after an older in-bot
+    purchase while the payer's Premium lasts. Otherwise this Telegram
+    account's own Premium days, if any.
     """
     if is_admin(user_id):
-        return "admin"
+        return "admin", None
     import accounts  # lazy: keeps the import graph flat
     acct = accounts.linked_account(user_id)
     if acct:
         if acct["access"] == "full":
             if not acct.get("expires_at") or acct["expires_at"] > time.time():
-                return clean_tier(acct.get("tier"))
+                return clean_tier(acct.get("tier")), ("account", acct["username"])
         payer = acct.get("paid_by")
-        if payer and int(payer) != int(user_id) and _own_premium(int(payer)):
-            return clean_tier(_load(int(payer)).get("premium_tier"))
+        if payer and _own_premium(int(payer)):
+            return clean_tier(_load(int(payer)).get("premium_tier")), ("account", acct["username"])
     if _own_premium(user_id):
-        return clean_tier(_load(user_id).get("premium_tier"))
-    return None
+        return clean_tier(_load(user_id).get("premium_tier")), ("sub", int(user_id))
+    return None, None
+
+
+def tier_of(user_id: int) -> str | None:
+    """"admin", a tier from config.TIERS, or None for a guest. Every quota, shelf and feature check funnels through here."""
+    return _plan(user_id)[0]
 
 
 def is_premium(user_id: int) -> bool:
@@ -345,39 +375,180 @@ def require_feature(user_id: int, feature: str) -> None:
         raise FeatureNotInPlan(feature, tier_of(user_id))
 
 
-def _spend_ids(user_id: int) -> list[int]:
-    """Every user id whose AI spend counts toward this user's budget: the whole account (Telegram + website)."""
+# ---------------------------------------------------------------------------
+# Credits
+# ---------------------------------------------------------------------------
+# State kept on the owner's record (the account in accounts.json, or the
+# Telegram user's subscription.json):
+#   extra_credits         credits from packs not yet used (never reset)
+#   credits_cycle_start   the credit month last settled: when a new one
+#                         begins, whatever the old one used past its
+#                         monthly credits is taken from extra_credits.
+
+def _day_in_month(year: int, month: int, day: int) -> float:
+    last = calendar.monthrange(year, month)[1]
+    return float(calendar.timegm((year, month, min(day, last), 0, 0, 0)))
+
+
+def credit_month(anchor_ts: float, now: float | None = None) -> tuple[float, float]:
+    """
+    (start, end) of the credit month containing `now`: months begin at
+    00:00 UTC on the anchor's day of the month (the last day, in a month
+    too short for it -- a plan from Jan 31 refills on Feb 28).
+    """
+    now = time.time() if now is None else now
+    day = time.gmtime(anchor_ts).tm_mday
+    t = time.gmtime(now)
+    y, m = t.tm_year, t.tm_mon
+    start = _day_in_month(y, m, day)
+    if start > now:
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+        start = _day_in_month(y, m, day)
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    return start, _day_in_month(ny, nm, day)
+
+
+def _owner_record(owner: tuple) -> dict:
     import accounts
-    username = accounts.username_for(user_id)
-    ids = accounts.account_user_ids(username) if username else []
-    return list({int(user_id), *ids})
+    kind, key = owner
+    if kind == "account":
+        return accounts.account(key) or {}
+    return _load(key)
 
 
-def budget_status(user_id: int) -> dict:
-    """{budget_usd (None = no budget), spent_usd, over} for this calendar month."""
+def _owner_update(owner: tuple, fields: dict) -> None:
+    import accounts
+    kind, key = owner
+    if kind == "account":
+        accounts.update_fields(key, fields)
+    else:
+        sub = _load(key)
+        sub.update(fields)
+        _save(key, sub)
+
+
+def _owner_ids(owner: tuple) -> list[int]:
+    import accounts
+    kind, key = owner
+    if kind == "account":
+        return accounts.account_user_ids(key)
+    return [int(key)]
+
+
+def _owner_anchor(owner: tuple, rec: dict) -> float:
+    """When the plan started: its credit months begin on this day of each month."""
+    if owner[0] == "account":
+        return rec.get("access_start") or rec.get("created") or time.time()
+    return rec.get("premium_since") or rec.get("created_at") or time.time()
+
+
+def _status_for(tier: str, owner: tuple) -> dict:
+    """Settle any credit months that ended, then this month's numbers. Caller holds _usage_lock."""
     import cost_ledger
-    tier = tier_of(user_id)
-    budget = TIERS[tier].get("monthly_budget_usd") if tier in TIERS else None
-    spent = cost_ledger.month_spend(_spend_ids(user_id))
-    return {"budget_usd": budget, "spent_usd": spent, "over": budget is not None and spent >= budget}
+    rec = _owner_record(owner)
+    ids = _owner_ids(owner)
+    monthly = int(TIERS[tier]["monthly_credits"])
+    anchor = _owner_anchor(owner, rec)
+    start, end = credit_month(anchor)
+    extra = float(rec.get("extra_credits") or 0.0)
+    settled = rec.get("credits_cycle_start")
+    if settled is None or settled > start:
+        _owner_update(owner, {"credits_cycle_start": start})
+    elif settled < start:
+        # Credit months that ended since the last look: what each used past
+        # its monthly credits came out of the extra credits.
+        c_start, guard = settled, 0
+        while c_start < start and guard < 36:
+            c_end = credit_month(anchor, c_start)[1]
+            over = cost_ledger.spend_between(ids, c_start, c_end) / CREDIT_USD - monthly
+            if over > 0:
+                extra = max(0.0, extra - over)
+            c_start, guard = c_end, guard + 1
+        _owner_update(owner, {"credits_cycle_start": start, "extra_credits": round(extra, 2)})
+    used = cost_ledger.spend_between(ids, start) / CREDIT_USD
+    total = monthly + extra
+    remaining = max(0.0, total - used)
+    return {
+        "tier": tier,
+        "monthly": monthly,
+        "extra": round(extra, 1),
+        "total": round(total, 1),
+        "used": round(used, 1),
+        "remaining": round(remaining, 1),
+        "percent": 100 if total <= 0 else min(100, round(used / total * 100)),
+        "starts_at": start,
+        "resets_at": end,
+        "questions_left": int(remaining // CREDIT_ESTIMATES["question"]),
+        "summaries_left": int(remaining // CREDIT_ESTIMATES["summary"]),
+    }
 
 
-def answer_model() -> str:
+def credit_status(user_id: int) -> dict | None:
     """
-    The Claude model for an answer made for the current user
-    (cost_ledger.current_user): the main model, or BUDGET_FALLBACK_MODEL
-    once their tier's monthly budget is used up. Never raises -- a failed
-    check just answers with the main model.
+    This user's credits this credit month: {tier, monthly, extra, total,
+    used, remaining, percent, starts_at, resets_at, questions_left,
+    summaries_left}. {"unlimited": True} for the admin; None for a guest
+    (guests have the daily FREE_LIMITS instead).
     """
-    import cost_ledger
-    uid = cost_ledger.current_user.get()
-    if uid is None:
-        return CLAUDE_MODEL
-    try:
-        return BUDGET_FALLBACK_MODEL if budget_status(int(uid))["over"] else CLAUDE_MODEL
-    except Exception:
-        logger.exception("Budget check failed for user %s (answering with the main model)", uid)
-        return CLAUDE_MODEL
+    tier, owner = _plan(user_id)
+    if tier == "admin":
+        return {"unlimited": True}
+    if owner is None:
+        return None
+    with _usage_lock:
+        return _status_for(tier, owner)
+
+
+def account_credit_status(username: str) -> dict | None:
+    """The same numbers for an account, by username (the admin's Users tab), whether or not anyone is logged in to it."""
+    import accounts
+    a = accounts.account(username)
+    if not a:
+        return None
+    if (a.get("access") or "full") == "paid" and a.get("paid_by"):
+        tier = clean_tier(_load(int(a["paid_by"])).get("premium_tier"))
+    else:
+        tier = clean_tier(a.get("tier"))
+    with _usage_lock:
+        return _status_for(tier, ("account", str(username).strip().lower()))
+
+
+def credit_bar_text(status: dict) -> list[str]:
+    """Lines for the bots: a 10-block bar, credits left, and the refill date."""
+    pct = status["percent"]
+    filled = min(10, round(pct / 10))
+    bar = "▓" * filled + "░" * (10 - filled)
+    lines = [f"Credits: {bar} {pct}% used",
+             f"  {status['remaining']:g} of {status['total']:g} left"
+             + (f" (incl. {status['extra']:g} extra)" if status["extra"] else "")
+             + f" -- about {status['questions_left']} questions",
+             f"  Refills to {status['monthly']} on {_date_text(status['resets_at'])}"]
+    if status["remaining"] <= 0:
+        lines.append("  AI is paused until then -- or buy extra credits from the sales bot.")
+    return lines
+
+
+def add_extra_credits(credits: float, user_id: int | None = None, username: str | None = None) -> float:
+    """
+    Add (or, negative, take back) extra credits -- a pack bought in the sales
+    bot -- on an account (`username`) or a Telegram user's own Premium
+    (`user_id`). They're used after the monthly credits and don't reset.
+    Returns the new extra balance.
+    """
+    owner = ("account", str(username).strip().lower()) if username else ("sub", int(user_id))
+    with _usage_lock:
+        rec = _owner_record(owner)
+        if owner[0] == "account" and not rec:
+            raise ValueError("No such account.")
+        # Settle first, so credits added now aren't charged for an old month's overuse.
+        if owner[0] == "account":
+            status = account_credit_status(owner[1])
+        else:
+            tier = clean_tier(rec.get("premium_tier"))
+            status = _status_for(tier, owner)
+        new = max(0.0, (status["extra"] if status else 0.0) + float(credits))
+        _owner_update(owner, {"extra_credits": round(new, 2)})
+    return new
 
 
 def _own_premium(user_id: int) -> bool:
@@ -471,7 +642,10 @@ def grant_premium(user_id: int, days: int, source: str = "admin", tier: str | No
     """
     sub = _load(user_id)
     now = time.time()
-    base = sub["premium_until"] if (sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now) else now
+    active = sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now
+    base = sub["premium_until"] if active else now
+    if not active:
+        sub["premium_since"] = now  # credit months start on this day of the month
     sub["plan"] = "premium"
     sub["premium_until"] = base + days * 86400
     sub["premium_source"] = source
@@ -559,14 +733,14 @@ def _bucket(tier: str | None, feature: str) -> str:
 
 
 def limit_for(tier: str | None, feature: str) -> int | None:
-    """The cap on `feature` for this tier (per day, or per month for MONTHLY_FEATURES); None = no cap."""
-    if tier == "admin":
-        return None
+    """
+    The count cap on `feature`: guests' FREE_LIMITS (per day, or per month
+    for MONTHLY_FEATURES). Paid plans have no count caps -- credits limit
+    them instead (see consume) -- and the admin has none at all.
+    """
     if tier is None:
         return FREE_LIMITS.get(feature, 0)
-    info = TIERS[tier]
-    caps = info["monthly"] if feature in MONTHLY_FEATURES else info["daily"]
-    return caps.get(feature)
+    return None
 
 
 def _counters(sub: dict, feature: str) -> dict:
@@ -575,16 +749,21 @@ def _counters(sub: dict, feature: str) -> dict:
 
 def consume(user_id: int, feature: str, units: int = 1) -> None:
     """
-    Take `units` from the user's allowance for `feature`, or raise
-    QuotaExceeded if their plan doesn't have that many left. A whole-book
-    summary costs one unit per chapter, not one in total -- it is that many
-    AI calls. Pair every consume with refund() on the failure path, so a
-    request that fails (timeout, not found, AI error) costs the user nothing.
-    Uncapped features are still counted, for the usage panels.
+    Check the user may run one more AI action of `feature` and count it.
+    Guests: raise QuotaExceeded once today's FREE_LIMITS are used (a
+    whole-book summary takes one unit per chapter). Paid plans: raise
+    CreditsExhausted once this credit month's credits (and any extra
+    credits) are used up -- the action's real cost is charged in credits
+    by the cost ledger as it runs. Pair every consume with refund() on the
+    failure path, so a failed request doesn't count.
     """
     units = max(1, int(units))
     with _usage_lock:
-        tier = tier_of(user_id)
+        tier, owner = _plan(user_id)
+        if owner is not None:
+            status = _status_for(tier, owner)
+            if status["remaining"] <= 0:
+                raise CreditsExhausted(tier, status["resets_at"])
         feature = _bucket(tier, feature)
         sub = _load(user_id)  # after tier_of(), which may have auto-downgraded and saved
         counters = _counters(sub, feature)
@@ -708,7 +887,8 @@ PLAN_FEATURES = ("questions", "summaries", "quizzes", "flashcards", "interaction
 def usage_summary(user_id: int) -> dict:
     """
     The user's plan and what they've used of it, for 'My Plan' and the
-    profile: {tier, label, usage: {feature: n}, limits: {feature: cap|None},
+    profile: {tier, label, credits (see credit_status), usage: {feature: n},
+    limits: {feature: cap|None} (only guests have caps),
     periods: {feature: "day"|"month"}, features: {multi_book, ...},
     shelf_limit}. Guests' interaction checks come out of "questions", so
     they aren't listed separately for a guest.
@@ -719,6 +899,7 @@ def usage_summary(user_id: int) -> dict:
     return {
         "tier": tier,
         "label": tier_label(tier),
+        "credits": credit_status(user_id),
         "usage": {f: _counters(sub, f).get(f, 0) for f in features},
         "limits": {f: limit_for(tier, f) for f in features},
         "periods": {f: "month" if f in MONTHLY_FEATURES else "day" for f in features},
@@ -728,8 +909,8 @@ def usage_summary(user_id: int) -> dict:
 
 
 def tier_catalog() -> list[dict]:
-    """Every tier with its limits and prices, for the plan comparison customers see."""
-    return [{"tier": t, **{k: v for k, v in TIERS[t].items() if k != "monthly_budget_usd"},
+    """Every tier with its credits, limits and prices, for the plan comparison customers see."""
+    return [{"tier": t, **TIERS[t],
              "prices_usd": {str(d): p for d, p in TIERS[t]["prices_usd"].items()}} for t in TIER_ORDER]
 
 

@@ -239,10 +239,9 @@ async def _send_lookup_result(answer_fn, target_id: int):
         until = time.strftime("%Y-%m-%d", time.gmtime(sub["premium_until"]))
         lines.append(f"Premium days until: {until} (source: {sub.get('premium_source')}, "
                      f"plan {subscriptions.tier_label(subscriptions.clean_tier(sub.get('premium_tier')))})")
-    budget = subscriptions.budget_status(target_id)
-    if budget["budget_usd"] is not None:
-        lines.append(f"AI cost this month: ${budget['spent_usd']:.2f} of ${budget['budget_usd']:.2f} budget"
-                     + (" -- OVER: answers use the lighter model" if budget["over"] else ""))
+    credits = subscriptions.credit_status(target_id)
+    if credits and not credits.get("unlimited"):
+        lines.extend(subscriptions.credit_bar_text(credits))
     lines.append(f"Usage today: {sub['usage']}; this month: {sub['month_usage']}")
     lines.append(f"Blocked: {'yes' if sub.get('blocked') else 'no'}")
     await answer_fn("\n".join(lines), reply_markup=admin_lookup_result_kb(target_id, sub.get("blocked", False)))
@@ -272,6 +271,21 @@ async def handle_set_tier(callback: CallbackQuery):
         return
     await callback.answer(f"Plan set to {subscriptions.tier_label(tier)}.")
     await _send_lookup_result(callback.message.answer, int(target_id_str))
+
+
+@router.callback_query(F.data.startswith("admin:credits:"))
+async def handle_add_credits(callback: CallbackQuery):
+    """Add an extra credit pack (sold in the sales bot) to this Telegram account's own Premium."""
+    if not await _require_admin_callback(callback):
+        return
+    _, _, target_id_str, amount = callback.data.split(":", 3)
+    target_id = int(target_id_str)
+    if subscriptions.tier_of(target_id) in (None, "admin"):
+        await callback.answer("They have no plan to add credits to.", show_alert=True)
+        return
+    subscriptions.add_extra_credits(int(amount), user_id=target_id)
+    await callback.answer(f"Added {amount} credits.")
+    await _send_lookup_result(callback.message.answer, target_id)
 
 
 @router.callback_query(F.data.startswith("admin:grantcustom:"))

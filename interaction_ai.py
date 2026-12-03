@@ -31,7 +31,7 @@ import cost_ledger
 import interaction_rules
 import name_resolver
 import rxclass
-import subscriptions
+from config import CLAUDE_MODEL
 from pdf_processor import client  # reuse the one Anthropic client instance
 
 logger = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ def analyze_interactions(drugs: list[dict], language: str = "English") -> str:
 
     try:
         response = client.messages.create(
-            model=subscriptions.answer_model(),
+            model=CLAUDE_MODEL,
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},

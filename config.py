@@ -243,13 +243,18 @@ SALES_BOT_USERNAME = os.environ.get("SALES_BOT_USERNAME", "MedicAccounts_bot").l
 SALES_BOT_NAME = "Medic SalesBot"
 
 # --- Subscription tiers -------------------------------------------------
-# Every account (and every Premium grant) is on one of these tiers. What a
-# tier allows:
-#   daily        per-UTC-day caps (None = no cap). "interactions" are drug
-#                interaction checks; "questions" covers Ask, Drug LookUp,
-#                Explain and flashcards-from-selection.
-#   monthly      per-calendar-month (UTC) caps: "books" = book uploads and
-#                chapter divisions.
+# Every account (and every Premium grant) is on one of these tiers.
+#
+# AI use is paid for in CREDITS: 1 credit = CREDIT_USD of real AI cost
+# (what cost_ledger records for every call), so a short question uses less
+# than a long one and no customer can cost more than their credits. Each
+# plan gets `monthly_credits`, refilled every month on the day the plan
+# started. At 0, AI features pause until the refill (calculators, dose
+# lookup, the reader keep working) -- unless the account has extra credits
+# from a pack (CREDIT_PACKS), which are used after the monthly ones and
+# don't reset.
+#
+# What else a tier sets:
 #   shelf_books  books kept on the shelf at once (None = unlimited)
 #   multi_book   asking several books in one question
 #   export       PDF / Anki exports
@@ -257,44 +262,42 @@ SALES_BOT_NAME = "Medic SalesBot"
 #                one); signing in on one more signs the oldest out. 1 on
 #                every plan: one login at a time, so an account can't be
 #                shared.
-#   monthly_budget_usd
-#                hidden fair-use budget of AI spend per calendar month. Past
-#                it, answers switch to BUDGET_FALLBACK_MODEL (about a fifth
-#                of the cost) until the month ends -- nothing stops working.
 #   prices_usd   what the plan sells for, by days (shown to customers; the
 #                sale itself happens in the sales bot above)
+#
+# Credits are set so a customer who uses all of them every month still
+# costs at most ~70% of the yearly price (150 x 12 = $18 of $29, 350 x 12 =
+# $42 of $59, 700 x 12 = $84 of $119).
+CREDIT_USD = 0.01
 TIERS = {
     "basic": {
         "label": "Basic",
-        "daily": {"questions": 20, "summaries": 3, "quizzes": 3, "flashcards": 3, "interactions": 5},
-        "monthly": {"books": 3},
+        "blurb": "For light use",
+        "monthly_credits": 150,
         "shelf_books": 5,
         "multi_book": False,
         "export": False,
         "devices": 1,
-        "monthly_budget_usd": 2.0,
         "prices_usd": {90: 9, 180: 16, 365: 29},
     },
     "pro": {
         "label": "Pro",
-        "daily": {"questions": 60, "summaries": 15, "quizzes": 15, "flashcards": 15, "interactions": None},
-        "monthly": {"books": 15},
+        "blurb": "For moderate use",
+        "monthly_credits": 350,
         "shelf_books": 30,
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "monthly_budget_usd": 4.0,
         "prices_usd": {90: 19, 180: 34, 365: 59},
     },
     "max": {
         "label": "Max",
-        "daily": {"questions": 150, "summaries": 40, "quizzes": 40, "flashcards": 40, "interactions": None},
-        "monthly": {"books": 50},
+        "blurb": "For heavy use",
+        "monthly_credits": 700,
         "shelf_books": None,
         "multi_book": True,
         "export": True,
         "devices": 1,
-        "monthly_budget_usd": 9.0,
         "prices_usd": {90: 39, 180: 69, 365: 119},
     },
 }
@@ -302,8 +305,21 @@ TIER_ORDER = ("basic", "pro", "max")
 # Accounts and Premium grants made before tiers existed are on this tier,
 # so nobody loses a feature they already had.
 DEFAULT_TIER = "pro"
-# What answers switch to once a user is past their tier's monthly budget.
-BUDGET_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
+
+# Extra credits, sold in the sales bot and added by the admin (Users tab).
+# Priced a little above what a credit costs inside a plan, so upgrading
+# stays the better deal for steady heavy use. Worst-case cost = credits x
+# CREDIT_USD ($1 / $3 / $7).
+CREDIT_PACKS = [
+    {"credits": 100, "price_usd": 2},
+    {"credits": 300, "price_usd": 5},
+    {"credits": 700, "price_usd": 10},
+]
+
+# Rough credit cost of common actions, only to tell customers what their
+# credits are worth ("about 40 questions left"). Real use is metered from
+# the AI services' token counts.
+CREDIT_ESTIMATES = {"question": 2, "summary": 5, "interaction": 8}
 
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend

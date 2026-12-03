@@ -5741,14 +5741,12 @@ function planTableHtml() {
     .sort((a, b) => Number(a[0]) - Number(b[0]))
     .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : `${Math.round(Number(days) / 30)} months`}</span>`)
     .join("");
+  const packs = (me && me.credit_packs) || [];
   return plans.map((p) => {
-    const d = p.daily || {};
     const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
     const lines = [
-      `${capText(d.questions)} AI questions a day`,
-      `${capText(d.summaries)} summaries, quizzes and flashcard sets a day`,
-      `${d.interactions == null ? "Unlimited" : d.interactions} interaction checks a day`,
-      `${capText((p.monthly || {}).books)} book uploads a month, ${p.shelf_books == null ? "unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
+      `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
+      `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
     ];
     if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
@@ -5756,12 +5754,46 @@ function planTableHtml() {
       `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
       `<div class="plan-prices">${priceText(p.prices_usd || {})}</div>` +
       `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></div>`;
-  }).join("");
+  }).join("") +
+    `<p class="muted plan-note">Credits refill every month on the day your plan started. At 0, AI pauses until the refill; calculators, dose lookup and your books keep working.</p>` +
+    (packs.length ? `<div class="plan-card plan-packs"><div class="plan-head"><strong>Extra credits</strong></div>` +
+      `<div class="plan-prices">${packs.map((k) => `<span><b>$${escapeHtml(String(k.price_usd))}</b> ${escapeHtml(String(k.credits))} credits</span>`).join("")}</div>` +
+      `<ul><li>Used after your monthly credits</li><li>Don't expire while you have a plan</li></ul></div>` : "");
+}
+
+function fmtCreditDate(ts) {
+  return new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+}
+
+function fmtCredits(n) {
+  return Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+
+// The credit meter: fills as credits are used, refills on resets_at.
+function creditMeterHtml(c, opts = {}) {
+  if (!c || c.unlimited) return "";
+  const pct = Math.max(0, Math.min(100, c.percent || 0));
+  const level = pct >= 95 ? " is-crit" : pct >= 80 ? " is-warn" : "";
+  const out = c.remaining <= 0;
+  return `<div class="credit-meter${level}">` +
+    `<div class="credit-top"><span>${ic("sparkles")} ${opts.title || "AI credits this month"}</span><b>${pct}% used</b></div>` +
+    `<div class="credit-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` +
+    `<div class="credit-sub">${out
+      ? `AI is paused until <b>${escapeHtml(fmtCreditDate(c.resets_at))}</b>. Extra credits let you keep going now.`
+      : `<b>${fmtCredits(c.remaining)}</b> of ${fmtCredits(c.total)} left · about ${c.questions_left} questions`}</div>` +
+    `<div class="credit-sub muted">${c.extra ? `Includes ${fmtCredits(c.extra)} extra credits · ` : ""}Refills to ${fmtCredits(c.monthly)} on ${escapeHtml(fmtCreditDate(c.resets_at))}</div>` +
+    `</div>`;
 }
 
 // What the user has used of their plan today / this month.
 function planUsageHtml(plan) {
   if (!plan || plan.tier === "admin") return "";
+  if (plan.credits && !plan.credits.unlimited) {
+    const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
+      .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
+    return creditMeterHtml(plan.credits) +
+      (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
+  }
   const rows = Object.entries(plan.limits || {}).map(([f, limit]) => {
     const used = (plan.usage || {})[f] || 0;
     const per = (plan.periods || {})[f] === "month" ? "this month" : "today";
@@ -6170,7 +6202,7 @@ function renderAccountList() {
             ${a.email ? `<div class="muted acc-meta">${escapeHtml(a.email)}</div>` : ""}
             ${accessLine}
             <div class="acc-cost-line">${ic("activity")} Cost: <b>${money(a.cost_usd)}</b> total · ${money(a.cost_30d_usd)} in the last 30 days</div>
-            ${a.budget_usd != null ? `<div class="acc-cost-line${a.over_budget ? " is-over" : ""}">${ic("shield-check")} This month: <b>${money(a.cost_month_usd)}</b> of ${money(a.budget_usd)} budget${a.over_budget ? " · over: lighter AI model" : ""}</div>` : ""}
+            ${a.credits ? `<div class="acc-credit-line">${creditMeterHtml(a.credits, { title: "Credits this month" })}</div>` : ""}
             <div class="muted acc-meta">${a.note ? escapeHtml(a.note) + " · " : ""}active ${fmtWhen(a.last_active)} · logged in ${fmtWhen(a.last_login)}</div>
             <div class="acc-actions">
               <button class="mini-btn" data-acc-log="${u}">${ic("activity")} Usage &amp; details</button>
@@ -6322,11 +6354,14 @@ async function openAccountLog(username) {
   document.getElementById("acc-access-days").parentElement.hidden = isPaid;
   fillTierSelects(acct.tier);
   document.querySelector("#acc-log-pane .acc-tier-row").hidden = isPaid;
-  const b = data.budget;
-  document.getElementById("acc-budget").innerHTML = isPaid || !b ? "" :
-    `${escapeHtml(tierLabel(acct.tier))} plan · ${acct.devices} device${acct.devices === 1 ? "" : "s"} at a time · ` +
-    `AI cost this month <b>${money(b.spent_usd)}</b> of ${money(b.budget_usd)} budget` +
-    (b.budget_usd != null && b.spent_usd >= b.budget_usd ? " (over: answers use the lighter model until the month ends)" : "");
+  document.getElementById("acc-budget").innerHTML =
+    (isPaid ? "" : `<p class="muted">${escapeHtml(tierLabel(acct.tier))} plan · ${acct.devices} device${acct.devices === 1 ? "" : "s"} at a time</p>`) +
+    creditMeterHtml(data.credits, { title: "Credits this month" });
+  const packSel = document.getElementById("acc-credits-amount");
+  if (packSel && !packSel.options.length) {
+    packSel.innerHTML = ((me && me.credit_packs) || []).map((k) => `<option value="${k.credits}">+${k.credits} credits ($${k.price_usd} pack)</option>`).join("") +
+      `<option value="custom">Other amount…</option>`;
+  }
   const c = data.costs || { total_usd: 0, calls: 0, by_feature: {} };
   const feats = Object.entries(c.by_feature || {});
   const maxUsd = Math.max(0.0001, ...feats.map(([, v]) => v.usd));
@@ -6428,6 +6463,26 @@ document.getElementById("acc-tier-set").addEventListener("click", async () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ tier }),
+    });
+    openAccountLog(accLogUser);
+  } catch (e) {
+    alertMsg(e.message);
+  }
+});
+
+document.getElementById("acc-credits-add").addEventListener("click", async () => {
+  if (!accLogUser) return;
+  let credits = document.getElementById("acc-credits-amount").value;
+  if (credits === "custom") {
+    credits = window.prompt(`Extra credits to add to ${accLogUser} (negative to take back):`, "100");
+    if (credits == null || !String(credits).trim()) return;
+  }
+  if (!(await askConfirm(`Add ${credits} extra credits to ${accLogUser}?`))) return;
+  try {
+    await api(`/api/admin/accounts/${encodeURIComponent(accLogUser)}/credits`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ credits: Number(credits) }),
     });
     openAccountLog(accLogUser);
   } catch (e) {

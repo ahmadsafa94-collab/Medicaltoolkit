@@ -96,6 +96,7 @@ from config import (
     SALES_BOT_USERNAME,
     SEND_CHAPTER_FILES_TIMEOUT_SECONDS,
     STORAGE_DIR,
+    CREDIT_PACKS,
     TIER_ORDER,
     TIERS,
 )
@@ -3259,8 +3260,9 @@ async def me_endpoint(request: Request):
            "account_sellers": list(subscriptions.ACCOUNT_SELLERS),
            "sales_bot": {"username": SALES_BOT_USERNAME, "name": SALES_BOT_NAME}}
     summary = subscriptions.usage_summary(uid)
-    out["plan"] = {k: summary[k] for k in ("tier", "label", "usage", "limits", "periods", "features", "shelf_limit")}
+    out["plan"] = {k: summary[k] for k in ("tier", "label", "credits", "usage", "limits", "periods", "features", "shelf_limit")}
     out["plans"] = subscriptions.tier_catalog()
+    out["credit_packs"] = CREDIT_PACKS
     if not full:
         q_limit = summary["limits"].get("questions") or 0
         out["guest"] = {
@@ -3329,14 +3331,15 @@ async def admin_accounts_list(request: Request):
     def build():
         costs = cost_ledger.costs_by_user()
         costs_30 = cost_ledger.costs_by_user(30)
-        month = cost_ledger.month_spend_by_user()
         out = accounts.list_accounts()
         for a in out:
             a["cost_usd"] = round(sum(costs.get(u, 0.0) for u in a["user_ids"]), 4)
             a["cost_30d_usd"] = round(sum(costs_30.get(u, 0.0) for u in a["user_ids"]), 4)
-            a["cost_month_usd"] = round(sum(month.get(u, 0.0) for u in a["user_ids"]), 4)
-            a["budget_usd"] = TIERS[a["tier"]].get("monthly_budget_usd")
-            a["over_budget"] = a["budget_usd"] is not None and a["cost_month_usd"] >= a["budget_usd"]
+            try:
+                a["credits"] = subscriptions.account_credit_status(a["username"])
+            except Exception:
+                logger.exception("Credit status failed for %s", a["username"])
+                a["credits"] = None
         return out
 
     tiers = [{"tier": t, "label": TIERS[t]["label"]} for t in TIER_ORDER]
@@ -3359,6 +3362,29 @@ async def admin_account_tier(request: Request):
     body = await _json_body(request)
     tier = await asyncio.to_thread(_account_call, accounts.set_tier, request.path_params["username"], body.get("tier"))
     return JSONResponse({"tier": tier})
+
+
+async def admin_account_credits(request: Request):
+    """Add extra credits (a pack sold in the sales bot) to an account; a negative number takes them back."""
+    _require_admin(request)
+    body = await _json_body(request)
+    try:
+        credits = float(body.get("credits"))
+    except (TypeError, ValueError):
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    if not credits or abs(credits) > 100000:
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    name = request.path_params["username"]
+
+    def run():
+        try:
+            subscriptions.add_extra_credits(credits, username=name)
+        except ValueError as e:
+            raise ApiError(status_code=400, detail=str(e))
+        accounts.log_event(accounts.clean_username(name), {"kind": "credits", "detail": f"{credits:+g} extra credits"})
+        return subscriptions.account_credit_status(name)
+
+    return JSONResponse({"credits": await asyncio.to_thread(run)})
 
 
 async def admin_account_access(request: Request):
@@ -3416,8 +3442,7 @@ async def admin_account_log(request: Request):
             tier = accounts.clean_tier(data["account"].get("tier"))
             data["account"]["tier"] = tier
             data["account"]["devices"] = accounts.device_limit(name)
-            data["budget"] = {"budget_usd": TIERS[tier].get("monthly_budget_usd"),
-                              "spent_usd": cost_ledger.month_spend(ids)}
+            data["credits"] = subscriptions.account_credit_status(name)
         return data
 
     return JSONResponse(await asyncio.to_thread(build))
@@ -3492,6 +3517,7 @@ routes = [
     Route("/api/admin/accounts/{username}/log", admin_account_log, methods=["GET"]),
     Route("/api/admin/accounts/{username}/access", admin_account_access, methods=["POST"]),
     Route("/api/admin/accounts/{username}/tier", admin_account_tier, methods=["POST"]),
+    Route("/api/admin/accounts/{username}/credits", admin_account_credits, methods=["POST"]),
     Route("/api/admin/accounts/{username}/email", admin_account_email, methods=["POST"]),
     Route("/api/admin/accounts/{username}", admin_account_delete, methods=["DELETE"]),
     Route("/api/ask/library", ask_library, methods=["GET"]),

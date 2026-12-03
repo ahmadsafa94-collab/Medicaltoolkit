@@ -527,10 +527,12 @@ def book_request_offer_kb(request_id: str, price_usd: float) -> InlineKeyboardMa
 
 
 def admin_lookup_result_kb(target_id: int, blocked: bool) -> InlineKeyboardMarkup:
-    from config import TIER_ORDER, TIERS
+    from config import CREDIT_PACKS, TIER_ORDER, TIERS
 
     rows = [
         [InlineKeyboardButton(text=f"Plan: {TIERS[t]['label']}", callback_data=f"admin:tier:{target_id}:{t}") for t in TIER_ORDER],
+        [InlineKeyboardButton(text=f"+{p['credits']} credits", callback_data=f"admin:credits:{target_id}:{p['credits']}")
+         for p in CREDIT_PACKS],
         [
             InlineKeyboardButton(text="+7d", callback_data=f"admin:grant:{target_id}:7"),
             InlineKeyboardButton(text="+30d", callback_data=f"admin:grant:{target_id}:30"),

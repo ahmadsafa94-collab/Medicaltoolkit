@@ -31,6 +31,7 @@ from config import (
     WEBAPP_URL,
     SALES_BOT_NAME,
     SALES_BOT_USERNAME,
+    CREDIT_PACKS,
     TIER_ORDER,
     TIERS,
 )
@@ -57,19 +58,23 @@ def _plans_text() -> str:
     lines = ["*Plans* (buy or upgrade in " + md(SALES_BOT) + ")"]
     for t in TIER_ORDER:
         info = TIERS[t]
-        d = info["daily"]
         prices = " · ".join(f"{days // 30} mo ${p}" if days < 365 else f"1 yr ${p}"
                             for days, p in sorted(info["prices_usd"].items()))
         extras = [label for key, label in (("multi_book", "multi-book"), ("export", "export"))
                   if info.get(key)]
         lines.append(
             f"\n*{info['label']}* -- {prices}\n"
-            f"  {_limit_text(d.get('questions'))} AI questions, {_limit_text(d.get('summaries'))} summaries/quizzes/flashcard sets a day; "
-            f"{_limit_text(info['monthly'].get('books'))} book uploads a month; "
+            f"  {info['monthly_credits']} AI credits a month ({info['blurb'].lower()}); "
             f"shelf of {_limit_text(info.get('shelf_books'))} books; "
             f"{info['devices']} device{'s' if info['devices'] != 1 else ''}"
             + (f"; {', '.join(extras)}" if extras else "")
         )
+    lines.append(
+        "\nA credit is a share of the AI's real cost: a question takes about 2, a chapter summary about 5. "
+        "Credits refill every month on the day your plan started; at 0, AI pauses until the refill.\n"
+        "*Extra credits* (don't expire while you have a plan): "
+        + " · ".join(f"{p['credits']} for ${p['price_usd']}" for p in CREDIT_PACKS)
+    )
     return "\n".join(lines)
 
 
@@ -84,12 +89,16 @@ def _plan_summary_text(user_id: int) -> str:
         lines.append(f"Valid until: {until}")
     if tier != "admin":
         lines.append("")
-        lines.append("Used so far:")
-        for feature, limit in summary["limits"].items():
-            used = summary["usage"].get(feature, 0)
-            per = "this month" if summary["periods"][feature] == "month" else "today"
-            cap = f"{used} (no limit)" if limit is None else f"{used}/{limit}"
-            lines.append(f"  {subscriptions.FEATURE_LABELS[feature]} {per}: {cap}")
+        credits = summary.get("credits")
+        if credits and not credits.get("unlimited"):
+            lines.extend(subscriptions.credit_bar_text(credits))
+        else:
+            lines.append("Used so far:")
+            for feature, limit in summary["limits"].items():
+                used = summary["usage"].get(feature, 0)
+                per = "this month" if summary["periods"][feature] == "month" else "today"
+                cap = f"{used} (no limit)" if limit is None else f"{used}/{limit}"
+                lines.append(f"  {subscriptions.FEATURE_LABELS[feature]} {per}: {cap}")
         # A standing cap on books currently on the shelf (deleting one frees
         # a slot). Paid 📚 Requested Books don't count, so this can read
         # "1/2" on a shelf that visibly holds more -- spelled out below.
@@ -336,9 +345,9 @@ async def handle_support_send(message: Message, state: FSMContext):
 TERMS_TEXT = (
     "📄 Terms of Service\n\n"
     "1. A plan (Basic, Pro or Max) is a digital subscription to this bot's features for the period "
-    "you buy, with the daily and monthly limits of that plan. It isn't renewed automatically -- you "
-    "buy each period yourself. Use is subject to fair use: very heavy use may be answered by a "
-    "lighter AI model until the month ends.\n"
+    "you buy, with that plan's monthly AI credits. Credits refill each month on the day the plan "
+    "started; unused monthly credits don't carry over. When they run out, AI features pause until "
+    "the refill unless you buy extra credits. It isn't renewed automatically -- you buy each period yourself.\n"
     f"2. Plans and requested books are bought only through @{SALES_BOT_USERNAME}. This bot takes no "
     "payments and never sees your payment details.\n"
     "3. This bot is an AI study aid for medical students. Its summaries, quizzes, answers and "

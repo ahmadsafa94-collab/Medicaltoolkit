@@ -392,6 +392,15 @@ def _update(username: str, fn) -> dict:
     return result
 
 
+_CREDIT_FIELDS = ("extra_credits", "credits_cycle_start")
+
+
+def update_fields(username, fields: dict) -> None:
+    """Store credit bookkeeping (subscriptions.py's extra credits and settled credit month) on the account."""
+    clean = {k: v for k, v in fields.items() if k in _CREDIT_FIELDS}
+    _update(username, lambda a: a.update(clean))
+
+
 def reset_password(username, password: str | None = None) -> str:
     password = password or generate_password()
     if len(password) < MIN_PASSWORD:

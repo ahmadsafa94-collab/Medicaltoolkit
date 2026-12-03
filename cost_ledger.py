@@ -50,28 +50,28 @@ def _who(user_id):
     return user_id if user_id is not None else current_user.get()
 
 
-# This calendar month's spend per user id, kept in memory so the per-call
-# budget check (subscriptions.answer_model) never re-reads the whole log.
-# Built from the log the first time it's needed in a month, then kept
-# current by _append. The lock covers the file write too, so a rebuild can
-# never count an entry that _append is about to add again.
-_month_lock = threading.Lock()
-_month_key: str | None = None
-_month_totals: dict[int, float] = {}
+# Spend per user id per UTC day, kept in memory so the credit check that
+# runs before every AI action (subscriptions.credit_status) never re-reads
+# the whole log: a credit month starts on any day of the month (the day the
+# plan started), so totals are kept by day and summed over the days asked
+# for. Built from the log on first use, then kept current by _append. The
+# lock covers the file write too, so the build can never count an entry
+# that _append is about to add again.
+_day_lock = threading.Lock()
+_day_totals: dict[int, dict[str, float]] | None = None
 
 
-def _month_of(ts: float) -> str:
+def day_key(ts: float) -> str:
     t = time.gmtime(ts)
-    return f"{t.tm_year:04d}-{t.tm_mon:02d}"
+    return f"{t.tm_year:04d}-{t.tm_mon:02d}-{t.tm_mday:02d}"
 
 
-def _ensure_month() -> None:
-    """Caller holds _month_lock."""
-    global _month_key, _month_totals
-    key = _month_of(time.time())
-    if key == _month_key:
+def _ensure_days() -> None:
+    """Caller holds _day_lock."""
+    global _day_totals
+    if _day_totals is not None:
         return
-    totals: dict[int, float] = {}
+    totals: dict[int, dict[str, float]] = {}
     if os.path.exists(_LOG_PATH):
         try:
             with open(_LOG_PATH) as f:
@@ -81,31 +81,38 @@ def _ensure_month() -> None:
                     except json.JSONDecodeError:
                         continue
                     uid = entry.get("user_id")
-                    if uid is None or _month_of(entry.get("ts", 0)) != key:
+                    if uid is None:
                         continue
-                    totals[int(uid)] = totals.get(int(uid), 0.0) + float(entry.get("usd") or 0.0)
+                    days = totals.setdefault(int(uid), {})
+                    key = day_key(entry.get("ts", 0))
+                    days[key] = days.get(key, 0.0) + float(entry.get("usd") or 0.0)
         except OSError:
-            logger.exception("Failed to read cost ledger for this month's totals")
-    _month_key, _month_totals = key, totals
+            logger.exception("Failed to read cost ledger for per-day totals")
+    _day_totals = totals
 
 
-def month_spend(user_ids) -> float:
-    """What these user ids (one account's Telegram and website ids) have cost this calendar month (UTC)."""
+def spend_between(user_ids, start_ts: float, end_ts: float | None = None) -> float:
+    """
+    What these user ids (one account's Telegram and website ids) cost from
+    the UTC day of `start_ts` up to (not including) the day of `end_ts`
+    (default: through today). Day-granular on purpose: credit months start
+    at 00:00 UTC.
+    """
     ids = {int(u) for u in user_ids if u}
-    with _month_lock:
-        _ensure_month()
-        return sum(_month_totals.get(u, 0.0) for u in ids)
-
-
-def month_spend_by_user() -> dict:
-    """{user_id: usd} for this calendar month, for the admin's user list."""
-    with _month_lock:
-        _ensure_month()
-        return dict(_month_totals)
+    first = day_key(start_ts)
+    stop = day_key(end_ts) if end_ts is not None else None
+    with _day_lock:
+        _ensure_days()
+        total = 0.0
+        for u in ids:
+            for key, usd in _day_totals.get(u, {}).items():
+                if key >= first and (stop is None or key < stop):
+                    total += usd
+        return total
 
 
 def _append(entry: dict) -> None:
-    with _month_lock:
+    with _day_lock:
         try:
             os.makedirs(_ADMIN_DIR, exist_ok=True)
             with open(_LOG_PATH, "a") as f:
@@ -114,8 +121,10 @@ def _append(entry: dict) -> None:
             logger.exception("Failed to append to cost ledger (non-fatal)")
             return
         uid = entry.get("user_id")
-        if uid is not None and _month_key == _month_of(entry.get("ts", 0)):
-            _month_totals[int(uid)] = _month_totals.get(int(uid), 0.0) + float(entry.get("usd") or 0.0)
+        if uid is not None and _day_totals is not None:
+            days = _day_totals.setdefault(int(uid), {})
+            key = day_key(entry.get("ts", 0))
+            days[key] = days.get(key, 0.0) + float(entry.get("usd") or 0.0)
 
 
 def _claude_prices(model) -> tuple[float, float]:
