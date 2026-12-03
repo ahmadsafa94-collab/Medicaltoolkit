@@ -491,7 +491,6 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
             [InlineKeyboardButton(text="💰 Cost dashboard", callback_data="admin:cost")],
             [InlineKeyboardButton(text="📢 Broadcast", callback_data="admin:broadcast")],
             [InlineKeyboardButton(text="🧪 Test functionality", callback_data="admin:test")],
-            [InlineKeyboardButton(text="🩺 Patient model test (Haiku)", callback_data="admin:modeltest")],
             [InlineKeyboardButton(text="🪵 Recent errors", callback_data="admin:errors")],
             [InlineKeyboardButton(text="🐞 Reported problems", callback_data="admin:reports")],
             [InlineKeyboardButton(text="📚 Book Requests", callback_data="admin:bookrequests")],

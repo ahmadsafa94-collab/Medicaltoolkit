@@ -32,7 +32,6 @@ import book_dupes
 import calculators
 import patients
 import case_practice
-import case_model_test
 import book_store
 import cost_ledger
 import asyncio
@@ -2572,23 +2571,6 @@ def _require_admin(request: Request) -> dict:
     return user
 
 
-# TEMPORARY: the admin's patient-model comparison (case_model_test.py).
-async def admin_model_test_start(request: Request):
-    user = require_user(request)
-    if not subscriptions.is_admin(user["id"]):
-        raise ApiError(status_code=403, detail="Admin only.")
-    if not case_model_test.start(user["id"]):
-        raise ApiError(status_code=409, detail="A test is already running.")
-    return JSONResponse({"started": True})
-
-
-async def admin_model_test_results(request: Request):
-    user = require_user(request)
-    if not subscriptions.is_admin(user["id"]):
-        raise ApiError(status_code=403, detail="Admin only.")
-    return JSONResponse(case_model_test.results())
-
-
 def _shared_catalog() -> list[dict]:
     """shared_library.catalog() plus each book's live indexing state from the job table."""
     cat = shared_library.catalog()
@@ -4089,8 +4071,6 @@ routes = [
     Route("/api/web/logout", web_logout_endpoint, methods=["POST"]),
     Route("/api/account/logout", logout_endpoint, methods=["POST"]),
     Route("/api/admin/accounts", admin_accounts_list, methods=["GET"]),
-    Route("/api/admin/model-test", admin_model_test_start, methods=["POST"]),
-    Route("/api/admin/model-test", admin_model_test_results, methods=["GET"]),
     Route("/api/admin/accounts", admin_account_create, methods=["POST"]),
     Route("/api/shop/account", shop_account_create, methods=["POST"]),
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
