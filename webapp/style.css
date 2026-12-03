@@ -1095,3 +1095,15 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .flash-source { display: inline-flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(128,128,128,0.12); margin: 4px 0 2px; }
 .flash-source .seg-btn { border: 0; background: transparent; padding: 7px 16px; border-radius: 9px; font: inherit; font-size: 14px; color: var(--text); cursor: pointer; }
 .flash-source .seg-btn.is-on { background: var(--secondary-bg); box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-weight: 600; }
+
+/* Admin "Add a user": plan / length / credit buttons */
+.choice-grid { display: grid; gap: 8px; margin: 4px 0 12px; }
+.choice-grid.choice-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choice-grid.choice-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.choice-btn { display: grid; gap: 2px; justify-items: center; padding: 10px 4px; border-radius: 12px; border: 1.5px solid rgba(128,128,128,0.25); background: var(--secondary-bg); color: var(--text); font: inherit; cursor: pointer; min-width: 0; }
+.choice-btn strong { font-size: 14px; }
+.choice-btn span { font-size: 12px; color: var(--hint); }
+.choice-btn.is-on { border-color: var(--button); background: color-mix(in srgb, var(--button) 12%, var(--secondary-bg)); }
+.choice-btn.is-on span { color: var(--link); }
+.acc-new-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: rgba(128,128,128,0.08); font-size: 13px; margin: 0 0 12px; }
+.acc-new-total b { font-size: 15px; }

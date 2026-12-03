@@ -6264,6 +6264,7 @@ async function loadAccounts() {
     return alertMsg(e.message);
   }
   fillTierSelects();
+  renderNewAccountChoices();
   renderAccountList();
 }
 
@@ -6355,6 +6356,64 @@ function showCreated(username, password, label) {
   box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+// ---- "Add a user": plan, length and extra-credit buttons, with the total ----
+const newAcc = { tier: "pro", len: "30", credits: 0 };
+
+function choiceBtn(group, value, title, sub, on) {
+  return `<button type="button" class="choice-btn${on ? " is-on" : ""}" role="radio" aria-checked="${on}" data-choice="${group}" data-value="${escapeHtml(String(value))}">` +
+    `<strong>${escapeHtml(title)}</strong>${sub ? `<span>${escapeHtml(sub)}</span>` : ""}</button>`;
+}
+
+function planPrice(tier, days) {
+  const plan = ((me && me.plans) || []).find((p) => p.tier === tier);
+  const v = plan && (plan.prices_usd || {})[String(days)];
+  return v == null ? null : Number(v);
+}
+
+function renderNewAccountChoices() {
+  const plans = (me && me.plans) || accTiers;
+  if (!plans.some((p) => p.tier === newAcc.tier) && plans.length) newAcc.tier = plans[0].tier;
+  document.getElementById("acc-new-tier").innerHTML =
+    plans.map((p) => `<option value="${escapeHtml(p.tier)}" ${p.tier === newAcc.tier ? "selected" : ""}>${escapeHtml(p.label)}</option>`).join("");
+  document.getElementById("acc-new-plan-choices").innerHTML = plans.map((p) =>
+    choiceBtn("tier", p.tier, p.label, p.monthly_credits ? `${p.monthly_credits} credits/mo` : "", p.tier === newAcc.tier)).join("");
+
+  const lens = [["30", "1 month"], ["90", "3 months"]];
+  document.getElementById("acc-new-len-choices").innerHTML =
+    lens.map(([d, label]) => {
+      const price = planPrice(newAcc.tier, d);
+      return choiceBtn("len", d, label, price == null ? "" : `$${price}`, newAcc.len === d);
+    }).join("") + choiceBtn("len", "other", "Other", "no price", newAcc.len === "other");
+  document.getElementById("acc-new-other-row").hidden = newAcc.len !== "other";
+  document.getElementById("acc-new-days-custom").hidden = newAcc.len !== "other" || document.getElementById("acc-new-days").value !== "custom";
+
+  const packs = (me && me.credit_packs) || [];
+  document.getElementById("acc-new-credit-choices").innerHTML =
+    choiceBtn("credits", 0, "None", "", !newAcc.credits) +
+    packs.map((k) => choiceBtn("credits", k.credits, `+${k.credits}`, `$${k.price_usd}`, newAcc.credits === k.credits)).join("");
+
+  const planUsd = newAcc.len === "other" ? null : planPrice(newAcc.tier, newAcc.len);
+  const pack = packs.find((k) => k.credits === newAcc.credits);
+  const label = (plans.find((p) => p.tier === newAcc.tier) || {}).label || newAcc.tier;
+  const lenText = newAcc.len === "30" ? "1 month" : newAcc.len === "90" ? "3 months" : "custom length";
+  const parts = [`${label}, ${lenText}${planUsd != null ? ` $${planUsd}` : ""}`];
+  if (pack) parts.push(`${pack.credits} extra credits $${pack.price_usd}`);
+  const total = (planUsd || 0) + (pack ? pack.price_usd : 0);
+  document.getElementById("acc-new-total").innerHTML =
+    `<span>${escapeHtml(parts.join(" + "))}</span>` +
+    (planUsd != null ? `<b>Customer pays $${total}</b>` : `<b>${pack ? `Credits $${pack.price_usd} · plan price not listed` : "Plan price not listed"}</b>`);
+}
+
+document.getElementById("acc-list-pane").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-choice]");
+  if (!b) return;
+  const v = b.dataset.value;
+  if (b.dataset.choice === "tier") newAcc.tier = v;
+  else if (b.dataset.choice === "len") newAcc.len = v;
+  else newAcc.credits = Number(v);
+  renderNewAccountChoices();
+});
+
 document.getElementById("acc-new-days").addEventListener("change", (e) => {
   document.getElementById("acc-new-days-custom").hidden = e.target.value !== "custom";
 });
@@ -6364,7 +6423,7 @@ document.getElementById("acc-create").addEventListener("click", async () => {
   const password = document.getElementById("acc-new-pass").value.trim();
   const note = document.getElementById("acc-new-note").value.trim();
   const email = document.getElementById("acc-new-email").value.trim();
-  const choice = document.getElementById("acc-new-days").value;
+  const choice = newAcc.len === "other" ? document.getElementById("acc-new-days").value : newAcc.len;
   let days = null;
   if (choice === "custom") {
     days = parseInt(document.getElementById("acc-new-days-custom").value, 10);
@@ -6377,10 +6436,14 @@ document.getElementById("acc-create").addEventListener("click", async () => {
     const r = await api("/api/admin/accounts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password: password || null, note, email, days, tier: document.getElementById("acc-new-tier").value }),
+      body: JSON.stringify({ username, password: password || null, note, email, days, tier: newAcc.tier, extra_credits: newAcc.credits || 0 }),
     });
     ["acc-new-user", "acc-new-pass", "acc-new-note", "acc-new-email", "acc-new-days-custom"].forEach((id) => (document.getElementById(id).value = ""));
-    showCreated(r.username, r.password, "Account created.");
+    const planName = tierLabel(newAcc.tier);
+    showCreated(r.username, r.password, `Account created: ${planName}${days ? `, ${fmtDays(days)}` : ", no end date"}` +
+      (r.extra_credits ? `, +${r.extra_credits} extra credits.` : "."));
+    newAcc.credits = 0;
+    renderNewAccountChoices();
     loadAccounts();
   } catch (e) {
     alertMsg(e.message);

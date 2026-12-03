@@ -3413,11 +3413,20 @@ async def admin_accounts_list(request: Request):
 async def admin_account_create(request: Request):
     _require_admin(request)
     body = await _json_body(request)
+    extra = body.get("extra_credits") or 0
+    if type(extra) is not int or not (0 <= extra <= 100000):
+        raise ApiError(status_code=400, detail="Extra credits must be a whole number.")
     name, password = await asyncio.to_thread(
         _account_call, accounts.create_account, body.get("username"), (body.get("password") or None),
         _text(body, "note", 200), body.get("email"), body.get("days"), body.get("tier"),
     )
-    return JSONResponse({"username": name, "password": password})
+    if extra:
+        # A credit pack sold together with the plan.
+        def add():
+            subscriptions.add_extra_credits(extra, username=name)
+            accounts.log_event(name, {"kind": "credits", "detail": f"+{extra} extra credits"})
+        await asyncio.to_thread(add)
+    return JSONResponse({"username": name, "password": password, "extra_credits": extra})
 
 
 async def admin_account_tier(request: Request):
