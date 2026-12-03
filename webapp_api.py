@@ -1886,7 +1886,8 @@ def _full_only(endpoint, what: str):
 
 
 def _save_drug_turn(
-    user_id: int, topic_id, kind: str, drugs: list[str], question: str, answer: str, title: str, sources: list | None = None
+    user_id: int, topic_id, kind: str, drugs: list[str], question: str, answer: str, title: str, sources: list | None = None,
+    data: dict | None = None,
 ) -> None:
     """Keep a Drugs-tab answer as a saved topic (best effort), like Ask-your-books answers."""
     if not ask_sessions.valid_id(topic_id) or not has_full_access(user_id):
@@ -1894,7 +1895,7 @@ def _save_drug_turn(
     try:
         ask_sessions.append_turn(
             user_id, topic_id, [{"book_id": f"drug:{d}", "title": d} for d in drugs], question, answer, sources or [],
-            kind=kind, title=title,
+            kind=kind, title=title, data=data,
         )
     except Exception:
         logger.exception("Couldn't save %s topic %s", kind, topic_id)
@@ -1964,7 +1965,7 @@ async def drug_interactions(request: Request):
             "produces a wall of text nobody reads. Remove a few.",
         )
 
-    async def run() -> tuple[str, list[str]]:
+    async def run() -> tuple[dict, list[str]]:
         # Sequentially rather than with gather: openFDA rate-limits, and a
         # burst of 15 parallel lookups is the reliable way to get a 429 for
         # the whole request instead of an answer.
@@ -1977,16 +1978,16 @@ async def drug_interactions(request: Request):
         # Charged only here, once every label was found: a misspelled drug
         # or an openFDA hiccup used to cost a question before any AI ran.
         with subscriptions.metered(user["id"], "questions"):
-            answer = await asyncio.wait_for(
+            result = await asyncio.wait_for(
                 asyncio.to_thread(
-                    interaction_ai.analyze_interactions, drugs, subscriptions.get_language(user["id"])
+                    interaction_ai.check_interactions, drugs, subscriptions.get_language(user["id"])
                 ),
                 timeout=_INTERACTION_ANSWER_TIMEOUT_SECONDS,
             )
-        return answer, [d["name"] for d in drugs]
+        return result, [d["name"] for d in drugs]
 
     try:
-        answer, resolved = await asyncio.wait_for(run(), timeout=_DRUG_TOTAL_BUDGET_SECONDS)
+        result, resolved = await asyncio.wait_for(run(), timeout=_DRUG_TOTAL_BUDGET_SECONDS)
     except subscriptions.QuotaExceeded as e:
         raise ApiError(status_code=402, detail=str(e))
     except ApiError:
@@ -2001,8 +2002,12 @@ async def drug_interactions(request: Request):
         raise ApiError(status_code=500, detail="Couldn't check those interactions just now (not counted). Please try again.")
 
     label = " + ".join(resolved)
-    _save_drug_turn(user["id"], body.get("topic_id"), "interactions", resolved, f"Interactions: {label}", answer, title=label)
-    return JSONResponse({"answer": answer, "drugs": resolved})
+    answer = result.pop("markdown")
+    _save_drug_turn(
+        user["id"], body.get("topic_id"), "interactions", resolved, f"Interactions: {label}", answer, title=label,
+        data=result,
+    )
+    return JSONResponse({"answer": answer, "result": result, "drugs": resolved})
 
 
 async def drug_ask(request: Request):

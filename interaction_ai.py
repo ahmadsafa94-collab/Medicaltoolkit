@@ -24,10 +24,12 @@ than Claude's own training knowledge of any specific drug:
 """
 
 import asyncio
+import json
 import logging
 import re
 
 import cost_ledger
+import interaction_classes
 import interaction_rules
 import name_resolver
 import rxclass
@@ -144,94 +146,257 @@ async def add_drug_classes(drugs: list[dict]) -> None:
 
 
 
-def analyze_interactions(drugs: list[dict], language: str = "English") -> str:
+SEVERITY_EMOJI = {"contraindicated": "🔴", "major": "🟠", "moderate": "🟡", "minor": "🟢", "possible": "⚪"}
+_EN_LABELS = {
+    "bottom_line": "Bottom line", "severity": "Severity", "mechanism": "Mechanism", "effect": "What can happen",
+    "management": "What to do", "source": "Source", "label_says": "Label says", "no_interaction":
+    "No interaction found", "contraindicated": "Contraindicated", "major": "Major", "moderate": "Moderate",
+    "minor": "Minor", "possible": "Possible — not graded by the labels",
+}
+_NOTE_EN = (
+    "Based on FDA labels, the FDA CYP table, class rules and class data only -- not a substitute for a dedicated "
+    "interaction database or a pharmacist. A label not mentioning something does not rule out an interaction."
+)
+_RANK = interaction_classes.RANK
+
+
+def _all_findings(drugs: list[dict]) -> list[dict]:
+    found = (
+        interaction_rules.structured_findings(drugs)
+        + interaction_classes.pd_findings(drugs)
+        + interaction_classes.label_class_findings(drugs)
+    )
+    for i, f in enumerate(found, 1):
+        f["id"] = f"F{i}"
+    return found
+
+
+def _findings_text(found: list[dict]) -> str:
+    lines = []
+    for f in found:
+        sev = f["severity"]
+        grade = f"MINIMUM severity {sev} (established; you may only raise it)" if f["floor"] else (
+            f"suggested severity {sev} (from the label's wording)" if f.get("quote") else "not graded"
+        )
+        parts = [f"{f['id']} [{' + '.join(f['drugs'])}] {f['title']} -- {grade}."]
+        for key in ("mechanism", "effect", "management"):
+            if f.get(key):
+                parts.append(f"{key}: {f[key]}")
+        if f.get("quote"):
+            parts.append(f'label text ({f.get("why")}): "{f["quote"]}"')
+        parts.append(f"source: {f['source']}")
+        lines.append(" | ".join(parts))
+    return "\n".join(lines)
+
+
+def _parse_json(raw: str) -> dict | None:
+    raw = re.sub(r"^```(?:json)?|```$", "", raw.strip(), flags=re.MULTILINE).strip()
+    m = re.search(r"\{.*\}", raw, re.S)
+    try:
+        data = json.loads(m.group(0) if m else raw)
+    except (ValueError, AttributeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _match_name(name: str, names: list[str]) -> str:
+    low = str(name or "").strip().lower()
+    for n in names:
+        if n.lower() == low:
+            return n
+    for n in names:
+        if low and (low in n.lower() or n.lower() in low):
+            return n
+    return str(name or "").strip()
+
+
+def _entry_from_findings(group: list[dict]) -> dict:
+    top = max(group, key=lambda f: _RANK[f["severity"]])
+    named = [f for f in group if not f.get("quote")]  # a rule's title says more than "Label statement"
+    title = max(named, key=lambda f: _RANK[f["severity"]])["title"] if named else top["title"]
+    return {
+        "drugs": list(top["drugs"]), "severity": top["severity"], "title": title,
+        "mechanism": next((f["mechanism"] for f in group if f.get("mechanism")), ""),
+        "effect": next((f["effect"] for f in group if f.get("effect")), ""),
+        "management": next((f["management"] for f in group if f.get("management")), ""),
+        "sources": list(dict.fromkeys(f["source"] for f in group)),
+    }
+
+
+def _build_result(data: dict | None, drugs: list[dict], found: list[dict], language: str) -> dict:
+    names = [d["name"] for d in drugs]
+    data = data or {}
+    entries = []
+    for item in data.get("interactions") or []:
+        if not isinstance(item, dict):
+            continue
+        ds = [_match_name(n, names) for n in (item.get("drugs") or []) if isinstance(n, str)]
+        ds = list(dict.fromkeys(d for d in ds if d))
+        if len(ds) < 2:
+            continue
+        sev = str(item.get("severity") or "possible").lower().strip()
+        sev = sev if sev in _RANK else "possible"
+        sources = item.get("sources") or []
+        entries.append({
+            "drugs": ds, "severity": sev, "title": str(item.get("title") or "")[:120],
+            "mechanism": str(item.get("mechanism") or ""), "effect": str(item.get("effect") or ""),
+            "management": str(item.get("management") or ""),
+            "sources": [str(x) for x in sources][:6] if isinstance(sources, list) else [str(sources)],
+            "_refs": {str(x) for x in (item.get("findings") or []) if isinstance(x, str)},
+        })
+
+    by_set = {}
+    for e in entries:
+        by_set.setdefault(frozenset(e["drugs"]), e)
+    covered = set()
+    for e in entries:
+        covered |= e["_refs"]
+    for f in found:
+        e = by_set.get(frozenset(f["drugs"]))
+        if e is None:
+            continue
+        covered.add(f["id"])
+        # Established minimums: the AI may raise a severity, never lower it.
+        if f["floor"] and _RANK[f["severity"]] > _RANK[e["severity"]]:
+            e["severity"] = f["severity"]
+    # Rule findings the AI left out still get their own block.
+    missing = {}
+    for f in found:
+        if f["id"] not in covered:
+            missing.setdefault(frozenset(f["drugs"]), []).append(f)
+    for key, group in missing.items():
+        e = _entry_from_findings(group)
+        e["_refs"] = {f["id"] for f in group}
+        entries.append(e)
+        by_set[key] = e
+
+    # The labels' own words, shown under each block.
+    for e in entries:
+        key = frozenset(e["drugs"])
+        quotes = [f for f in found if f.get("quote") and frozenset(f["drugs"]) == key]
+        quotes.sort(key=lambda f: -_RANK[f["severity"]])
+        e["quotes"] = [{"source": f["source"], "text": f["quote"]} for f in quotes[:2]]
+        e.pop("_refs", None)
+    entries.sort(key=lambda e: (-_RANK[e["severity"]], len(e["drugs"])))
+
+    flagged = {frozenset(e["drugs"]) for e in entries if len(e["drugs"]) == 2}
+    no_ix = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if frozenset((a, b)) not in flagged and not any({a, b} <= set(e["drugs"]) for e in entries):
+                no_ix.append(f"{a} + {b}")
+
+    labels = dict(_EN_LABELS)
+    if isinstance(data.get("labels"), dict):
+        labels.update({k: str(v) for k, v in data["labels"].items() if k in _EN_LABELS and v})
+    bottom = str(data.get("bottom_line") or "").strip()
+    if not bottom and entries:
+        top = entries[0]
+        bottom = f"{' + '.join(top['drugs'])}: {top['title']} ({labels[top['severity']]})."
+    result = {
+        "bottom_line": bottom, "interactions": entries, "no_interaction": no_ix,
+        "labels": labels, "note": str(data.get("note") or "").strip() or _NOTE_EN, "language": language,
+    }
+    result["markdown"] = to_markdown(result)
+    return result
+
+
+def to_markdown(result: dict) -> str:
+    L = result.get("labels") or _EN_LABELS
+    out = []
+    if result.get("bottom_line"):
+        out.append(f"**{L['bottom_line']}:** {result['bottom_line']}")
+    for e in result.get("interactions") or []:
+        out.append("")
+        out.append(f"### {' + '.join(e['drugs'])}")
+        title = f" — {e['title']}" if e.get("title") else ""
+        out.append(f"- **{L['severity']}:** {SEVERITY_EMOJI.get(e['severity'], '')} {L.get(e['severity'], e['severity'])}{title}")
+        for key in ("mechanism", "effect", "management"):
+            if e.get(key):
+                out.append(f"- **{L[key]}:** {e[key]}")
+        for q in e.get("quotes") or []:
+            out.append(f"- **{L['label_says']}:** \"{q['text']}\" ({q['source']})")
+        if e.get("sources"):
+            out.append(f"- **{L['source']}:** {'; '.join(e['sources'])}")
+    if result.get("no_interaction"):
+        out += ["", f"**{L['no_interaction']}:** {', '.join(result['no_interaction'])}"]
+    if result.get("note"):
+        out += ["", f"_{result['note']}_"]
+    return "\n".join(out).strip()
+
+
+def check_interactions(drugs: list[dict], language: str = "English") -> dict:
     """
-    drugs: [{"name": str, "sections": <drug_lookup.lookup_drug() result>,
-    "classes": [...] (optional, from add_drug_classes)}, ...], at least 2.
-    Asks Claude to read each drug's own FDA label text (interactions,
-    contraindications, boxed warning, relevant warnings, metabolism) and
-    class data, and report every pair in a fixed, scannable format --
-    grounded ONLY in that fetched text.
+    drugs: [{"name", "sections": <drug_lookup.lookup_drug() result>, "classes": [...]}], at least 2.
+    Returns {"bottom_line", "interactions": [{"drugs", "severity", "title", "mechanism", "effect",
+    "management", "sources", "quotes"}], "no_interaction", "labels", "note", "markdown"}.
+
+    The deterministic findings (class rules, high-priority list, FDA table,
+    label sentences that name the other drug or its class) are computed
+    first; the AI writes the blocks from them and from the label text, and
+    every finding is guaranteed a block with at least its established
+    severity even if the AI leaves it out.
     """
-    names = ", ".join(d["name"] for d in drugs)
-    # Up to 5 drugs get the full extra sections; beyond that they shrink so
-    # a 15-drug check stays a sensible size.
+    names = [d["name"] for d in drugs]
     scale = min(1.0, 5 / len(drugs))
     context = "\n\n".join(_label_context(d, scale) for d in drugs)
-    findings = interaction_rules.findings(drugs)
+    found = _all_findings(drugs)
+    english = language.strip().lower() == "english"
 
     system_prompt = (
-        f"You are checking for interactions between these medications: {names}. Below, for EACH drug, "
-        "is text from its own official FDA label (openFDA): Drug Interactions, Contraindications, Boxed "
-        "Warning, the interaction-relevant sentences of its Warnings and its Metabolism/Pharmacokinetics "
-        "sections, its drug classes (the FDA's label classes and the NIH's RxClass), and its entry in the "
-        "FDA's table of drugs that interact with CYP enzymes and transporters (which gives potency: "
-        "strong/moderate/weak inhibitor or inducer, sensitive substrate). Above the label material are "
-        "PRE-COMPUTED FINDINGS, matched exactly from that FDA table and from the expert-panel list of 15 "
-        "high-priority interactions. Rules:\n"
-        "1. Use ONLY the material below -- never your own memorized knowledge of these drugs, even if "
-        "confident. It is the authoritative, current source here.\n"
-        "2. Check EVERY pair. A pair interacts when either label names the other drug, or names a class "
-        "or property the other drug has according to ITS material (classes list, metabolism, warnings) -- "
-        "e.g. A's label says 'avoid strong CYP3A4 inhibitors' and B is listed as a 'Cytochrome P450 3A4 "
-        "Inhibitor'; or A is 'metabolized by CYP2D6' and B's label calls it a strong CYP2D6 inhibitor; or "
-        "both labels warn of QT prolongation, serotonin syndrome, bleeding, CNS/respiratory depression, "
-        "hyperkalemia etc. (an additive effect). Say which way you matched it.\n"
-        "2b. Every PRE-COMPUTED FINDING is established: each one MUST appear in a pair block (several "
-        "findings for one pair go in the same block). A high-priority finding sets the minimum severity "
-        "it states; the labels can only raise it (e.g. to 🔴 when a label says contraindicated). For an "
-        "FDA-table finding, grade by the labels' wording when they address it (a label's 'avoid strong "
-        "CYP3A inhibitors' + the table saying the other drug IS a strong CYP3A inhibitor = that label's "
-        "severity); otherwise use 'Possible — not graded by the labels' and state the expected size of the "
-        "effect from the table's definitions (strong inhibitor + sensitive substrate: exposure up 5-fold "
-        "or more).\n"
-        "3. Severity -- take it from the label's own wording, never invent it:\n"
-        "   🔴 Contraindicated: 'contraindicated', 'do not use/coadminister'.\n"
-        "   🟠 Major: 'avoid', a boxed warning about the combination, or wording like serious, "
-        "life-threatening, fatal.\n"
-        "   🟡 Moderate: 'monitor', 'adjust/reduce the dose', 'use with caution', 'consider'.\n"
-        "   🟢 Minor: the label says the effect is not clinically significant or needs no action.\n"
-        "   When the match is only an inference from classes/metabolism (no label states this "
-        "combination or its class), write 'Possible — not graded by the labels' instead of a colour, "
-        "and say what would make it clinically relevant. RxClass/label classes do not tell potency: "
-        "call an inhibitor or inducer 'strong'/'moderate'/'weak' only when a label or the FDA CYP table "
-        "says so.\n"
-        "4. Exact format (Markdown, for a phone screen):\n"
-        "**Bottom line:** one or two sentences: the most important finding(s) and what to do.\n"
-        "Then one block per interacting pair, most severe first:\n"
-        "### <Drug A> + <Drug B>\n"
-        "- **Severity:** <emoji + level, or 'Possible — not graded by the labels'>\n"
-        "- **Mechanism:** <how, e.g. B inhibits CYP3A4, which clears A -- only as the material states>\n"
-        "- **What can happen:** <the clinical effect the label describes>\n"
-        "- **What to do:** <the label's management advice: avoid, dose change, monitoring; "
-        "'Not stated in the labels' if absent>\n"
-        "- **Source:** <which drug's label and section; 'FDA CYP table'; 'High-priority DDI list'; or "
-        "'class data (RxClass)'>\n"
-        "Finally, one line: **No interaction found in the labels:** <the remaining pairs, "
-        "comma-separated> (omit if none). Do not write a block for those pairs.\n"
-        "5. Be concise: short phrases, no repetition, no preamble.\n"
-        f"6. Write the whole answer in {language}, including the field names (Severity, Mechanism...). "
-        "Drug names and abbreviations normally left in English (CYP3A4, QT, INR) stay as they are; keep "
-        "the colour emoji.\n"
-        "7. End with one short line: based on FDA labels, the FDA CYP table and class data only -- not a "
-        "substitute for a dedicated interaction database or a pharmacist; a label not mentioning "
-        "something does not rule out an interaction.\n"
-        + (f"\nPRE-COMPUTED FINDINGS:\n{findings}\n" if findings else "\nPRE-COMPUTED FINDINGS: none.\n")
+        f"You are checking for interactions between these medications: {', '.join(names)}. Below, for EACH "
+        "drug, is text from its own official FDA label (openFDA): Drug Interactions, Contraindications, Boxed "
+        "Warning, interaction-relevant Warnings and Metabolism/Pharmacokinetics, its drug classes (FDA label "
+        "classes and NIH RxClass) and its entry in the FDA table of CYP/transporter interacting drugs. Above that "
+        "are PRE-COMPUTED FINDINGS (F1, F2...) from fixed rules: pharmacodynamic class rules (bleeding, serotonin "
+        "syndrome, CNS depression, hyperkalemia, QT, etc.), the high-priority DDI list, the FDA CYP table, and "
+        "label sentences that name the other drug or a class it belongs to.\n"
+        "Rules:\n"
+        "1. Use ONLY this material and the findings -- never your own memorized knowledge of these drugs.\n"
+        "2. Check EVERY pair. Every finding MUST be covered by an interaction entry for its drugs (list its id in "
+        "\"findings\"); several findings for the same drugs go in ONE entry. A finding for three or more drugs gets "
+        "its own entry with all of them.\n"
+        "3. Severity is one of: contraindicated, major, moderate, minor, possible. A finding's MINIMUM severity "
+        "may be raised by label wording, never lowered. Otherwise grade from the labels' wording: "
+        "contraindicated = 'contraindicated'/'do not use'; major = 'avoid', boxed warning, serious/fatal; "
+        "moderate = 'monitor', 'adjust dose', 'use with caution'; minor = 'not clinically significant'; "
+        "possible = only an inference from classes or metabolism that no label grades (say what would make it "
+        "relevant). Call an inhibitor strong/moderate/weak only when a label or the FDA table says so.\n"
+        "4. Keep each field short (one or two plain sentences, for a phone screen). \"sources\": which label and "
+        "section, 'FDA CYP table', 'High-priority DDI list', or the class rule named in the finding.\n"
+        f"5. Write all text in {language}. Drug names and abbreviations (CYP3A4, QT, INR) stay as they are.\n"
+        "6. Reply with ONLY a JSON object, no markdown fences:\n"
+        '{"bottom_line": "one or two sentences: the most important finding(s) and what to do",\n'
+        ' "interactions": [{"drugs": ["<exact name>", "<exact name>"], "severity": "major", "title": "<the problem '
+        'in 2-5 words>", "mechanism": "...", "effect": "<what can happen>", "management": "<what to do; \'Not stated '
+        'in the labels\' if absent>", "sources": ["..."], "findings": ["F1"]}],\n'
+        ' "note": "<one line: based on FDA labels, the FDA CYP table and class rules only -- not a substitute for a '
+        'dedicated interaction database or a pharmacist; a label not mentioning something does not rule it out>"'
+        + ("" if english else
+           ',\n "labels": {"bottom_line": "", "severity": "", "mechanism": "", "effect": "", "management": "", '
+           '"source": "", "label_says": "", "no_interaction": "", "contraindicated": "", "major": "", '
+           '"moderate": "", "minor": "", "possible": ""}  <- these English field names translated into '
+           f"{language}: Bottom line, Severity, Mechanism, What can happen, What to do, Source, Label says, "
+           "No interaction found, Contraindicated, Major, Moderate, Minor, Possible -- not graded by the labels")
+        + "}\n"
+        f"Use these exact drug names: {', '.join(names)}. Leave out pairs with no interaction.\n"
+        + (f"\nPRE-COMPUTED FINDINGS:\n{_findings_text(found)}\n" if found else "\nPRE-COMPUTED FINDINGS: none.\n")
         + f"\nFDA LABEL MATERIAL:\n{context}"
     )
 
     try:
         response = client.messages.create(
             model=CLAUDE_MODEL,
-            # Sonnet 5 thinks by default when this is omitted, and thinking
-            # tokens count against max_tokens -- which is sized for the answer.
+            # Thinking tokens would count against max_tokens, which is sized for the answer.
             thinking={"type": "disabled"},
-            max_tokens=3000,
+            max_tokens=5000,
             system=system_prompt,
-            messages=[{"role": "user", "content": f"Check interactions among: {names}"}],
+            messages=[{"role": "user", "content": f"Check interactions among: {', '.join(names)}"}],
         )
     except Exception:
         logger.exception("AI request failed")
+        if found:  # the rule findings alone are still worth showing
+            return _build_result(None, drugs, found, language)
         raise InteractionAIError("The AI service didn't respond properly. Please try again in a moment.")
 
     try:
@@ -239,4 +404,15 @@ def analyze_interactions(drugs: list[dict], language: str = "English") -> str:
     except Exception:
         logger.exception("Cost ledger logging failed (non-fatal)")
 
-    return "".join(block.text for block in response.content if block.type == "text").strip()
+    raw = "".join(block.text for block in response.content if block.type == "text").strip()
+    data = _parse_json(raw)
+    if data is None:
+        logger.warning("Interaction check: unreadable JSON (%d chars)", len(raw))
+        if not found:
+            raise InteractionAIError("The AI's reply came back in an unreadable format. Please try again.")
+    return _build_result(data, drugs, found, language)
+
+
+def analyze_interactions(drugs: list[dict], language: str = "English") -> str:
+    """The check as Markdown text (the Telegram flow)."""
+    return check_interactions(drugs, language)["markdown"]

@@ -59,7 +59,7 @@ KINDS = ("books", "drug", "interactions")
 
 def append_turn(
     user_id: int, topic_id: str, books: list[dict], question: str, answer: str, sources: list,
-    kind: str = "books", title: str | None = None,
+    kind: str = "books", title: str | None = None, data: dict | None = None,
 ) -> None:
     """
     kind: "books" (Ask your books), "drug" (Drug LookUp -- books holds the
@@ -74,7 +74,10 @@ def append_turn(
             topic = {"title": (title or question).strip()[:120], "created": now, "turns": [], "kind": kind}
         topic["updated"] = now
         topic["books"] = [{"book_id": b["book_id"], "title": b["title"]} for b in books]
-        topic["turns"].append({"q": question, "a": answer, "sources": sources, "ts": now})
+        turn = {"q": question, "a": answer, "sources": sources, "ts": now}
+        if data:
+            turn["data"] = data  # structured form of the answer (an interaction check's severity cards)
+        topic["turns"].append(turn)
         topic["turns"] = topic["turns"][-MAX_TURNS_PER_TOPIC:]
         data[topic_id] = topic
         if len(data) > MAX_TOPICS:

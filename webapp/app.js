@@ -3478,7 +3478,7 @@ async function checkInteractions() {
   result.innerHTML = `<p class="muted">Checking interactions…</p>`;
   const myCheck = genId();
   try {
-    const { answer, drugs } = await api("/api/drugs/interactions", {
+    const { answer, result: ixResult, drugs } = await api("/api/drugs/interactions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ names: interactionDrugs, topic_id: (interactionTopicId = myCheck) }),
@@ -3491,7 +3491,7 @@ async function checkInteractions() {
       interactionDrugs = drugs;
       renderInteractionChips();
     }
-    renderInteractionResult(interactionDrugs, answer);
+    renderInteractionResult(interactionDrugs, answer, ixResult);
   } catch (e) {
     if (interactionTopicId !== myCheck) return;  // the screen has moved on to another check
     if (e.status === 404) {
@@ -3513,12 +3513,54 @@ async function checkInteractions() {
   }
 }
 
-function renderInteractionResult(drugs, answer) {
+// One card per interaction, most severe first, with a colour badge; the
+// label's own sentence (when one was matched) folds out under it.
+const IX_SEVERITY_ORDER = ["contraindicated", "major", "moderate", "minor", "possible"];
+
+function interactionCardsHtml(r) {
+  const L = r.labels || {};
+  const counts = {};
+  (r.interactions || []).forEach((e) => { counts[e.severity] = (counts[e.severity] || 0) + 1; });
+  const summary = IX_SEVERITY_ORDER.filter((s) => counts[s])
+    .map((s) => `<span class="ix-badge ix-${s}">${counts[s]} ${escapeHtml(L[s] || s)}</span>`).join("");
+  const field = (key, text) => text
+    ? `<div class="ix-field"><span class="ix-field-name">${escapeHtml(L[key] || key)}</span><span dir="auto">${escapeHtml(text)}</span></div>`
+    : "";
+  const cards = (r.interactions || []).map((e) => {
+    const quotes = (e.quotes || []).map((q) =>
+      `<blockquote dir="auto">“${escapeHtml(q.text)}”<cite>${escapeHtml(q.source)}</cite></blockquote>`).join("");
+    return `
+      <div class="ix-card ix-card-${e.severity}">
+        <div class="ix-card-head">
+          <span class="ix-badge ix-${e.severity}">${escapeHtml(L[e.severity] || e.severity)}</span>
+          <strong class="ix-pair" dir="auto">${escapeHtml(e.drugs.join(" + "))}</strong>
+        </div>
+        ${e.title ? `<p class="ix-title" dir="auto">${escapeHtml(e.title)}</p>` : ""}
+        ${field("mechanism", e.mechanism)}
+        ${field("effect", e.effect)}
+        ${field("management", e.management)}
+        ${quotes ? `<details class="ix-quotes"><summary>${escapeHtml(L.label_says || "Label says")}</summary>${quotes}</details>` : ""}
+        ${(e.sources || []).length ? `<p class="ix-sources">${escapeHtml(L.source || "Source")}: ${escapeHtml(e.sources.join("; "))}</p>` : ""}
+      </div>`;
+  }).join("");
+  return (
+    (r.bottom_line ? `<div class="ix-bottom" dir="auto"><strong>${escapeHtml(L.bottom_line || "Bottom line")}:</strong> ${escapeHtml(r.bottom_line)}</div>` : "") +
+    (summary ? `<div class="ix-summary">${summary}</div>` : "") +
+    cards +
+    ((r.no_interaction || []).length
+      ? `<p class="ix-none"><strong>${escapeHtml(L.no_interaction || "No interaction found")}:</strong> ${escapeHtml(r.no_interaction.join(", "))}</p>`
+      : "") +
+    (r.note ? `<p class="muted ix-note">${escapeHtml(r.note)}</p>` : "")
+  );
+}
+
+function renderInteractionResult(drugs, answer, structured) {
   const result = document.getElementById("interaction-result");
   result.hidden = false;
+  const body = structured && Array.isArray(structured.interactions) ? interactionCardsHtml(structured) : richText(answer);
   result.innerHTML =
     `<p class="muted">${escapeHtml(drugs.join(" · "))}</p>` +
-    `<div class="qa-msg a">${richText(answer)}` +
+    `<div class="qa-msg a ix-result">${body}` +
     (interactionTopicId
       ? `<div class="ask-turn-tools"><button class="mini-btn" data-export-interaction="1">${ic("file-text")} Save as PDF</button></div>`
       : "") +
@@ -3990,7 +4032,7 @@ function wireDrugsTab() {
       interactionTopicId = topicId;
       interactionDrugs = (topic.books || []).map((b) => b.title);
       renderInteractionChips();
-      renderInteractionResult(interactionDrugs, turn.a);
+      renderInteractionResult(interactionDrugs, turn.a, turn.data);
       document.getElementById("interaction-result").scrollIntoView({ block: "start", behavior: "smooth" });
     },
     (deleted) => {

@@ -308,3 +308,26 @@ def findings(drugs: list[dict]) -> str:
             for text in fda_matches(a, b):
                 lines.append(f"- FDA CYP/TRANSPORTER TABLE: {text}.")
     return "\n".join(dict.fromkeys(lines))
+
+
+def structured_findings(drugs: list[dict]) -> list[dict]:
+    """The same findings as findings(), one dict per finding (see interaction_classes for the shape)."""
+    out = []
+    for i, a in enumerate(drugs):
+        for b in drugs[i + 1:]:
+            pair = [a["name"], b["name"]]
+            for text, major in high_priority_matches(a, b):
+                out.append({
+                    "drugs": pair, "severity": "major" if major else "possible", "floor": major,
+                    "title": "High-priority interaction" if major else "QT prolongation",
+                    "mechanism": text, "effect": "", "management": "",
+                    "source": "High-priority DDI list (Phansalkar et al., JAMIA 2012)"
+                    + ("" if major else ": both labels mention QT prolongation"),
+                })
+            for text in fda_matches(a, b):
+                out.append({
+                    "drugs": pair, "severity": "possible", "floor": False, "title": "Metabolism (CYP/transporter)",
+                    "mechanism": text, "effect": "", "management": "",
+                    "source": f"FDA table of CYP/transporter interacting drugs ({FDA_AS_OF})",
+                })
+    return out
