@@ -593,7 +593,7 @@ async def _show_specialties(answer_fn) -> None:
     if catalog:
         for spec in catalog:
             ready = sum(1 for b in spec["books"] if b["qa_indexed"])
-            lines.append(f"• {spec['name']}: {len(spec['books'])} book(s), {ready} ready")
+            lines.append(f"• {spec['name']}: " + (f"{len(spec['books'])} book(s), {ready} ready" if spec["books"] else "coming soon"))
         lines += ["", "Pick a specialty to add books to it, or create a new one."]
     else:
         lines.append("No specialties yet. Create the first one.")

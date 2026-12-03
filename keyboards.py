@@ -516,10 +516,11 @@ def specialty_key(name: str) -> str:
 
 def admin_specialties_kb(catalog: list[dict]) -> InlineKeyboardMarkup:
     """One button per specialty (with its book count), plus "New specialty"."""
-    rows = [
-        [InlineKeyboardButton(text=f"🏥 {s['name']} ({len(s['books'])})", callback_data=f"admin:shspec:{specialty_key(s['name'])}")]
+    buttons = [
+        InlineKeyboardButton(text=f"{s['name']} ({len(s['books'])})", callback_data=f"admin:shspec:{specialty_key(s['name'])}")
         for s in catalog
     ]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]  # every specialty is listed: two per row
     rows.append([InlineKeyboardButton(text="➕ New specialty", callback_data="admin:shnew")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

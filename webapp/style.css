@@ -1220,3 +1220,7 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .page-range input { width: 76px; padding: 8px; border-radius: 8px; }
 .page-range .btn { flex: 1 1 100%; }
 .page-range-hint { margin: 4px 0 0; font-size: 0.85em; }
+
+/* A specialty with no books yet */
+.coming-soon { text-align: center; padding: 24px 12px; }
+.coming-soon p { margin: 4px 0; }

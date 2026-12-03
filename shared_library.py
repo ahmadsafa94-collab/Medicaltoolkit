@@ -34,7 +34,24 @@ BOOKS_DIR = os.path.join(SHARED_DIR, "books")
 _REGISTRY_PATH = os.path.join(SHARED_DIR, "library.json")
 
 MAX_SPECIALTY_NAME_CHARS = 40
-MAX_SPECIALTIES = 60
+MAX_SPECIALTIES = 120
+
+# Every specialty is listed, even before it has books ("Coming soon" in the
+# app). Only the ones the admin creates or adds books to are stored; these
+# are merged in when listing. Basic sciences are included because students
+# study them as subjects in their own right.
+STANDARD_SPECIALTIES = [
+    "Allergy and Immunology", "Anatomy", "Anesthesiology", "Biochemistry", "Cardiology",
+    "Cardiothoracic Surgery", "Critical Care Medicine", "Dermatology", "Emergency Medicine",
+    "Endocrinology", "Family Medicine", "Forensic Medicine", "Gastroenterology", "Genetics",
+    "Geriatrics", "Hematology", "Histology and Embryology", "Infectious Diseases", "Internal Medicine",
+    "Microbiology", "Neonatology", "Nephrology", "Neurology", "Neurosurgery", "Nuclear Medicine",
+    "Obstetrics and Gynecology", "Oncology", "Ophthalmology", "Orthopedics", "Otolaryngology (ENT)",
+    "Pain Medicine", "Palliative Care", "Pathology", "Pediatric Surgery", "Pediatrics", "Pharmacology",
+    "Physical Medicine and Rehabilitation", "Physiology", "Plastic Surgery", "Psychiatry", "Public Health",
+    "Pulmonology", "Radiation Oncology", "Radiology", "Rheumatology", "Sports Medicine", "Surgery",
+    "Toxicology", "Urology", "Vascular Surgery",
+]
 
 _lock = threading.RLock()
 
@@ -85,16 +102,28 @@ def clean_specialty_name(name) -> str:
     return name
 
 
+def _key(name: str) -> str:
+    """Compare names loosely: "Obstetrics & Gynecology" is "obstetrics and gynecology"."""
+    return " ".join(name.lower().replace("&", " and ").split())
+
+
 def _match(specialties: list[str], name: str) -> str | None:
     """The stored spelling of a specialty, matched case-insensitively."""
     for s in specialties:
-        if s.lower() == name.lower():
+        if _key(s) == _key(name):
             return s
     return None
 
 
+def _all_names(stored: list[str]) -> list[str]:
+    """The stored specialties plus every standard one not stored yet, in name order."""
+    names = list(stored)
+    names += [n for n in STANDARD_SPECIALTIES if not _match(stored, n)]
+    return sorted(names, key=str.lower)
+
+
 def list_specialties() -> list[str]:
-    return list(_load()["specialties"])
+    return _all_names(_load()["specialties"])
 
 
 def add_specialty(name: str) -> str:
@@ -116,11 +145,16 @@ def remove_specialty(name: str) -> None:
     """Only an EMPTY specialty can be removed -- books are removed one by one, on purpose."""
     with _lock:
         data = _load()
-        existing = _match(data["specialties"], clean_specialty_name(name))
+        name = clean_specialty_name(name)
+        existing = _match(data["specialties"], name)
         if not existing:
+            if _match(STANDARD_SPECIALTIES, name):
+                raise SharedLibraryError("This is one of the standard specialties: it stays in the list, shown as coming soon.")
             return
         if any(b["specialty"] == existing for b in data["books"].values()):
             raise SharedLibraryError("Remove this specialty's books first.")
+        if _match(STANDARD_SPECIALTIES, existing):
+            raise SharedLibraryError("This is one of the standard specialties: it stays in the list, shown as coming soon.")
         data["specialties"].remove(existing)
         _save(data)
 
@@ -253,7 +287,7 @@ def catalog() -> list[dict]:
     """
     data = _load()
     out = []
-    for name in data["specialties"]:
+    for name in _all_names(data["specialties"]):
         books = [
             {
                 "book_id": bid,
@@ -270,5 +304,5 @@ def catalog() -> list[dict]:
         ]
         # Volumes of one book sort together, in volume order.
         books.sort(key=lambda b: ((b["series"] or b["title"]).lower(), b["volume"] or 0))
-        out.append({"name": name, "books": books})
+        out.append({"name": name, "books": books, "coming_soon": not books})
     return out

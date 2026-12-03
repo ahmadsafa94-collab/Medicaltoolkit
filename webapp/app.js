@@ -325,6 +325,21 @@ let shelfSpecialty = null;
 let shelfSpecChosen = false;
 let askSpecChosen = false;
 
+// Every specialty is listed; one with no books yet says "coming soon".
+function specialtyLabel(spec, extra = "") {
+  return spec.books.length ? `${spec.name} (${spec.books.length})${extra}` : `${spec.name} · coming soon`;
+}
+
+// With nothing chosen, open on the first specialty that has books.
+function firstStocked(catalog) {
+  const s = catalog.find((x) => x.books.length) || catalog[0];
+  return s ? s.name : null;
+}
+
+function comingSoonHtml(name) {
+  return `<div class="coming-soon"><p><strong>Coming soon</strong></p><p class="muted">${escapeHtml(name)} books are on their way.</p></div>`;
+}
+
 function preferredSpecialty(names) {
   const want = me && me.specialty ? me.specialty.toLowerCase() : null;
   return want ? names.find((n) => n.toLowerCase() === want) || null : null;
@@ -383,10 +398,10 @@ async function loadSpecialtyShelf() {
   const select = document.getElementById("shelf-specialty");
   const names = shelfCatalog.map((x) => x.name);
   if (!shelfSpecChosen && preferredSpecialty(names)) shelfSpecialty = preferredSpecialty(names);
-  if (!names.includes(shelfSpecialty)) shelfSpecialty = askSpecialty && names.includes(askSpecialty) ? askSpecialty : names[0] || null;
+  if (!names.includes(shelfSpecialty)) shelfSpecialty = askSpecialty && names.includes(askSpecialty) ? askSpecialty : firstStocked(shelfCatalog);
   select.hidden = !names.length;
   select.innerHTML = shelfCatalog
-    .map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === shelfSpecialty ? "selected" : ""}>${escapeHtml(x.name)} (${x.books.length})</option>`)
+    .map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === shelfSpecialty ? "selected" : ""}>${escapeHtml(specialtyLabel(x))}</option>`)
     .join("");
   renderSpecialtyShelf();
 }
@@ -424,9 +439,8 @@ function renderSpecialtyShelf() {
   }
   document.getElementById("shelf-specialty").disabled = words.length > 0;
   empty.hidden = books.length > 0;
-  empty.textContent = words.length
-    ? `No specialty book matches “${shelfQuery}”.`
-    : shelfCatalog && shelfCatalog.length ? "No books in this specialty yet." : "No specialty libraries yet.";
+  if (!words.length && shelfSpecialty) empty.innerHTML = comingSoonHtml(shelfSpecialty);
+  else empty.textContent = words.length ? `No specialty book matches “${shelfQuery}”.` : "No specialty libraries yet.";
   renderShelf(grid, books, { shared: true });
 }
 
@@ -4042,7 +4056,7 @@ async function loadAskLibrary({ quiet = false } = {}) {
   askSelected.forEach((id) => { if (!askable.has(id)) askSelected.delete(id); });
   const names = askLib.specialties.map((s) => s.name);
   if (!askSpecChosen && preferredSpecialty(names)) askSpecialty = preferredSpecialty(names);
-  if (!names.includes(askSpecialty)) askSpecialty = names[0] || null;
+  if (!names.includes(askSpecialty)) askSpecialty = firstStocked(askLib.specialties);
   // A background refresh must not rebuild the list under a title being typed.
   if (!(quiet && askEditingId)) renderAskLibrary();
 
@@ -4107,7 +4121,7 @@ function renderAskSpecialtyOptions() {
   document.getElementById("ask-specialty").innerHTML = askLib.specialties
     .map((s) => {
       const ticked = s.books.filter((b) => askSelected.has(b.book_id)).length;
-      const label = `${s.name} (${s.books.length})${ticked ? ` — ${ticked} ticked` : ""}`;
+      const label = specialtyLabel(s, ticked ? ` — ${ticked} ticked` : "");
       return `<option value="${escapeHtml(s.name)}" ${s.name === askSpecialty ? "selected" : ""}>${escapeHtml(label)}</option>`;
     })
     .join("");
@@ -4183,7 +4197,7 @@ function renderAskLibrary() {
       const spec = askLib.specialties.find((s) => s.name === askSpecialty);
       sharedBox.innerHTML = spec && spec.books.length
         ? askListHtml(spec.books, { shared: true })
-        : `<p class="muted">No books in this specialty yet.</p>`;
+        : comingSoonHtml(askSpecialty || "");
     }
   } else {
     select.hidden = true;
