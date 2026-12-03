@@ -1274,7 +1274,11 @@ CASE_AI_TIMEOUT_SECONDS = 120
 
 
 async def create_case(request: Request):
-    """Builds a patient case from one chapter (a job: it takes 10-30 s). Costs one quiz from the allowance."""
+    """
+    Builds a patient case from one chapter (a job: it takes 10-30 s, or no
+    time when a pooled case from a library book is reused). Counts as one of
+    the plan's daily cases (config.TIERS daily_cases).
+    """
     user = require_user(request)
     book_id = request.path_params["book_id"]
     book = _book_or_404(user["id"], book_id)
@@ -1292,14 +1296,14 @@ async def create_case(request: Request):
             return await asyncio.wait_for(
                 asyncio.to_thread(
                     case_practice.create, user["id"], book_id, book["title"], book["pdf_path"], chapters[index], level,
-                    subscriptions.get_language(user["id"]),
+                    subscriptions.get_language(user["id"]), shared_library.is_shared_id(book_id),
                 ),
                 timeout=CASE_AI_TIMEOUT_SECONDS,
             )
         except case_practice.CaseError as e:
             raise RuntimeError(str(e))
 
-    started = start_metered_job(book_id, "case", job(), user["id"], "quizzes")
+    started = start_metered_job(book_id, "case", job(), user["id"], "cases")
     return JSONResponse({"started": started})
 
 

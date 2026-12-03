@@ -6279,7 +6279,7 @@ function renderBuyButtons() {
 
 const PLAN_FEATURE_NAMES = {
   questions: "AI questions", summaries: "Summaries", quizzes: "Quizzes", flashcards: "Flashcard sets",
-  interactions: "Interaction checks", books: "Book uploads",
+  interactions: "Interaction checks", books: "Book uploads", cases: "Patient cases",
 };
 
 function capText(n) {
@@ -6303,6 +6303,7 @@ function planTableHtml() {
       `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
     ];
+    if (p.daily_cases) lines.splice(1, 0, `${p.daily_cases} patient practice case${p.daily_cases === 1 ? "" : "s"} a day`);
     if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
     return `<div class="plan-card${p.tier === current ? " is-current" : ""}">` +
       `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
@@ -6345,7 +6346,12 @@ function planUsageHtml(plan) {
   if (plan.credits && !plan.credits.unlimited) {
     const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
       .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
-    return creditMeterHtml(plan.credits) +
+    const caseLimit = (plan.limits || {}).cases;
+    const caseRow = caseLimit != null
+      ? `<div class="access-card"><div class="access-row${((plan.usage || {}).cases || 0) >= caseLimit ? " is-full" : ""}">${ic("stethoscope")}<span>Patient cases today</span>` +
+        `<b>${(plan.usage || {}).cases || 0} / ${caseLimit}</b></div></div>`
+      : "";
+    return creditMeterHtml(plan.credits) + caseRow +
       (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
   }
   const rows = Object.entries(plan.limits || {}).map(([f, limit]) => {
@@ -7047,7 +7053,8 @@ function featureLabel(f) {
     chapter_split: "Chapter division", chapter_ai: "Chapter tools", book_indexing: "Book indexing (search)",
     query_embedding: "Search (questions)", rerank: "Search ranking", reader_explain: "Explain (reader)",
     medical_check: "Medical-book check", question_translation: "Translations", ui_translation: "Translations",
-    name_resolver: "Drug name matching",
+    name_resolver: "Drug name matching", case_create: "Patient cases (new)", case_turn: "Patient cases (messages)",
+    case_feedback: "Patient cases (feedback)", patient_review: "Patients (dose review)",
   };
   return names[f] || f.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 }
@@ -7770,6 +7777,16 @@ let caseLevel = "student";
 let caseOpen = null;      // the case on screen (public view)
 let caseBusy = false;
 
+// "Counts as one of your 3 patient cases a day (Pro plan)." -- from config.TIERS daily_cases.
+function caseAllowanceText() {
+  const plan = me && me.plan;
+  if (!plan || plan.tier === "admin") return "";
+  const limit = (plan.limits || {}).cases;
+  if (limit == null) return "";
+  if (!limit) return "Patient cases come with the Basic, Pro and Max plans.";
+  return `Counts as one of your ${limit} patient case${limit === 1 ? "" : "s"} a day (${plan.label} plan).`;
+}
+
 async function handleCaseMenu() {
   const chapters = currentBook.chapters || [];
   if (!chapters.length) {
@@ -7789,7 +7806,7 @@ async function handleCaseMenu() {
       <button class="diff-btn" data-level="resident">Resident: with distractors</button>
     </div>
     <div style="margin-top:12px;"><button class="btn" id="case-start">${ic("stethoscope")} Meet the patient</button></div>
-    <p class="muted">Uses one quiz from your daily allowance. Works best on clinical chapters.</p>
+    <p class="muted">${escapeHtml(caseAllowanceText())} Works best on clinical chapters.</p>
     <div id="case-result"></div>
     <div id="case-list"></div>
   `);

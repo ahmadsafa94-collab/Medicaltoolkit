@@ -93,6 +93,9 @@ def _plan_summary_text(user_id: int) -> str:
         credits = summary.get("credits")
         if credits and not credits.get("unlimited"):
             lines.extend(subscriptions.credit_bar_text(credits))
+            case_cap = summary["limits"].get("cases")
+            if case_cap is not None:
+                lines.append(f"Patient practice cases today: {summary['usage'].get('cases', 0)}/{case_cap}")
         else:
             lines.append("Used so far:")
             for feature, limit in summary["limits"].items():

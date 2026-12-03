@@ -59,6 +59,7 @@ from config import (
     FREE_DAILY_QUESTIONS,
     FREE_DAILY_BOOK_PROCESSING,
     FREE_DAILY_FLASHCARD_SETS,
+    FREE_DAILY_CASES,
     FREE_SHELF_BOOKS,
 )
 
@@ -78,6 +79,7 @@ FREE_LIMITS = {
     "questions": FREE_DAILY_QUESTIONS,
     "books": FREE_DAILY_BOOK_PROCESSING,
     "flashcards": FREE_DAILY_FLASHCARD_SETS,
+    "cases": FREE_DAILY_CASES,
 }
 MONTHLY_FEATURES = ("books",)
 FEATURE_LABELS = {
@@ -87,6 +89,7 @@ FEATURE_LABELS = {
     "books": "book uploads/chapter splits",
     "flashcards": "flashcard sets",
     "interactions": "drug interaction checks",
+    "cases": "patient practice cases",
 }
 # Tier features that are on or off (config.TIERS), as customers read them.
 TIER_FEATURE_LABELS = {
@@ -737,10 +740,13 @@ def limit_for(tier: str | None, feature: str) -> int | None:
     """
     The count cap on `feature`: guests' FREE_LIMITS (per day, or per month
     for MONTHLY_FEATURES). Paid plans have no count caps -- credits limit
-    them instead (see consume) -- and the admin has none at all.
+    them instead (see consume) -- except patient practice cases, capped per
+    day by each plan's daily_cases. The admin has none at all.
     """
     if tier is None:
         return FREE_LIMITS.get(feature, 0)
+    if feature == "cases" and tier in TIERS:
+        return TIERS[tier].get("daily_cases")
     return None
 
 
@@ -882,7 +888,7 @@ def check_shelf_capacity(user_id: int, current_count: int) -> None:
         raise ShelfLimitReached(current_count, limit=limit, tier=tier)
 
 
-PLAN_FEATURES = ("questions", "summaries", "quizzes", "flashcards", "interactions", "books")
+PLAN_FEATURES = ("questions", "summaries", "quizzes", "flashcards", "interactions", "books", "cases")
 
 
 def usage_summary(user_id: int) -> dict:

@@ -29,6 +29,8 @@ from config import (
     CLAUDE_INPUT_PRICE_PER_MILLION_USD,
     CLAUDE_OUTPUT_PRICE_PER_MILLION_USD,
     CLAUDE_MODEL_PRICES_USD,
+    CLAUDE_CACHE_READ_MULTIPLIER,
+    CLAUDE_CACHE_WRITE_MULTIPLIER,
     VOYAGE_PRICE_PER_MILLION_USD,
     VOYAGE_RERANK_PRICE_PER_MILLION_USD,
 )
@@ -147,10 +149,20 @@ def record_claude_response(feature: str, response, user_id: int | None = None) -
     output_tokens = getattr(usage, "output_tokens", None) if usage else None
     if not isinstance(input_tokens, int) or not isinstance(output_tokens, int):
         return 0.0
+    # With prompt caching, input_tokens is only the uncached part: what was
+    # written to or read from the cache is reported (and billed) separately.
+    cache_write = getattr(usage, "cache_creation_input_tokens", None) or 0
+    cache_read = getattr(usage, "cache_read_input_tokens", None) or 0
+    cache_write = cache_write if isinstance(cache_write, int) else 0
+    cache_read = cache_read if isinstance(cache_read, int) else 0
 
     model = getattr(response, "model", None)
     in_price, out_price = _claude_prices(model)
-    usd = input_tokens / 1_000_000 * in_price + output_tokens / 1_000_000 * out_price
+    usd = (
+        (input_tokens + cache_write * CLAUDE_CACHE_WRITE_MULTIPLIER + cache_read * CLAUDE_CACHE_READ_MULTIPLIER)
+        / 1_000_000 * in_price
+        + output_tokens / 1_000_000 * out_price
+    )
     entry = {
         "ts": time.time(),
         "kind": "claude",
@@ -160,6 +172,9 @@ def record_claude_response(feature: str, response, user_id: int | None = None) -
         "output_tokens": output_tokens,
         "usd": usd,
     }
+    if cache_write or cache_read:
+        entry["cache_write_tokens"] = cache_write
+        entry["cache_read_tokens"] = cache_read
     if isinstance(model, str):
         entry["model"] = model
     _append(entry)

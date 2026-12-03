@@ -222,6 +222,8 @@ FREE_DAILY_QUESTIONS = 3
 # Flashcard generation used to draw from the summaries allowance, which
 # confused users ("why did making cards use up a summary?").
 FREE_DAILY_FLASHCARD_SETS = 0
+# Patient practice cases: guests none (each is a whole AI conversation).
+FREE_DAILY_CASES = 0
 # Uploading a PDF (or re-dividing one) runs an AI chapter split over up to
 # 1,000 pages -- the single most expensive thing a free user can trigger,
 # and repeatable by deleting and re-uploading. (Indexing for "Ask my book"
@@ -258,6 +260,11 @@ SALES_BOT_NAME = "Medic SalesBot"
 #   shelf_books  books kept on the shelf at once (None = unlimited)
 #   multi_book   asking several books in one question
 #   export       PDF / Anki exports
+#   daily_cases  patient practice cases a day (case_practice.py). A cap
+#                on top of credits: one case is a whole conversation, so
+#                this keeps a heavy user's month of credits from going on
+#                cases alone. A case reused from the library costs ~nothing
+#                but still counts.
 #   devices      devices signed in at once (the Telegram account counts as
 #                one); signing in on one more signs the oldest out. 1 on
 #                every plan: one login at a time, so an account can't be
@@ -274,6 +281,7 @@ SALES_BOT_NAME = "Medic SalesBot"
 CREDIT_USD = 0.01
 TIERS = {
     "basic": {
+        "daily_cases": 1,
         "label": "Basic",
         "blurb": "For light use",
         "monthly_credits": 150,
@@ -284,6 +292,7 @@ TIERS = {
         "prices_usd": {30: 5, 90: 12, 180: 16, 365: 29},
     },
     "pro": {
+        "daily_cases": 3,
         "label": "Pro",
         "blurb": "For moderate use",
         "monthly_credits": 350,
@@ -294,6 +303,7 @@ TIERS = {
         "prices_usd": {30: 10, 90: 25, 180: 34, 365: 59},
     },
     "max": {
+        "daily_cases": 5,
         "label": "Max",
         "blurb": "For heavy use",
         "monthly_credits": 700,
@@ -337,7 +347,11 @@ CLAUDE_OUTPUT_PRICE_PER_MILLION_USD = 10.0
 # uses the two values above.
 CLAUDE_MODEL_PRICES_USD = {
     "claude-haiku-4-5": (1.0, 5.0),
+    "claude-haiku-5-5": (0.10, 0.50),
 }
+# Prompt caching: a cache write costs 1.25x the input price, a cache read 0.1x.
+CLAUDE_CACHE_WRITE_MULTIPLIER = 1.25
+CLAUDE_CACHE_READ_MULTIPLIER = 0.10
 VOYAGE_PRICE_PER_MILLION_USD = 0.12         # voyage-context-4
 VOYAGE_RERANK_PRICE_PER_MILLION_USD = 0.05  # rerank-2.5
 

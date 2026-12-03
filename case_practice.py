@@ -16,18 +16,31 @@ view of a case that leaves this module before then.
 
 Cases are small JSON files under STORAGE_DIR/<user>/cases/, newest
 MAX_CASES_PER_USER kept.
+
+Two things keep the cost down without changing what the student gets:
+  - Each turn re-sends the same case sheet and the conversation so far, so
+    reply() marks them for prompt caching: what was already sent is read
+    back at a tenth of the price.
+  - Cases built from a specialty-library book (shared by everyone) are kept
+    in a pool by chapter pages, level and language. The next student who
+    picks that chapter gets a pooled case they haven't played, with no AI
+    call; only when they've played them all is a new one written (and added
+    to the pool, up to MAX_POOL_CASES).
 """
 
 import json
 import logging
 import os
 import re
+import hashlib
+import random
 import secrets
+import threading
 import time
 
 import cost_ledger
 from chapter_ai import ChapterAIError, extract_text_for_page_range
-from config import CLAUDE_MODEL
+from config import CLAUDE_MODEL, STORAGE_DIR
 from paths import user_dir
 from pdf_processor import client  # the shared Anthropic client
 
@@ -37,6 +50,8 @@ MAX_CASE_CONTEXT_CHARS = 45_000
 MAX_TURNS = 30               # student messages in one case
 MAX_MESSAGE_CHARS = 600
 MAX_CASES_PER_USER = 20
+MAX_POOL_CASES = 30          # pooled cases kept per library chapter + level + language
+CASE_TURN_MODEL = CLAUDE_MODEL  # the model that plays the patient (create and assess use CLAUDE_MODEL)
 LEVELS = {
     "student": "a typical, textbook presentation with clear clues",
     "resident": "a realistic presentation with one or two distracting or atypical features, where the tests matter",
@@ -153,13 +168,82 @@ def public(case: dict) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Pool of cases from specialty-library books
+# ---------------------------------------------------------------------------
+
+_POOL_DIR = os.path.join(STORAGE_DIR, "_case_pool")
+_pool_lock = threading.Lock()
+
+
+def _pool_path(book_id: str, chapter: dict, level: str, language: str) -> str:
+    key = f"{book_id}|{chapter['start_page']}|{chapter['end_page']}|{level}|{language}"
+    return os.path.join(_POOL_DIR, hashlib.sha1(key.encode()).hexdigest()[:24] + ".json")
+
+
+def _read_json(path: str, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _write_json(path: str, data) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def _played_path(user_id: int) -> str:
+    # Not *.json: _prune and list_cases only look at case files.
+    return os.path.join(_dir(user_id), "played_pool.list")
+
+
+def _played(user_id: int) -> set:
+    return set(_read_json(_played_path(user_id), []))
+
+
+def _mark_played(user_id: int, pool_id: str) -> None:
+    played = _read_json(_played_path(user_id), [])
+    if pool_id not in played:
+        played.append(pool_id)
+        _write_json(_played_path(user_id), played[-500:])
+
+
+def _from_pool(user_id: int, path: str) -> dict | None:
+    """A pooled case this user hasn't played, or None."""
+    played = _played(user_id)
+    with _pool_lock:
+        pool = _read_json(path, [])
+    fresh = [e for e in pool if e.get("pool_id") not in played]
+    return random.choice(fresh) if fresh else None
+
+
+def _add_to_pool(path: str, hidden: dict) -> str:
+    entry = {"pool_id": secrets.token_hex(8), "hidden": hidden, "created_at": int(time.time())}
+    with _pool_lock:
+        pool = _read_json(path, [])
+        if len(pool) < MAX_POOL_CASES:
+            pool.append(entry)
+            _write_json(path, pool)
+    return entry["pool_id"]
+
+
+def pool_size(book_id: str, chapter: dict, level: str, language: str) -> int:
+    with _pool_lock:
+        return len(_read_json(_pool_path(book_id, chapter, level, language), []))
+
+
+# ---------------------------------------------------------------------------
 # AI
 # ---------------------------------------------------------------------------
 
-def _ask(purpose: str, system: str, messages: list, max_tokens: int) -> str:
+def _ask(purpose: str, system, messages: list, max_tokens: int, model: str = CLAUDE_MODEL) -> str:
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=model,
             thinking={"type": "disabled"},  # thinking tokens would count against max_tokens
             max_tokens=max_tokens,
             system=system,
@@ -196,10 +280,39 @@ def _text(value, limit: int) -> str:
 
 def create(
     user_id: int, book_id: str, book_title: str, pdf_path: str, chapter: dict, level: str, language: str,
+    shared: bool = False,
 ) -> dict:
-    """Blocking (run in a thread). Returns the public view of the new case."""
+    """
+    Blocking (run in a thread). Returns the public view of the new case.
+    shared: the book is a specialty-library book, so its cases are pooled.
+    """
     if level not in LEVELS:
         raise CaseError("Pick a level.")
+    pool_path = _pool_path(book_id, chapter, level, language) if shared else None
+    pooled = _from_pool(user_id, pool_path) if shared else None
+    if pooled:
+        return _start(user_id, book_id, book_title, chapter, level, language, pooled["hidden"], pooled["pool_id"])
+    hidden = _write_case(book_title, pdf_path, chapter, level, language)
+    pool_id = _add_to_pool(pool_path, hidden) if shared else None
+    return _start(user_id, book_id, book_title, chapter, level, language, hidden, pool_id)
+
+
+def _start(user_id, book_id, book_title, chapter, level, language, hidden, pool_id) -> dict:
+    case = {
+        "id": secrets.token_hex(8), "book_id": book_id, "book_title": book_title, "chapter_title": chapter["title"],
+        "start_page": chapter["start_page"], "end_page": chapter["end_page"], "level": level, "language": language,
+        "created_at": int(time.time()), "hidden": hidden, "messages": [], "feedback": None,
+    }
+    if pool_id:
+        case["pool_id"] = pool_id
+        _mark_played(user_id, pool_id)
+    save(user_id, case)
+    _prune(user_id)
+    return public(case)
+
+
+def _write_case(book_title: str, pdf_path: str, chapter: dict, level: str, language: str) -> dict:
+    """One AI call: the chapter's text -> the hidden case."""
     try:
         text, _ = extract_text_for_page_range(
             pdf_path, chapter["start_page"], chapter["end_page"], max_chars=MAX_CASE_CONTEXT_CHARS
@@ -256,14 +369,7 @@ def create(
     }
     if not hidden["opening"] or not hidden["diagnosis"]:
         raise CaseError("The AI's case came back incomplete. Please try again.")
-    case = {
-        "id": secrets.token_hex(8), "book_id": book_id, "book_title": book_title, "chapter_title": chapter["title"],
-        "start_page": chapter["start_page"], "end_page": chapter["end_page"], "level": level, "language": language,
-        "created_at": int(time.time()), "hidden": hidden, "messages": [], "feedback": None,
-    }
-    save(user_id, case)
-    _prune(user_id)
-    return public(case)
+    return hidden
 
 
 def _case_sheet(hidden: dict) -> str:
@@ -316,8 +422,17 @@ def reply(user_id: int, case: dict, text: str) -> dict:
             history.append({"role": "user", "content": m["text"]})
         else:
             history.append({"role": "assistant", "content": ("P: " if m["role"] == "patient" else "F: ") + m["text"]})
-    history.append({"role": "user", "content": text})
-    raw = _ask("case_turn", system, history, 400)
+    # Prompt caching: the case sheet and everything said so far are the same
+    # prefix as last turn, so they are read back from the cache (a tenth of
+    # the price) and only the new message is paid in full. The second mark,
+    # on the newest message, stores this turn's prefix for the next one.
+    history.append({"role": "user", "content": [
+        {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}},
+    ]})
+    raw = _ask(
+        "case_turn", [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], history, 400,
+        model=CASE_TURN_MODEL,
+    )
     role = "finding" if raw[:2].upper() == "F:" else "patient"
     answer = re.sub(r"^\s*[PF]:\s*", "", raw).strip() or "…"
     case["messages"].append({"role": "student", "text": text})
