@@ -130,8 +130,20 @@ def answer_question(
         )
         + f"7. Respond in {language}.\n"
         + f"\nFDA LABEL EXCERPTS FOR {drug_name.upper()}:\n{context}"
-        + web_block
     )
+    if history:
+        # A follow-up re-sends the same rules and label, which is most of
+        # the prompt. Marked as a cache point, the next follow-up on this
+        # drug (within a few minutes) reads it at a tenth of the price. The
+        # wording is untouched; website passages change with each question,
+        # so they sit after the cached part. A first question is sent
+        # exactly as before -- caching it would cost more than it saves for
+        # everyone who asks only once.
+        system = [{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}]
+        if web_block:
+            system.append({"type": "text", "text": web_block})
+    else:
+        system = system_prompt + web_block
 
     messages = []
     for turn in history:
@@ -146,7 +158,7 @@ def answer_question(
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},
             max_tokens=1200,
-            system=system_prompt,
+            system=system,
             messages=messages,
         )
     except Exception:

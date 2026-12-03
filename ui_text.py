@@ -750,7 +750,7 @@ def _translate(language: str, strings: list[str]) -> dict[str, str]:
     return out
 
 
-def _translate_chunk(language: str, strings: list[str]) -> dict[str, str]:
+def _translate_chunk(language: str, strings: list[str], model: str | None = None) -> dict[str, str]:
     """One Claude call for the chunk; returns {english: translated} for what came back usable."""
     system_prompt = (
         f"Translate each UI label of a medical study app from English into {language}.\n\n"
@@ -766,8 +766,9 @@ def _translate_chunk(language: str, strings: list[str]) -> dict[str, str]:
         "separator, nothing added, dropped, rounded or converted. These include doses and lab values."
     )
     response = client.messages.create(
-        model=TRANSLATION_MODEL,
+        model=model or TRANSLATION_MODEL,
         max_tokens=_MAX_TOKENS,
+        **({"thinking": {"type": "disabled"}} if model else {}),
         system=system_prompt,
         messages=[{"role": "user", "content": json.dumps(strings, ensure_ascii=False)}],
     )
@@ -787,7 +788,7 @@ def _translate_chunk(language: str, strings: list[str]) -> dict[str, str]:
                 "UI translation into %s hit max_tokens for %d strings -- retrying in halves", language, len(strings)
             )
             mid = len(strings) // 2
-            return {**_translate_chunk(language, strings[:mid]), **_translate_chunk(language, strings[mid:])}
+            return {**_translate_chunk(language, strings[:mid], model), **_translate_chunk(language, strings[mid:], model)}
         logger.warning("UI translation into %s hit max_tokens for one %d-char string -- left in English",
                        language, len(strings[0]))
         return {}

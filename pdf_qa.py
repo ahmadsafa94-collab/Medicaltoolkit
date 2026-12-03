@@ -448,7 +448,7 @@ def _search_query_text(question: str, history: list[dict]) -> str:
 QA_CONTEXTUAL_TOP_K = 10  # extra history-aware candidates folded in on top of the plain-question search
 
 
-async def translate_question_for_search(question: str, language: str) -> str:
+async def translate_question_for_search(question: str, language: str, model: str | None = None) -> str:
     """
     Translate a non-English question into English for retrieval.
 
@@ -466,7 +466,7 @@ async def translate_question_for_search(question: str, language: str) -> str:
     try:
         response = await asyncio.to_thread(
             claude_client.messages.create,
-            model=CLAUDE_MODEL,
+            model=model or CLAUDE_MODEL,
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},

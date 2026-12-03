@@ -1231,7 +1231,7 @@ async def passages(site_id: str, query: str) -> list[dict]:
     return out
 
 
-async def search_terms(question: str) -> str:
+async def search_terms(question: str, model: str | None = None) -> str:
     """
     A question becomes a few search words: a website's search box (PubMed's
     included) does badly with a whole sentence. Falls back to the question.
@@ -1242,8 +1242,9 @@ async def search_terms(question: str) -> str:
     try:
         response = await asyncio.to_thread(
             pdf_qa.claude_client.messages.create,
-            model=TRANSLATION_MODEL,
+            model=model or TRANSLATION_MODEL,
             max_tokens=60,
+            **({"thinking": {"type": "disabled"}} if model else {}),
             system=(
                 "Turn the user's question into a short search query for a medical website's search box: "
                 "2 to 6 key terms in English, the standard medical terms, no question words, no quotes, "

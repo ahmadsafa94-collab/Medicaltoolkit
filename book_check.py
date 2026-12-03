@@ -119,12 +119,17 @@ def check(pdf_path: str, filename: str = "", title: str = "") -> dict:
     if len(sample) < _MIN_TEXT_CHARS:
         return {"medical": None, "subject": "", "reason": "no readable text", "pages": pages}
 
+    return judge_sample(sample, pages, filename, title)
+
+
+def judge_sample(sample: str, pages: int, filename: str = "", title: str = "", model: str | None = None) -> dict:
+    """The verdict for a text sample (see check())."""
     from pdf_processor import client
 
     content = f"File name: {filename}\nTitle given: {title}\nPages: {pages}\n\nPAGE TEXT SAMPLE:\n{sample}"
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=model or CLAUDE_MODEL,
             thinking={"type": "disabled"},
             max_tokens=400,
             system=_SYSTEM,
@@ -149,7 +154,7 @@ def check(pdf_path: str, filename: str = "", title: str = "") -> dict:
             "pages": pages,
         }
     except Exception as e:
-        logger.warning("Medical check failed for %s (%r); letting it through", os.path.basename(pdf_path), e)
+        logger.warning("Medical check failed for %s (%r); letting it through", filename or "a book", e)
         return {"medical": None, "subject": "", "reason": "check failed", "pages": pages}
 
 

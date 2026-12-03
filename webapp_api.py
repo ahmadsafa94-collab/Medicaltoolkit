@@ -68,6 +68,7 @@ import language as language_mod
 import notes
 import pdf_export
 import accounts
+import ai_reuse
 import reader_tools
 import recommended_books
 import pdf_qa
@@ -353,6 +354,37 @@ def get_job(book_id: str, job_type: str) -> dict | None:
 # ---------------------------------------------------------------------------
 # Books: list / upload / detail / file
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Reusing finished AI work on library books (ai_reuse.py)
+#
+# A library book is the same file and the same chapters for every student,
+# so a summary of its chapter 3 in English is the same request whoever
+# sends it. Those results are kept and handed out again instead of being
+# generated (and paid for) each time. A student's own uploads are never
+# shared this way.
+# ---------------------------------------------------------------------------
+
+_QUIZ_POOL_SIZE = 20  # saved quizzes per (chapters, level, length, language) of a library book
+
+
+def _reuse_key(book_id: str, *parts):
+    """The reuse key for this request, or None when the book is not a library book."""
+    return [book_id, *parts] if shared_library.is_shared_id(book_id) else None
+
+
+def _chapter_spans(chapters: list[dict]) -> list:
+    return [[c["title"], c["start_page"], c["end_page"]] for c in chapters]
+
+
+async def _reuse_get(kind: str, key):
+    return None if key is None else await asyncio.to_thread(ai_reuse.get, kind, key)
+
+
+async def _reuse_put(kind: str, key, value) -> None:
+    if key is not None:
+        await asyncio.to_thread(ai_reuse.put, kind, key, value)
+
 
 def _book_or_404(user_id: int, book_id: str) -> dict:
     """
@@ -849,6 +881,7 @@ async def summarize(request: Request):
         raise ApiError(status_code=400, detail="scope must be 'book', 'chapter' or 'pages'.")
     if scope != "pages" and not chapters:
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
+    language = subscriptions.get_language(user["id"])
 
     if scope == "pages":
         # Any pages the user picks, chapters or not: summarized exactly like
@@ -857,6 +890,11 @@ async def summarize(request: Request):
         label = f"Pages {start_page}–{end_page}" if end_page > start_page else f"Page {start_page}"
 
         async def job():
+            title = f"{book['title']}, {label.lower()}"
+            reuse_key = _reuse_key(book_id, "pages", title, start_page, end_page, language)
+            saved = await _reuse_get("summary", reuse_key)
+            if saved is not None:
+                return saved
             try:
                 text, hard_truncated = await asyncio.to_thread(
                     chapter_ai.extract_text_for_page_range,
@@ -865,18 +903,14 @@ async def summarize(request: Request):
                     end_page,
                     chapter_ai.MAX_CHARS_HARD_CAP,
                 )
-                return await asyncio.wait_for(
-                    asyncio.to_thread(
-                        chapter_ai.summarize_chapter_full,
-                        f"{book['title']}, {label.lower()}",
-                        text,
-                        hard_truncated,
-                        subscriptions.get_language(user["id"]),
-                    ),
+                summary = await asyncio.wait_for(
+                    asyncio.to_thread(chapter_ai.summarize_chapter_full, title, text, hard_truncated, language),
                     timeout=CHAPTER_SUMMARY_TIMEOUT_SECONDS,
                 )
             except chapter_ai.ChapterAIError as e:
                 raise RuntimeError(str(e).replace("this chapter", "these pages"))
+            await _reuse_put("summary", reuse_key, summary)
+            return summary
 
         job_type = f"summary:pages:{start_page}-{end_page}"
     elif scope == "chapter":
@@ -886,6 +920,12 @@ async def summarize(request: Request):
         chapter = chapters[chapter_index]
 
         async def job():
+            reuse_key = _reuse_key(
+                book_id, "chapter", chapter["title"], chapter["start_page"], chapter["end_page"], language
+            )
+            saved = await _reuse_get("summary", reuse_key)
+            if saved is not None:
+                return saved
             try:
                 # Extracted with MAX_CHARS_HARD_CAP (not the smaller
                 # MAX_CHARS_PER_CHAPTER) and summarized via
@@ -899,18 +939,16 @@ async def summarize(request: Request):
                     chapter["end_page"],
                     chapter_ai.MAX_CHARS_HARD_CAP,
                 )
-                return await asyncio.wait_for(
+                summary = await asyncio.wait_for(
                     asyncio.to_thread(
-                        chapter_ai.summarize_chapter_full,
-                        chapter["title"],
-                        text,
-                        hard_truncated,
-                        subscriptions.get_language(user["id"]),
+                        chapter_ai.summarize_chapter_full, chapter["title"], text, hard_truncated, language
                     ),
                     timeout=CHAPTER_SUMMARY_TIMEOUT_SECONDS,
                 )
             except chapter_ai.ChapterAIError as e:
                 raise RuntimeError(str(e))
+            await _reuse_put("summary", reuse_key, summary)
+            return summary
 
         job_type = f"summary:chapter:{chapter_index}"
     else:
@@ -918,21 +956,31 @@ async def summarize(request: Request):
             def progress(done, total):
                 set_job_progress(book_id, "summary:book", f"Summarizing chapter {done}/{total}...")
 
+            walked = chapters[:chapter_ai.MAX_CHAPTERS_FOR_WHOLE_BOOK_SUMMARY]
+            reuse_key = _reuse_key(book_id, "book", book["title"], _chapter_spans(walked), language)
+            saved = await _reuse_get("summary", reuse_key)
+            if saved is not None:
+                return saved
+            skipped = []
             try:
-                return await asyncio.wait_for(
+                summary = await asyncio.wait_for(
                     asyncio.to_thread(
                         chapter_ai.summarize_whole_book,
                         book["title"],
                         book["pdf_path"],
                         chapters,
                         progress,
-                        subscriptions.get_language(user["id"]),
+                        language,
                         time.monotonic() + BOOK_SUMMARY_TIMEOUT_SECONDS,
+                        skipped,
                     ),
                     timeout=BOOK_SUMMARY_TIMEOUT_SECONDS,
                 )
             except chapter_ai.ChapterAIError as e:
                 raise RuntimeError(str(e))
+            if not skipped:  # a summary that had to leave a chapter out is not kept for others
+                await _reuse_put("summary", reuse_key, summary)
+            return summary
 
         job_type = "summary:book"
 
@@ -1245,9 +1293,20 @@ async def create_quiz(request: Request):
     if not isinstance(num_questions, int) or isinstance(num_questions, bool) or not (1 <= num_questions <= quiz_ai.MAX_QUESTIONS):
         raise ApiError(status_code=400, detail=f"Number of questions must be between 1 and {quiz_ai.MAX_QUESTIONS}.")
 
+    language = subscriptions.get_language(user["id"])
+
     async def job():
+        # Library books: a quiz made for one student is offered to others
+        # who ask for the same chapters, level and length. Nobody is given
+        # a quiz twice; once a student has had every saved one, a new one
+        # is written (and saved for the next student).
+        reuse_key = _reuse_key(book_id, book["title"], _chapter_spans(selected), difficulty, num_questions, language)
+        if reuse_key is not None:
+            saved = await asyncio.to_thread(ai_reuse.pool_take, "quiz", reuse_key, user["id"])
+            if saved is not None:
+                return saved
         try:
-            return await asyncio.wait_for(
+            questions = await asyncio.wait_for(
                 asyncio.to_thread(
                     quiz_ai.generate_quiz,
                     book["title"],
@@ -1255,12 +1314,15 @@ async def create_quiz(request: Request):
                     selected,
                     difficulty,
                     num_questions,
-                    subscriptions.get_language(user["id"]),
+                    language,
                 ),
                 timeout=QUIZ_GENERATION_TIMEOUT_SECONDS,
             )
         except quiz_ai.QuizError as e:
             raise RuntimeError(str(e))
+        if reuse_key is not None and len(questions) == num_questions:  # only complete quizzes are kept
+            await asyncio.to_thread(ai_reuse.pool_add, "quiz", reuse_key, questions, user["id"], _QUIZ_POOL_SIZE)
+        return questions
 
     started = start_metered_job(book_id, "quiz", job(), user["id"], "quizzes")
     return JSONResponse({"started": started})
@@ -1544,22 +1606,35 @@ async def generate_flashcards_endpoint(request: Request):
     else:
         existing_fronts = [c["front"] for c in flashcards.cards_for_chapters(user["id"], book_id, chapter_indices)]
 
+    language = subscriptions.get_language(user["id"])
+
     async def job():
-        try:
-            raw_cards = await asyncio.wait_for(
-                asyncio.to_thread(
-                    chapter_ai.generate_flashcards_multi,
-                    book["title"],
-                    book["pdf_path"],
-                    selected,
-                    num_cards,
-                    subscriptions.get_language(user["id"]),
-                    existing_fronts=existing_fronts,
-                ),
-                timeout=FLASHCARD_GENERATION_TIMEOUT_SECONDS,
-            )
-        except chapter_ai.ChapterAIError as e:
-            raise RuntimeError(str(e))
+        # Library books: a student's FIRST set from a selection is the same
+        # request for everyone, so it is made once and reused. A student who
+        # already has cards from these pages gets new ones written around
+        # them, as before.
+        reuse_key = None if existing_fronts else _reuse_key(
+            book_id, book["title"], _chapter_spans(selected), num_cards, language
+        )
+        raw_cards = await _reuse_get("flashcards", reuse_key)
+        if raw_cards is None:
+            try:
+                raw_cards = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        chapter_ai.generate_flashcards_multi,
+                        book["title"],
+                        book["pdf_path"],
+                        selected,
+                        num_cards,
+                        language,
+                        existing_fronts=existing_fronts,
+                    ),
+                    timeout=FLASHCARD_GENERATION_TIMEOUT_SECONDS,
+                )
+            except chapter_ai.ChapterAIError as e:
+                raise RuntimeError(str(e))
+            if len(raw_cards) >= num_cards:  # only complete sets are kept
+                await _reuse_put("flashcards", reuse_key, raw_cards)
         chapter_label = ", ".join(c["title"] for c in selected)[:200]
         added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards,
                                      pages=page_range)

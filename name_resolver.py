@@ -38,10 +38,10 @@ class NameResolverError(Exception):
     pass
 
 
-def _ask(system_prompt: str, user_text: str, feature: str, max_tokens: int) -> str:
+def _ask(system_prompt: str, user_text: str, feature: str, max_tokens: int, model: str | None = None) -> str:
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=model or CLAUDE_MODEL,
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},
@@ -66,7 +66,7 @@ def _clean_line(line: str) -> str:
     return line.strip().lstrip("-•*0123456789.) ").strip(" \"'.")
 
 
-def resolve_drug_names(raw_input: str, limit: int = MAX_DRUG_SUGGESTIONS) -> list[str]:
+def resolve_drug_names(raw_input: str, limit: int = MAX_DRUG_SUGGESTIONS, model: str | None = None) -> list[str]:
     """
     Which real medication(s) does `raw_input` mean? Returns up to `limit`
     English names, most likely first, or [] if it isn't a medication at all.
@@ -100,7 +100,7 @@ def resolve_drug_names(raw_input: str, limit: int = MAX_DRUG_SUGGESTIONS) -> lis
         "- Output ONLY the names -- no numbering, bullets, punctuation, explanation or commentary.\n"
         "- If you cannot place the input as any real medication at all, reply with exactly: NONE"
     )
-    text = _ask(system_prompt, raw_input, "drug_name_resolve", max_tokens=100)
+    text = _ask(system_prompt, raw_input, "drug_name_resolve", max_tokens=100, model=model)
     if not text or text.strip().upper() == "NONE":
         return []
 

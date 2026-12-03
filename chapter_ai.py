@@ -452,7 +452,7 @@ MAX_COMBINED_SUMMARY_CHARS = MAX_CHARS_PER_CHAPTER * 2
 
 def summarize_whole_book(
     title: str, pdf_path: str, chapters: list[dict], progress_cb=None, language: str = "English",
-    deadline: float | None = None,
+    deadline: float | None = None, skipped: list | None = None,
 ) -> str:
     """
     Map-reduce summary for a whole book: summarize each chapter's text
@@ -495,6 +495,8 @@ def summarize_whole_book(
             chapter_summaries.append(f"## {chapter['title']}\n{summary}")
         except ChapterAIError as e:
             logger.warning("Skipping chapter '%s' in whole-book summary: %s", chapter["title"], e)
+            if skipped is not None:  # lets the caller know the summary is incomplete
+                skipped.append(chapter["title"])
         if progress_cb:
             try:
                 progress_cb(i + 1, len(chapters))

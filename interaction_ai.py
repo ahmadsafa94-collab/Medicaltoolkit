@@ -24,10 +24,12 @@ than Claude's own training knowledge of any specific drug:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 
+import ai_reuse
 import cost_ledger
 import interaction_classes
 import interaction_rules
@@ -325,8 +327,51 @@ def to_markdown(result: dict) -> str:
     return "\n".join(out).strip()
 
 
+# The same drugs checked again within this long are answered from the saved
+# result instead of a new AI call. Labels change rarely; three weeks keeps a
+# revised label from being missed for long. The key also carries a digest of
+# the label text itself, so a label that DID change is checked afresh at once.
+_REUSE_SECONDS = 21 * 24 * 3600
+
+
 def check_interactions(drugs: list[dict], language: str = "English") -> dict:
     """
+    check_interactions_fresh(), reusing the saved result when these same
+    drugs (same label text, same language) were checked recently. Only a
+    result the AI actually wrote is saved -- never the rules-only fallback.
+    """
+    try:
+        # Everything the prompt is built from, in a fixed order: the same
+        # drugs typed in another order are the same check.
+        scale = min(1.0, 5 / len(drugs))
+        material = sorted(f"{d['name']}\n{_label_context(d, scale)}" for d in drugs)
+        material += sorted(
+            json.dumps([sorted(f["drugs"]), f["title"], f["severity"], f.get("floor"), f.get("quote"), f.get("source")],
+                       default=str)
+            for f in _all_findings(drugs)
+        )
+        key = [
+            sorted(d["name"].lower() for d in drugs),
+            language.strip().lower(),
+            hashlib.sha1("\n\n".join(material).encode("utf-8")).hexdigest(),
+        ]
+    except Exception:
+        logger.exception("Interaction reuse key failed (non-fatal)")
+        key = None
+    if key is not None:
+        saved = ai_reuse.get("interactions", key, _REUSE_SECONDS)
+        if saved is not None:
+            return saved
+    result, from_ai = _check_interactions(drugs, language)
+    if from_ai and key is not None:
+        ai_reuse.put("interactions", key, result)
+    return result
+
+
+def _check_interactions(drugs: list[dict], language: str = "English") -> tuple[dict, bool]:
+    """
+    Returns (result, whether the AI wrote it).
+
     drugs: [{"name", "sections": <drug_lookup.lookup_drug() result>, "classes": [...]}], at least 2.
     Returns {"bottom_line", "interactions": [{"drugs", "severity", "title", "mechanism", "effect",
     "management", "sources", "quotes"}], "no_interaction", "labels", "note", "markdown"}.
@@ -396,7 +441,7 @@ def check_interactions(drugs: list[dict], language: str = "English") -> dict:
     except Exception:
         logger.exception("AI request failed")
         if found:  # the rule findings alone are still worth showing
-            return _build_result(None, drugs, found, language)
+            return _build_result(None, drugs, found, language), False
         raise InteractionAIError("The AI service didn't respond properly. Please try again in a moment.")
 
     try:
@@ -410,7 +455,7 @@ def check_interactions(drugs: list[dict], language: str = "English") -> dict:
         logger.warning("Interaction check: unreadable JSON (%d chars)", len(raw))
         if not found:
             raise InteractionAIError("The AI's reply came back in an unreadable format. Please try again.")
-    return _build_result(data, drugs, found, language)
+    return _build_result(data, drugs, found, language), data is not None
 
 
 def analyze_interactions(drugs: list[dict], language: str = "English") -> str:
