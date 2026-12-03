@@ -2139,38 +2139,92 @@ document.getElementById("reader-bookmark").addEventListener("click", async () =>
 // 3. Summarize
 // ---------------------------------------------------------------------
 
+const MAX_PAGE_RANGE = 300;
+
+// "From page [ ] to page [ ]" -- the same two boxes for summaries and flashcards.
+function pageRangeHtml(prefix) {
+  const total = currentBook.page_count || "";
+  return `
+    <div class="page-range">
+      <label>From page <input id="${prefix}-from" type="number" inputmode="numeric" min="1" ${total ? `max="${total}"` : ""} placeholder="1" /></label>
+      <label>to page <input id="${prefix}-to" type="number" inputmode="numeric" min="1" ${total ? `max="${total}"` : ""} placeholder="${total || ""}" /></label>
+    </div>
+    <p class="muted page-range-hint">PDF page numbers, as shown in the reader${total ? ` (1–${total})` : ""}. Up to ${MAX_PAGE_RANGE} pages.</p>`;
+}
+
+// {start_page, end_page} from those boxes, or null after telling the user what's wrong.
+function readPageRange(prefix) {
+  const total = currentBook.page_count || Infinity;
+  const from = parseInt(document.getElementById(`${prefix}-from`).value, 10);
+  const toRaw = document.getElementById(`${prefix}-to`).value;
+  const to = toRaw === "" ? from : parseInt(toRaw, 10);
+  if (!Number.isInteger(from) || !Number.isInteger(to)) {
+    alertMsg("Enter the first and last page.");
+    return null;
+  }
+  if (from < 1 || to > total) {
+    alertMsg(`Pages must be between 1 and ${total}.`);
+    return null;
+  }
+  if (to < from) {
+    alertMsg("The last page must come after the first page.");
+    return null;
+  }
+  if (to - from + 1 > MAX_PAGE_RANGE) {
+    alertMsg(`Choose at most ${MAX_PAGE_RANGE} pages at a time.`);
+    return null;
+  }
+  return { start_page: from, end_page: to };
+}
+
+function pageRangeLabel(r) {
+  return r.end_page > r.start_page ? `Pages ${r.start_page}–${r.end_page}` : `Page ${r.start_page}`;
+}
+
 function handleSummarizeMenu() {
   const chapters = currentBook.chapters || [];
-  if (!chapters.length) {
-    panel(`<p>${noChaptersText("summarize it")}</p>`);
-    return;
-  }
   const options = chapters
     .map((c, i) => `<option value="${i}">${escapeHtml(c.title)}</option>`)
     .join("");
   panel(`
+    ${chapters.length ? `
     <button class="btn" id="summarize-book">Summarize whole book</button>
     <div style="margin-top:12px;">
       <select id="summarize-chapter-select">${options}</select>
       <button class="btn secondary" id="summarize-chapter">Summarize this chapter</button>
+    </div>` : `<p class="muted">${noChaptersText("summarize the whole book or a chapter")}</p>`}
+    <div class="page-range-box">
+      <p><strong>Or summarize specific pages:</strong></p>
+      ${pageRangeHtml("sum-pages")}
+      <button class="btn secondary" id="summarize-pages">Summarize these pages</button>
     </div>
     <div id="summarize-result"></div>
   `);
-  document.getElementById("summarize-book").addEventListener("click", () => runSummarize({ scope: "book" }));
-  document.getElementById("summarize-chapter").addEventListener("click", () => {
-    const idx = parseInt(document.getElementById("summarize-chapter-select").value, 10);
-    runSummarize({ scope: "chapter", chapter_index: idx });
+  if (chapters.length) {
+    document.getElementById("summarize-book").addEventListener("click", () => runSummarize({ scope: "book" }));
+    document.getElementById("summarize-chapter").addEventListener("click", () => {
+      const idx = parseInt(document.getElementById("summarize-chapter-select").value, 10);
+      runSummarize({ scope: "chapter", chapter_index: idx });
+    });
+  }
+  document.getElementById("summarize-pages").addEventListener("click", () => {
+    const range = readPageRange("sum-pages");
+    if (range) runSummarize({ scope: "pages", ...range });
   });
 }
 
 async function runSummarize(body) {
-  const jobType = body.scope === "book" ? "summary:book" : `summary:chapter:${body.chapter_index}`;
+  const jobType = body.scope === "book" ? "summary:book"
+    : body.scope === "pages" ? `summary:pages:${body.start_page}-${body.end_page}`
+    : `summary:chapter:${body.chapter_index}`;
   // Title for the exported PDF's cover/filename -- the book's own title for
   // a whole-book summary, "Book Title — Chapter Title" for a single chapter.
   const summaryTitle =
     body.scope === "book"
       ? currentBook.title
-      : `${currentBook.title} — ${(currentBook.chapters || [])[body.chapter_index]?.title || "Chapter"}`;
+      : body.scope === "pages"
+        ? `${currentBook.title} — ${pageRangeLabel(body)}`
+        : `${currentBook.title} — ${(currentBook.chapters || [])[body.chapter_index]?.title || "Chapter"}`;
 
   const result = document.getElementById("summarize-result");
   result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Starting…</span></p>`;
@@ -2906,10 +2960,30 @@ function renderFlashcardsMenu() {
   if (allCount) reviewButtons.push(`<button class="btn secondary flash-mode-btn" data-mode="all">${ic("library-big")} Review all (${allCount})</button>`);
   if (hardCount) reviewButtons.push(`<button class="btn secondary flash-mode-btn" data-mode="hard">${ic("circle-alert")} Review hard (${hardCount})</button>`);
 
+  const countAndPages = `
+      <div class="seg-row flash-source" role="tablist">
+        ${chapters.length ? `<button class="seg-btn${flashSource === "chapters" ? " is-on" : ""}" data-flash-source="chapters">Chapters</button>` : ""}
+        <button class="seg-btn${flashSource === "pages" || !chapters.length ? " is-on" : ""}" data-flash-source="pages">Pages</button>
+      </div>`;
+  const pagesSection = `
+      <div id="flash-pages-box" ${chapters.length && flashSource !== "pages" ? "hidden" : ""}>
+        ${chapters.length ? "" : `<p style="margin-top:12px;"><strong>Generate cards from pages:</strong></p>`}
+        ${pageRangeHtml("flash-pages")}
+      </div>`;
+  const countSection = `
+      <p><strong>Number of cards (max ${MAX_FLASHCARD_CARDS}):</strong></p>
+      <input id="flash-count" type="number" min="1" max="${MAX_FLASHCARD_CARDS}" value="20" style="width:80px;padding:8px;" />
+      <div style="margin-top:12px;">
+        <button class="btn" id="flash-generate">Generate flashcards</button>
+      </div>
+      <div id="flash-gen-result"></div>`;
   const genSection = !chapters.length
-    ? `<p class="muted">${noChaptersText("generate flashcards")}</p>`
+    ? `<p style="margin-top:16px;" class="muted">${noChaptersText("generate cards from whole chapters")}</p>${pagesSection}${countSection}`
     : `
-      <p style="margin-top:16px;"><strong>Generate cards from chapters:</strong></p>
+      <p style="margin-top:16px;"><strong>Generate new cards from:</strong></p>
+      ${countAndPages}
+      ${pagesSection}
+      <div id="flash-chapters-box" ${flashSource === "pages" ? "hidden" : ""}>
       <div class="quiz-select-row">
         <button class="link-btn" id="flash-select-all">${ic("square-check")} Select all</button>
         <button class="link-btn" id="flash-select-none">⬜ Unselect all</button>
@@ -2919,12 +2993,8 @@ function renderFlashcardsMenu() {
           .map((c, i) => `<li><label><input type="checkbox" class="flash-chapter-cb" value="${i}" /> ${escapeHtml(c.title)}</label></li>`)
           .join("")}
       </ul>
-      <p><strong>Number of cards (max ${MAX_FLASHCARD_CARDS}):</strong></p>
-      <input id="flash-count" type="number" min="1" max="${MAX_FLASHCARD_CARDS}" value="20" style="width:80px;padding:8px;" />
-      <div style="margin-top:12px;">
-        <button class="btn" id="flash-generate">Generate flashcards</button>
       </div>
-      <div id="flash-gen-result"></div>
+      ${countSection}
     `;
 
   panel(`
@@ -2964,8 +3034,15 @@ function renderFlashcardsMenu() {
     });
   }
 
+  document.getElementById("flash-generate").addEventListener("click", runFlashcardGeneration);
+  document.querySelectorAll("[data-flash-source]").forEach((b) => b.addEventListener("click", () => {
+    flashSource = b.dataset.flashSource;
+    document.querySelectorAll("[data-flash-source]").forEach((x) => x.classList.toggle("is-on", x === b));
+    document.getElementById("flash-pages-box").hidden = flashSource !== "pages";
+    const chBox = document.getElementById("flash-chapters-box");
+    if (chBox) chBox.hidden = flashSource === "pages";
+  }));
   if (chapters.length) {
-    document.getElementById("flash-generate").addEventListener("click", runFlashcardGeneration);
     document.getElementById("flash-select-all").addEventListener("click", () => {
       document.querySelectorAll(".flash-chapter-cb").forEach((cb) => { cb.checked = true; });
     });
@@ -2975,12 +3052,24 @@ function renderFlashcardsMenu() {
   }
 }
 
+// Where new cards come from: whole chapters (checkboxes) or a page range.
+let flashSource = "chapters";
+
 async function runFlashcardGeneration() {
-  const checkedBoxes = Array.from(document.querySelectorAll(".flash-chapter-cb:checked"));
-  const chapterIndices = checkedBoxes.map((cb) => parseInt(cb.value, 10));
-  if (!chapterIndices.length) {
-    alertMsg("Select at least one chapter.");
-    return;
+  const usePages = flashSource === "pages" || !(currentBook.chapters || []).length;
+  let source;
+  if (usePages) {
+    const range = readPageRange("flash-pages");
+    if (!range) return;
+    source = range;
+  } else {
+    const checkedBoxes = Array.from(document.querySelectorAll(".flash-chapter-cb:checked"));
+    const chapterIndices = checkedBoxes.map((cb) => parseInt(cb.value, 10));
+    if (!chapterIndices.length) {
+      alertMsg("Select at least one chapter.");
+      return;
+    }
+    source = { chapter_indices: chapterIndices };
   }
   let numCards = parseInt(document.getElementById("flash-count").value, 10) || 20;
   numCards = Math.max(1, Math.min(MAX_FLASHCARD_CARDS, numCards));
@@ -2991,7 +3080,7 @@ async function runFlashcardGeneration() {
     await api(`/api/books/${currentBook.book_id}/flashcards/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chapter_indices: chapterIndices, num_cards: numCards }),
+      body: JSON.stringify({ ...source, num_cards: numCards }),
     });
   } catch (e) {
     result.innerHTML = `<p class="error-text">${escapeHtml(e.message)}</p>`;

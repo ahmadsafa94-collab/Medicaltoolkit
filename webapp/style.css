@@ -1085,3 +1085,13 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .acc-credit-line .credit-meter { padding: 8px 10px; margin: 4px 0; }
 .plan-packs { border-style: dashed; }
 .plan-note { font-size: 13px; margin: 4px 2px 10px; }
+
+/* "From page [ ] to page [ ]" for summaries and flashcards */
+.page-range-box { margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(128,128,128,0.18); }
+.page-range { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 4px; }
+.page-range label { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
+.page-range input { width: 84px; padding: 8px; font-size: 15px; border-radius: 10px; border: 1px solid rgba(128,128,128,0.3); background: var(--secondary-bg); color: var(--text); }
+.page-range-hint { font-size: 12px; margin: 0 0 10px; }
+.flash-source { display: inline-flex; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(128,128,128,0.12); margin: 4px 0 2px; }
+.flash-source .seg-btn { border: 0; background: transparent; padding: 7px 16px; border-radius: 9px; font: inherit; font-size: 14px; color: var(--text); cursor: pointer; }
+.flash-source .seg-btn.is-on { background: var(--secondary-bg); box-shadow: 0 1px 3px rgba(0,0,0,0.12); font-weight: 600; }

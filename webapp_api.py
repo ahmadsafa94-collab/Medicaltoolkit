@@ -307,6 +307,31 @@ def _valid_chapter_indices(raw, chapters: list) -> list[int]:
     return out
 
 
+# The longest page range one summary or flashcard request may cover: a
+# whole-book summary already exists for more.
+MAX_PAGE_RANGE = 300
+
+
+def _valid_page_range(body: dict, book: dict) -> tuple[int, int]:
+    """(start_page, end_page) from the request: 1-indexed PDF pages, inclusive, inside the book."""
+    start, end = body.get("start_page"), body.get("end_page")
+    total = int(book.get("page_count") or 0)
+    if type(start) is not int or type(end) is not int:
+        raise ApiError(status_code=400, detail="Enter a first and a last page.")
+    if start < 1 or (total and end > total):
+        raise ApiError(status_code=400, detail=f"Pages must be between 1 and {total}.")
+    if end < start:
+        raise ApiError(status_code=400, detail="The last page must come after the first page.")
+    if end - start + 1 > MAX_PAGE_RANGE:
+        raise ApiError(status_code=400, detail=f"Choose at most {MAX_PAGE_RANGE} pages at a time.")
+    return start, end
+
+
+def _chapters_in_range(chapters: list, start: int, end: int) -> list[int]:
+    """The chapters these pages overlap, so cards made from a page range still show under the chapter filter."""
+    return [i for i, c in enumerate(chapters) if c["start_page"] <= end and c["end_page"] >= start]
+
+
 def set_job_progress(book_id: str, job_type: str, progress) -> None:
     key = _job_key(book_id, job_type)
     if _jobs.get(key, {}).get("status") == "running":  # not a straggler from an older run
@@ -783,12 +808,41 @@ async def summarize(request: Request):
     body = await _json_body(request)
 
     scope = body.get("scope")
-    if scope not in ("book", "chapter"):
-        raise ApiError(status_code=400, detail="scope must be 'book' or 'chapter'.")
-    if not chapters:
+    if scope not in ("book", "chapter", "pages"):
+        raise ApiError(status_code=400, detail="scope must be 'book', 'chapter' or 'pages'.")
+    if scope != "pages" and not chapters:
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
 
-    if scope == "chapter":
+    if scope == "pages":
+        # Any pages the user picks, chapters or not: summarized exactly like
+        # one chapter (map-reduce over the whole range).
+        start_page, end_page = _valid_page_range(body, book)
+        label = f"Pages {start_page}–{end_page}" if end_page > start_page else f"Page {start_page}"
+
+        async def job():
+            try:
+                text, hard_truncated = await asyncio.to_thread(
+                    chapter_ai.extract_text_for_page_range,
+                    book["pdf_path"],
+                    start_page,
+                    end_page,
+                    chapter_ai.MAX_CHARS_HARD_CAP,
+                )
+                return await asyncio.wait_for(
+                    asyncio.to_thread(
+                        chapter_ai.summarize_chapter_full,
+                        f"{book['title']}, {label.lower()}",
+                        text,
+                        hard_truncated,
+                        subscriptions.get_language(user["id"]),
+                    ),
+                    timeout=CHAPTER_SUMMARY_TIMEOUT_SECONDS,
+                )
+            except chapter_ai.ChapterAIError as e:
+                raise RuntimeError(str(e).replace("this chapter", "these pages"))
+
+        job_type = f"summary:pages:{start_page}-{end_page}"
+    elif scope == "chapter":
         chapter_index = body.get("chapter_index")
         if not isinstance(chapter_index, int) or isinstance(chapter_index, bool) or not (0 <= chapter_index < len(chapters)):
             raise ApiError(status_code=400, detail="Invalid chapter_index.")
@@ -1293,16 +1347,22 @@ async def generate_flashcards_endpoint(request: Request):
     book_id = request.path_params["book_id"]
     book = _book_or_404(user["id"], book_id)
     chapters = book.get("chapters") or []
-    if not chapters:
-        raise ApiError(status_code=409, detail="Divide this book into chapters first.")
-
     body = await _json_body(request)
-
-    chapter_indices = body.get("chapter_indices")
     num_cards = body.get("num_cards")
 
-    chapter_indices = _valid_chapter_indices(chapter_indices, chapters)
-    selected = [chapters[i] for i in chapter_indices]
+    page_range = None
+    if body.get("start_page") is not None or body.get("end_page") is not None:
+        # From pages the user picks: one "chapter" made of exactly those pages.
+        start_page, end_page = _valid_page_range(body, book)
+        page_range = [start_page, end_page]
+        label = f"Pages {start_page}–{end_page}" if end_page > start_page else f"Page {start_page}"
+        selected = [{"title": label, "start_page": start_page, "end_page": end_page}]
+        chapter_indices = _chapters_in_range(chapters, start_page, end_page)
+    else:
+        if not chapters:
+            raise ApiError(status_code=409, detail="Divide this book into chapters first.")
+        chapter_indices = _valid_chapter_indices(body.get("chapter_indices"), chapters)
+        selected = [chapters[i] for i in chapter_indices]
     if (
         not isinstance(num_cards, int)
         or isinstance(num_cards, bool)
@@ -1314,7 +1374,10 @@ async def generate_flashcards_endpoint(request: Request):
     # Claude below as "already covered" so a second generation round for
     # the same chapter(s) writes genuinely new cards instead of repeats
     # (see chapter_ai.generate_flashcards's existing_fronts docstring).
-    existing_fronts = [c["front"] for c in flashcards.cards_for_chapters(user["id"], book_id, chapter_indices)]
+    if page_range:
+        existing_fronts = [c["front"] for c in flashcards.cards_for_pages(user["id"], book_id, *page_range)]
+    else:
+        existing_fronts = [c["front"] for c in flashcards.cards_for_chapters(user["id"], book_id, chapter_indices)]
 
     async def job():
         try:
@@ -1333,7 +1396,8 @@ async def generate_flashcards_endpoint(request: Request):
         except chapter_ai.ChapterAIError as e:
             raise RuntimeError(str(e))
         chapter_label = ", ".join(c["title"] for c in selected)[:200]
-        added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards)
+        added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards,
+                                     pages=page_range)
         return _flashcard_deck_summary(user["id"], book_id) | {"added_count": len(added)}
 
     started = start_metered_job(book_id, "flashcards", job(), user["id"], "flashcards")
