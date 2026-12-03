@@ -289,6 +289,24 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
     return started
 
 
+MAX_PAGE_RANGE = 300  # pages in one "from page to page" summary or flashcard run
+
+
+def _page_range(body: dict, book: dict) -> tuple[int, int]:
+    """A "from page X to page Y" choice (1-indexed, inclusive), checked against the book."""
+    a, b = body.get("start_page"), body.get("end_page")
+    total = book.get("page_count") or 10**6
+    if not all(isinstance(x, int) and not isinstance(x, bool) for x in (a, b)) or not (1 <= a <= b <= total):
+        raise ApiError(status_code=400, detail=f"Enter pages between 1 and {total}, with the first page not after the last.")
+    if b - a + 1 > MAX_PAGE_RANGE:
+        raise ApiError(status_code=400, detail=f"Choose at most {MAX_PAGE_RANGE} pages at a time.")
+    return a, b
+
+
+def _chapters_overlapping(chapters: list, a: int, b: int) -> list[int]:
+    return [i for i, c in enumerate(chapters) if (c.get("start_page") or 0) <= b and (c.get("end_page") or 0) >= a]
+
+
 def _valid_chapter_indices(raw, chapters: list) -> list[int]:
     """Whole numbers within the book's chapters, each once, in order (no -1, True, or 20,000 duplicates)."""
     if not isinstance(raw, list) or not raw:
@@ -778,16 +796,21 @@ async def summarize(request: Request):
     body = await _json_body(request)
 
     scope = body.get("scope")
-    if scope not in ("book", "chapter"):
-        raise ApiError(status_code=400, detail="scope must be 'book' or 'chapter'.")
-    if not chapters:
+    if scope not in ("book", "chapter", "pages"):
+        raise ApiError(status_code=400, detail="scope must be 'book', 'chapter' or 'pages'.")
+    if not chapters and scope != "pages":
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
 
-    if scope == "chapter":
-        chapter_index = body.get("chapter_index")
-        if not isinstance(chapter_index, int) or isinstance(chapter_index, bool) or not (0 <= chapter_index < len(chapters)):
-            raise ApiError(status_code=400, detail="Invalid chapter_index.")
-        chapter = chapters[chapter_index]
+    if scope in ("chapter", "pages"):
+        if scope == "pages":
+            # "From page X to page Y": summarized exactly like a chapter.
+            a, b = _page_range(body, book)
+            chapter = {"title": f"Pages {a}–{b}", "start_page": a, "end_page": b}
+        else:
+            chapter_index = body.get("chapter_index")
+            if not isinstance(chapter_index, int) or isinstance(chapter_index, bool) or not (0 <= chapter_index < len(chapters)):
+                raise ApiError(status_code=400, detail="Invalid chapter_index.")
+            chapter = chapters[chapter_index]
 
         async def job():
             try:
@@ -816,7 +839,7 @@ async def summarize(request: Request):
             except chapter_ai.ChapterAIError as e:
                 raise RuntimeError(str(e))
 
-        job_type = f"summary:chapter:{chapter_index}"
+        job_type = f"summary:pages:{a}-{b}" if scope == "pages" else f"summary:chapter:{chapter_index}"
     else:
         async def job():
             def progress(done, total):
@@ -1288,16 +1311,20 @@ async def generate_flashcards_endpoint(request: Request):
     book_id = request.path_params["book_id"]
     book = _book_or_404(user["id"], book_id)
     chapters = book.get("chapters") or []
-    if not chapters:
-        raise ApiError(status_code=409, detail="Divide this book into chapters first.")
-
     body = await _json_body(request)
-
-    chapter_indices = body.get("chapter_indices")
     num_cards = body.get("num_cards")
 
-    chapter_indices = _valid_chapter_indices(chapter_indices, chapters)
-    selected = [chapters[i] for i in chapter_indices]
+    if body.get("start_page") is not None or body.get("end_page") is not None:
+        # "From page X to page Y": the cards are filed under the chapter(s)
+        # those pages fall in, so the chapter filter still finds them.
+        a, b = _page_range(body, book)
+        chapter_indices = _chapters_overlapping(chapters, a, b)
+        selected = [{"title": f"Pages {a}–{b}", "start_page": a, "end_page": b}]
+    else:
+        if not chapters:
+            raise ApiError(status_code=409, detail="Divide this book into chapters first.")
+        chapter_indices = _valid_chapter_indices(body.get("chapter_indices"), chapters)
+        selected = [chapters[i] for i in chapter_indices]
     if (
         not isinstance(num_cards, int)
         or isinstance(num_cards, bool)

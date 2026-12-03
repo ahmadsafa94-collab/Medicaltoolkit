@@ -1213,3 +1213,10 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .bug-attach { width: 104px; height: 150px; border-radius: 8px; border: 1.5px dashed rgba(128,128,128,0.45); background: var(--bg); color: var(--link); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: 12px; cursor: pointer; text-align: center; padding: 6px; }
 .bug-attach[hidden] { display: none; }
 .bug-attach .ic { width: 22px; height: 22px; }
+
+/* "From page X to page Y" (Summarize, Flashcards) */
+.page-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-range label { display: flex; align-items: center; gap: 6px; }
+.page-range input { width: 76px; padding: 8px; border-radius: 8px; }
+.page-range .btn { flex: 1 1 100%; }
+.page-range-hint { margin: 4px 0 0; font-size: 0.85em; }
