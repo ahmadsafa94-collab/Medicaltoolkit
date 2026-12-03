@@ -35,7 +35,7 @@ from config import ADMIN_USER_IDS, CLAUDE_MODEL, STORAGE_DIR, TRANSLATION_MODEL
 logger = logging.getLogger(__name__)
 
 CANDIDATE = "claude-haiku-5-5"
-_RESULT_PATH = os.path.join(STORAGE_DIR, "_admin", "model_trial_v1.json")
+_RESULT_PATH = os.path.join(STORAGE_DIR, "_admin", "model_trial_v2.json")
 
 LANGUAGES = ["Persian", "Arabic", "Turkish"]
 LABELS = [
@@ -111,7 +111,7 @@ _NUM = re.compile(r"\d+(?:[.,]\d+)*")
 _FOLD = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 
-def _judge(system: str, user: str, max_tokens: int = 4000):
+def _judge(system: str, user: str, max_tokens: int = 8000):
     from pdf_processor import client
 
     response = client.messages.create(
@@ -120,8 +120,12 @@ def _judge(system: str, user: str, max_tokens: int = 4000):
     )
     cost_ledger.record_claude_response("model_trial_judge", response)
     raw = "".join(b.text for b in response.content if b.type == "text").strip()
-    raw = re.sub(r"^```(?:json)?|```$", "", raw, flags=re.MULTILINE).strip()
-    return json.loads(raw)
+    m = re.search(r"\[.*\]", raw, re.S)
+    try:
+        return json.loads(m.group(0) if m else raw)
+    except ValueError:
+        logger.warning("MODEL TRIAL judge reply unreadable (stop=%s): %s", getattr(response, "stop_reason", None), raw[:1500])
+        raise
 
 
 def _blind(items: list[dict], task: str) -> dict:
@@ -163,6 +167,15 @@ def _blind(items: list[dict], task: str) -> dict:
     return {"current": avg(cur), "candidate": avg(cand), "wins": wins, "judged": len(cur), "notes": notes}
 
 
+def _blind_safe(items: list[dict], task: str) -> dict:
+    for attempt in (1, 2):
+        try:
+            return _blind(items, task)
+        except Exception as e:
+            err = repr(e)[:200]
+    return {"judge_error": err}
+
+
 def _kept(src: str, out: str) -> bool:
     """Emoji and numbers of the English label are all in the translation."""
     if sorted(_EMOJI.findall(src)) != sorted(_EMOJI.findall(out)):
@@ -176,7 +189,7 @@ def _translations() -> dict:
         cur = ui_text._translate_chunk(lang, LABELS, model=TRANSLATION_MODEL)
         cand = ui_text._translate_chunk(lang, LABELS, model=CANDIDATE)
         items = [{"source": s, "current": cur.get(s, ""), "candidate": cand.get(s, "")} for s in LABELS]
-        res = _blind(items, f"translate each English interface label of a medical study app into {lang}: short, "
+        res = _blind_safe(items, f"translate each English interface label of a medical study app into {lang}: short, "
                             "with the medical wording clinicians use in that language, emoji and numbers unchanged")
         res["missing"] = {"current": sum(1 for s in LABELS if not cur.get(s)), "candidate": sum(1 for s in LABELS if not cand.get(s))}
         res["emoji_or_number_changed"] = {
@@ -292,8 +305,7 @@ def _run() -> None:
     data = {"status": "running", "started_at": int(started), "candidate": CANDIDATE,
             "translation_model": TRANSLATION_MODEL, "main_model": CLAUDE_MODEL}
     try:
-        for name, fn in (("translations", _translations), ("search_terms", _search_terms), ("rewrites", _rewrites),
-                         ("drug_names", _drug_names), ("book_checks", _book_checks)):
+        for name, fn in (("translations", _translations),):  # the other parts ran in v1
             try:
                 data[name] = fn()
             except Exception as e:
