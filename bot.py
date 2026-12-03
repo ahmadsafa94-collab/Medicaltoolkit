@@ -11,6 +11,7 @@ Requires a .env file (see .env.example) with:
 
 import book_store
 import asyncio
+import json
 import logging
 import os
 import re
@@ -1761,6 +1762,16 @@ async def main():
     # so a bad key or empty balance shows up at deploy time, not as a
     # user's failed request.
     asyncio.create_task(health_check.log_startup_checks())
+
+    async def _log_plan_costs():
+        # What each plan's customers really cost (last 30 days), for reading from the service logs.
+        try:
+            report = await asyncio.to_thread(subscriptions.plan_cost_report, 30)
+            logger.warning("PLAN COSTS %s", json.dumps(report))
+        except Exception:
+            logger.exception("Plan cost report failed")
+
+    asyncio.create_task(_log_plan_costs())
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
     book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies

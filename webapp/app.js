@@ -6727,11 +6727,31 @@ function accMatches(a, q) {
   return [a.username, a.email, a.note].some((v) => v && String(v).toLowerCase().includes(q));
 }
 
+// What each plan's customers really cost in the last 30 days vs what the plan sells for.
+function renderPlanCosts(pc) {
+  const box = document.getElementById("plan-costs");
+  if (!box) return;
+  if (!pc || !pc.plans) { box.hidden = true; return; }
+  const usd = (n) => `$${Number(n || 0).toFixed(2)}`;
+  const rows = Object.entries(pc.plans).map(([tier, p]) => {
+    const kept = p.price_usd != null ? p.price_usd - p.avg_monthly_usd : null;
+    return `<tr><td><b>${escapeHtml(p.label)}</b></td><td>${p.customers}<span class="muted"> (${p.active} used AI)</span></td>` +
+      `<td>${usd(p.avg_usd)}</td><td>${usd(p.median_usd)}</td><td>${usd(p.max_usd)}</td><td>${usd(p.avg_monthly_usd)}</td>` +
+      `<td>${p.price_usd != null ? `${usd(p.price_usd)} → <b>${usd(kept)}</b>` : "–"}</td></tr>`;
+  }).join("");
+  box.hidden = false;
+  box.innerHTML = `<p><strong>Cost per plan</strong> <span class="muted">(last ${pc.days} days, real AI cost per customer)</span></p>
+    <div style="overflow-x:auto;"><table class="plan-cost-table"><thead><tr><th>Plan</th><th>Customers</th><th>Average</th><th>Median</th><th>Highest</th><th>Per month*</th><th>1-month price → you keep</th></tr></thead>
+    <tbody>${rows}</tbody></table></div>
+    <p class="muted">*Each customer's cost scaled to a full month by the days they've been on the plan (at least 7). Before payment fees and hosting.</p>`;
+}
+
 async function loadAccounts() {
   try {
     const r = await api("/api/admin/accounts");
     accList = r.accounts;
     if (r.tiers && r.tiers.length) accTiers = r.tiers;
+    renderPlanCosts(r.plan_costs);
   } catch (e) {
     return alertMsg(e.message);
   }

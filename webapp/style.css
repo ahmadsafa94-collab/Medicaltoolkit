@@ -1464,3 +1464,7 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .choice-btn.is-on span { color: var(--link); }
 .acc-new-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; align-items: baseline; padding: 10px 12px; border-radius: 12px; background: rgba(128,128,128,0.08); font-size: 13px; margin: 0 0 12px; }
 .acc-new-total b { font-size: 15px; }
+
+.plan-cost-table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.plan-cost-table th, .plan-cost-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(128,128,128,0.18); }
+.plan-cost-table th { font-weight: 600; color: var(--hint); font-size: 12px; }

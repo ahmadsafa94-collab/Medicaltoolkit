@@ -946,3 +946,63 @@ def get_bot_stats() -> dict:
         "active_7d": active_7d,
         "active_30d": active_30d,
     }
+
+
+# ---------------------------------------------------------------------------
+# What each plan's customers actually cost (admin)
+# ---------------------------------------------------------------------------
+
+def plan_cost_report(days: int = 30) -> dict:
+    """
+    Real AI cost per customer over the last `days`, grouped by the plan each
+    customer is on now: {tier: {customers, active, total_usd, avg_usd,
+    median_usd, max_usd, avg_monthly_usd, price_usd, credits_usd}} plus
+    "guest". A customer is one credit owner (an account with all its ids, or
+    a Telegram user's own plan). avg_monthly_usd scales each customer's
+    spend to a 30-day month by the days they have been on the plan (at
+    least 7, so a day-old customer isn't multiplied by 30).
+    """
+    import accounts
+    import cost_ledger
+    spend = cost_ledger.costs_by_user(days)
+    ids = set(all_user_ids()) | set(spend)
+    for a in accounts.list_accounts():
+        ids.update(a["user_ids"])
+    owners: dict = {}
+    now = time.time()
+    for uid in ids:
+        try:
+            tier, owner = _plan(uid)
+        except Exception:
+            continue
+        if tier == "admin":
+            continue
+        key = owner if owner is not None else ("guest", uid)
+        if key in owners:
+            continue
+        if owner is not None:
+            owner_ids = _owner_ids(owner)
+            anchor = _owner_anchor(owner, _owner_record(owner))
+            on_plan = max(7.0, min(float(days), (now - anchor) / 86400))
+        else:
+            owner_ids, on_plan = [uid], float(days)
+        usd = sum(spend.get(int(i), 0.0) for i in owner_ids)
+        owners[key] = (tier or "guest", usd, usd / on_plan * 30)
+    out = {}
+    for tier in list(TIER_ORDER) + ["guest"]:
+        rows = sorted(v for v in owners.values() if v[0] == tier)
+        costs = sorted(r[1] for r in rows)
+        n = len(costs)
+        out[tier] = {
+            "label": tier_label(None if tier == "guest" else tier),
+            "customers": n,
+            "active": sum(1 for c in costs if c > 0),
+            "total_usd": round(sum(costs), 4),
+            "avg_usd": round(sum(costs) / n, 4) if n else 0.0,
+            "median_usd": round((costs[n // 2] if n % 2 else (costs[n // 2 - 1] + costs[n // 2]) / 2), 4) if n else 0.0,
+            "max_usd": round(costs[-1], 4) if n else 0.0,
+            "avg_monthly_usd": round(sum(r[2] for r in rows) / n, 4) if n else 0.0,
+            "price_usd": TIERS[tier]["prices_usd"].get(30) if tier in TIERS else None,
+            "credits_usd": round(TIERS[tier]["monthly_credits"] * CREDIT_USD, 2) if tier in TIERS else None,
+        }
+    return {"days": days, "plans": out}

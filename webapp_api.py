@@ -3852,7 +3852,13 @@ async def admin_accounts_list(request: Request):
         return out
 
     tiers = [{"tier": t, "label": TIERS[t]["label"]} for t in TIER_ORDER]
-    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time(), "tiers": tiers})
+    try:
+        plan_costs = await asyncio.to_thread(subscriptions.plan_cost_report, 30)
+    except Exception:
+        logger.exception("Plan cost report failed")
+        plan_costs = None
+    return JSONResponse({"accounts": await asyncio.to_thread(build), "now": time.time(), "tiers": tiers,
+                         "plan_costs": plan_costs})
 
 
 async def admin_account_create(request: Request):
