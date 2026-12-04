@@ -70,9 +70,14 @@ def answer_question(
     history: list[dict] | None = None,
     language: str = "English",
     web_passages: list[dict] | None = None,
+    model: str | None = None,
+    stats: dict | None = None,
 ) -> str:
     """
     Synchronous -- run via asyncio.to_thread from an async handler.
+
+    model overrides DRUG_QA_MODEL (the model trial uses it); stats, if given,
+    is filled with the call's tokens and cost.
 
     sections: an already-fetched drug_lookup.lookup_drug() result -- the
     caller fetches it ONCE (either fresh, or reused from a just-completed
@@ -173,7 +178,7 @@ def answer_question(
 
     try:
         response = client.messages.create(
-            model=DRUG_QA_MODEL,
+            model=model or DRUG_QA_MODEL,
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},
@@ -186,7 +191,10 @@ def answer_question(
         raise DrugQAError("The AI service didn't respond properly. Please try again in a moment.")
 
     try:
-        cost_ledger.record_claude_response("drug_qa", response)
+        usd = cost_ledger.record_claude_response("drug_qa_trial" if model else "drug_qa", response)
+        if stats is not None:
+            u = response.usage
+            stats.update(usd=usd, input_tokens=u.input_tokens, output_tokens=u.output_tokens)
     except Exception:
         logger.exception("Cost ledger logging failed (non-fatal)")
 

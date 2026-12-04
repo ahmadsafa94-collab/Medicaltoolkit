@@ -99,6 +99,7 @@ async def handle_stats(callback: CallbackQuery):
         return
     await callback.answer()
     stats = subscriptions.get_bot_stats()
+    total = stats["total_users"]
 
     text = (
         "📊 *Bot-wide stats*\n\n"
@@ -708,3 +709,45 @@ async def cmd_cancel_book_delivery(message: Message, state: FSMContext):
 
 def register_admin_handlers(dp) -> None:
     dp.include_router(router)
+
+
+_trial_running = False
+
+
+@router.message(Command("drugqatrial"))
+async def cmd_drug_qa_trial(message: Message):
+    """
+    /drugqatrial -- the same 21 Drug LookUp questions answered by the current
+    model and by Claude Haiku 5.5, sent back as a side-by-side HTML report.
+    Costs well under $1; takes a few minutes.
+    """
+    global _trial_running
+    if not await _require_admin_message(message):
+        return
+    if _trial_running:
+        await message.answer("A trial is already running; the report will arrive when it finishes.")
+        return
+    import drug_qa_trial
+    from aiogram.types import BufferedInputFile
+
+    _trial_running = True
+    await message.answer(f"Running 21 Drug LookUp questions through {' and '.join(drug_qa_trial.MODELS)}. "
+                         "This takes a few minutes; the report will come here.")
+
+    async def go():
+        global _trial_running
+        try:
+            report, totals = await drug_qa_trial.run()
+            summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} answers, {t['seconds'] / max(t['n'], 1):.1f} s each"
+                                for m, t in totals.items())
+            await message.answer_document(
+                BufferedInputFile(report.encode("utf-8"), filename="drug_lookup_model_trial.html"),
+                caption="Drug LookUp model trial\n" + summary,
+            )
+        except Exception:
+            logger.exception("Drug QA trial failed")
+            await message.answer("The trial failed; see the server logs.")
+        finally:
+            _trial_running = False
+
+    asyncio.create_task(go())
