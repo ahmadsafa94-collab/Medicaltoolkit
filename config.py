@@ -210,8 +210,9 @@ SUPPORT_ADMIN_USERNAME = os.environ.get("SUPPORT_ADMIN_USERNAME", "").lstrip("@"
 # Free-tier DAILY caps on the AI-heavy features -- see subscriptions.py.
 # A request that fails is refunded, so these count only answers delivered.
 # Dose lookup, calculators and the glossary stay free and uncapped since
-# they don't call Claude. Drug interactions DO (one call over every drug's
-# label) and share the "questions" allowance in both chat and the mini app.
+# they don't call Claude. Drug interaction checks no longer do either (they
+# read a fixed database, interaction_db.py) but keep their own allowance, and
+# a guest's still come out of "questions" in both chat and the mini app.
 # All three are per UTC DAY, not per month. A monthly bucket gets drained
 # in a single study session and then locks a free user out for weeks, which
 # makes the free tier feel broken rather than limited; a daily allowance

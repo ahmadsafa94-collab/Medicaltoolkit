@@ -67,9 +67,9 @@ def append_turn(
     first question.
     """
     with _lock:
-        data = _load(user_id)
+        topics = _load(user_id)
         now = time.time()
-        topic = data.get(topic_id)
+        topic = topics.get(topic_id)
         if topic is None:
             topic = {"title": (title or question).strip()[:120], "created": now, "turns": [], "kind": kind}
         topic["updated"] = now
@@ -79,11 +79,11 @@ def append_turn(
             turn["data"] = data  # structured form of the answer (an interaction check's severity cards)
         topic["turns"].append(turn)
         topic["turns"] = topic["turns"][-MAX_TURNS_PER_TOPIC:]
-        data[topic_id] = topic
-        if len(data) > MAX_TOPICS:
-            for old in sorted(data, key=lambda k: data[k].get("updated", 0))[: len(data) - MAX_TOPICS]:
-                data.pop(old, None)
-        _save(user_id, data)
+        topics[topic_id] = topic
+        if len(topics) > MAX_TOPICS:
+            for old in sorted(topics, key=lambda k: topics[k].get("updated", 0))[: len(topics) - MAX_TOPICS]:
+                topics.pop(old, None)
+        _save(user_id, topics)
 
 
 def list_topics(user_id: int, kind: str | None = None) -> list[dict]:

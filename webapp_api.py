@@ -78,6 +78,7 @@ import subscriptions
 import drug_lookup
 import drug_qa
 import interaction_ai
+import interaction_db
 import web_sources
 import name_resolver
 from bot_instance import bot as tg_bot
@@ -2203,6 +2204,14 @@ async def drug_search(request: Request):
     prefix = (request.query_params.get("q") or "").strip()
     if len(prefix) < 2:
         return JSONResponse({"names": []})
+    if request.query_params.get("ix"):
+        # The interaction checker's own list: only drugs it can actually check.
+        try:
+            found = await asyncio.to_thread(interaction_db.search, prefix[:80])
+        except Exception:
+            logger.exception("Interaction database search failed for %r (non-fatal)", prefix)
+            found = []
+        return JSONResponse({"names": [d["name"] for d in found], "hints": {d["name"]: d["hint"] for d in found if d["hint"]}})
     try:
         names = await asyncio.wait_for(drug_lookup.search_drug_names(prefix), timeout=_DRUG_LOOKUP_TIMEOUT_SECONDS)
     except Exception:
@@ -2232,8 +2241,52 @@ async def drug_resolve(request: Request):
     name = _text(body, "name", 200)
     if not name:
         raise ApiError(status_code=400, detail="Type a drug name first.")
+    if body.get("ix"):
+        return JSONResponse({"name": (await _ix_resolve(name))["name"]})
     sections = await _fetch_label(name)
     return JSONResponse({"name": sections.get("_name") or name})
+
+
+async def _ix_resolve(name: str, suggest: bool = True) -> dict:
+    """
+    The interaction database's drug for a typed name, or a 404 ApiError
+    carrying the names that might have been meant.
+
+    Tried in order: the database's own names and brands, the list of
+    everyday names (paracetamol, salbutamol), then the FDA label of that
+    name -- a brand the database does not list still has a label that gives
+    its generic name.
+    """
+    if drug_lookup.name_too_long(name):
+        raise ApiError(status_code=400, detail=drug_lookup.TOO_LONG_MESSAGE)
+    found = await asyncio.to_thread(interaction_db.resolve_any, name, patients.ALIASES.get(name.strip().lower()))
+    if found is None:
+        try:
+            sections = await asyncio.wait_for(drug_lookup.lookup_drug(name), timeout=_DRUG_LOOKUP_TIMEOUT_SECONDS)
+            found = interaction_db.resolve_any(sections.get("_generic"), sections.get("_name"))
+        except Exception:
+            found = None
+    if found is not None:
+        return found
+    suggestions = []
+    if suggest:
+        suggestions = [d["name"] for d in await asyncio.to_thread(interaction_db.search, name[:80], 6)]
+        if not suggestions and _resolver_allowed():
+            try:
+                guesses = await asyncio.wait_for(
+                    asyncio.to_thread(name_resolver.resolve_drug_names, name), timeout=_DRUG_RESOLVE_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                logger.exception("Drug name resolution failed for %r", name)
+                guesses = []
+            for g in guesses:
+                d = interaction_db.resolve_any(g, patients.ALIASES.get(str(g).strip().lower()))
+                if d and d["name"] not in suggestions:
+                    suggestions.append(d["name"])
+    raise ApiError(
+        status_code=404,
+        detail={"message": f"\"{name}\" isn't in the interaction database.", "suggestions": suggestions},
+    )
 
 
 async def drug_interactions(request: Request):
@@ -2251,8 +2304,8 @@ async def drug_interactions(request: Request):
         if name and name.lower() not in seen:
             seen.add(name.lower())
             names.append(name)
-    if len(names) < 2:
-        raise ApiError(status_code=400, detail="Add at least 2 drugs to check for interactions.")
+    if not names:
+        raise ApiError(status_code=400, detail="Add at least one drug to check.")
     if len(names) > _MAX_INTERACTION_DRUGS:
         raise ApiError(
             status_code=400,
@@ -2260,34 +2313,19 @@ async def drug_interactions(request: Request):
             "produces a wall of text nobody reads. Remove a few.",
         )
 
-    async def run() -> tuple[dict, list[str]]:
-        # Sequentially rather than with gather: openFDA rate-limits, and a
-        # burst of 15 parallel lookups is the reliable way to get a 429 for
-        # the whole request instead of an answer.
-        drugs = []
-        for name in names:
-            sections = await _fetch_label(name)
-            drugs.append({"name": sections.get("_name") or name, "sections": sections, "typed": name})
-        await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
-
-        # Charged only here, once every label was found: a misspelled drug
-        # or an openFDA hiccup used to cost a check before any AI ran.
-        # (A guest's checks come out of their questions -- see subscriptions._bucket.)
+    async def run() -> dict:
+        entries = [await _ix_resolve(name) for name in names]
+        # Counted only here, once every drug was found. (A guest's checks
+        # come out of their questions -- see subscriptions._bucket.)
         with subscriptions.metered(user["id"], "interactions"):
-            result = await asyncio.wait_for(
-                asyncio.to_thread(
-                    interaction_ai.check_interactions, drugs, subscriptions.get_language(user["id"])
-                ),
-                timeout=_INTERACTION_ANSWER_TIMEOUT_SECONDS,
-            )
-        return result, [d["name"] for d in drugs]
+            return await asyncio.to_thread(interaction_db.check, entries)
 
     try:
-        result, resolved = await asyncio.wait_for(run(), timeout=_DRUG_TOTAL_BUDGET_SECONDS)
+        result = await asyncio.wait_for(run(), timeout=_DRUG_TOTAL_BUDGET_SECONDS)
     except subscriptions.QuotaExceeded as e:
         raise ApiError(status_code=402, detail=str(e))
     except ApiError:
-        raise  # a 404/429/502 from a lookup already says exactly what went wrong
+        raise  # a 404 from a name already says exactly what went wrong
     except asyncio.TimeoutError:
         raise ApiError(
             status_code=504,
@@ -2297,11 +2335,14 @@ async def drug_interactions(request: Request):
         logger.exception("Mini app interaction check failed")
         raise ApiError(status_code=500, detail="Couldn't check those interactions just now (not counted). Please try again.")
 
+    resolved = result["drugs"]
     label = " + ".join(resolved)
     answer = result.pop("markdown")
+    # The saved copy keeps only which drugs were checked: the cards are
+    # rebuilt from the database when the check is reopened (see ask_topic).
     _save_drug_turn(
         user["id"], body.get("topic_id"), "interactions", resolved, f"Interactions: {label}", answer, title=label,
-        data=result,
+        data={"engine": result["engine"], "drugs": resolved},
     )
     return JSONResponse({"answer": answer, "result": result, "drugs": resolved})
 
@@ -2435,13 +2476,7 @@ async def patient_review(request: Request):
     sig = patients.signature(p)
 
     async def interactions():
-        if len(drugs) < 2:
-            return []
-        try:
-            result = await asyncio.to_thread(interaction_ai.check_interactions, drugs, language)
-        except interaction_ai.InteractionAIError as e:
-            raise patients.PatientError(str(e))
-        return patients._interaction_alerts(result["interactions"])
+        return await asyncio.to_thread(patients.interaction_alerts, drugs)
 
     try:
         with subscriptions.metered(user["id"], "questions"):
@@ -3534,7 +3569,18 @@ def _topic_or_404(user_id: int, topic_id: str) -> dict:
 
 async def ask_topic(request: Request):
     user = require_user(request)
-    return JSONResponse(_topic_or_404(user["id"], request.path_params["topic_id"]))
+    topic = _topic_or_404(user["id"], request.path_params["topic_id"])
+    for turn in topic.get("turns") or []:
+        data = turn.get("data")
+        if isinstance(data, dict) and data.get("engine") == "label-db" and "cards" not in data:
+            # A saved interaction check holds its drugs only; the cards come from the database.
+            try:
+                full = await asyncio.to_thread(interaction_db.check, data.get("drugs") or [])
+                full.pop("markdown", None)
+                turn["data"] = full
+            except Exception:
+                turn.pop("data", None)  # the saved text is still shown
+    return JSONResponse(topic)
 
 
 async def ask_topic_delete(request: Request):

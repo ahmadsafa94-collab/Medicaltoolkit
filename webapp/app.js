@@ -3477,7 +3477,7 @@ function drugsTab(name) {
 // One debounced fetch per input. Suggestions are a convenience, so a
 // failed or slow lookup just leaves the list closed rather than surfacing
 // an error over something the user is still typing.
-function wireDrugSuggest(inputId, boxId, onPick) {
+function wireDrugSuggest(inputId, boxId, onPick, extraQuery = "") {
   const input = document.getElementById(inputId);
   const box = document.getElementById(boxId);
   let timer = null;
@@ -3499,8 +3499,9 @@ function wireDrugSuggest(inputId, boxId, onPick) {
     timer = setTimeout(async () => {
       const mine = ++seq;
       let names = [];
+      let hints = {};
       try {
-        ({ names } = await api(`/api/drugs/search?q=${encodeURIComponent(q)}`));
+        ({ names, hints = {} } = await api(`/api/drugs/search?q=${encodeURIComponent(q)}${extraQuery}`));
       } catch (_) {
         return close();
       }
@@ -3508,7 +3509,7 @@ function wireDrugSuggest(inputId, boxId, onPick) {
       if (mine !== seq) return;
       if (!names || !names.length) return close();
       box.innerHTML = names
-        .map((n) => `<button class="suggestion" data-name="${escapeHtml(n)}">${escapeHtml(n)}</button>`)
+        .map((n) => `<button class="suggestion" data-name="${escapeHtml(n)}">${escapeHtml(n)}${hints[n] ? `<small class="suggestion-hint">${escapeHtml(hints[n])}</small>` : ""}</button>`)
         .join("");
       box.hidden = false;
     }, DRUG_SUGGEST_DEBOUNCE_MS);
@@ -3550,14 +3551,13 @@ function renderInteractionChips() {
   box.innerHTML = interactionDrugs
     .map((n, i) => `<span class="chip">${escapeHtml(n)}<button class="chip-x" data-i="${i}">×</button></span>`)
     .join("");
-  document.getElementById("interaction-check").disabled = interactionDrugs.length < 2 || drugsBusy;
+  document.getElementById("interaction-check").disabled = interactionDrugs.length < 1 || drugsBusy;
   document.getElementById("interaction-clear").hidden = interactionDrugs.length === 0;
 }
 
-// Each name is confirmed against openFDA as it is added, not when the
-// check runs. A typo is then a one-second "did you mean", instead of a
-// long multi-drug check that fails at the end on something that was
-// knowable immediately -- which is exactly what "Sertralin" did.
+// Each name is matched to a drug in the interaction database as it is
+// added, not when the check runs: a typo is then a one-second "did you
+// mean" instead of a check that fails at the end.
 async function addInteractionDrug(name) {
   const clean = (name || "").trim();
   if (!clean || drugsBusy) return;
@@ -3575,9 +3575,9 @@ async function addInteractionDrug(name) {
     const { name: resolved } = await api("/api/drugs/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: clean }),
+      body: JSON.stringify({ name: clean, ix: true }),
     });
-    // Guard again post-await: the label's own spelling may collide with a
+    // Guard again post-await: the database's own name may collide with a
     // chip that is already there ("Coumadin" resolving onto "Warfarin").
     if (interactionDrugs.some((d) => d.toLowerCase() === resolved.toLowerCase())) {
       alertMsg(`${resolved} is already on the list.`);
@@ -3604,7 +3604,7 @@ async function addInteractionDrug(name) {
 }
 
 async function checkInteractions() {
-  if (interactionDrugs.length < 2 || drugsBusy) return;
+  if (interactionDrugs.length < 1 || drugsBusy) return;
   const result = document.getElementById("interaction-result");
   drugsBusy = true;
   renderInteractionChips();
@@ -3619,8 +3619,8 @@ async function checkInteractions() {
     });
     // Another saved check was opened (or the list cleared) meanwhile.
     if (interactionTopicId !== myCheck) return;
-    // The server resolves each name to the label's own spelling; show that
-    // back so it is clear which products were actually read.
+    // The server answers with the database's own name for each drug; show
+    // that back so it is clear which products were actually checked.
     if (Array.isArray(drugs) && drugs.length) {
       interactionDrugs = drugs;
       renderInteractionChips();
@@ -3630,8 +3630,8 @@ async function checkInteractions() {
     if (interactionTopicId !== myCheck) return;  // the screen has moved on to another check
     if (e.status === 404) {
       // Every chip was confirmed when it was added, so reaching here means
-      // a label that existed a moment ago no longer resolves. Drop the one
-      // that failed and let them re-add it, rather than guessing a fix.
+      // a saved check names a drug the database no longer holds. Drop the
+      // one that failed and let them re-add it, rather than guessing a fix.
       const failed = interactionDrugs.find((d) => e.message.includes(d));
       renderNameSuggestions(result, e, (name) => {
         if (failed) interactionDrugs = interactionDrugs.filter((d) => d !== failed);
@@ -3688,10 +3688,82 @@ function interactionCardsHtml(r) {
   );
 }
 
+// --- the label-database checker's cards --------------------------------
+// One card per drug pair, plus each drug's alcohol, food, lab-test,
+// pregnancy and breastfeeding warnings. Most severe first; the severity
+// pills and the type tabs above the cards filter them.
+const IXC_GRADES = ["contraindicated", "major", "moderate", "minor", "none"];
+let ixView = null;   // { result, off: Set of hidden grades, type }
+
+function ixcCardHtml(c) {
+  const L = c.severity_label || c.severity;
+  const badge = `<span class="ix-badge ixb-${c.severity}">${escapeHtml(L)}</span>`;
+  const isInfo = c.type === "Pregnancy" || c.type === "Lactation";
+  const lead = isInfo && c.warning.length > 140 ? c.warning.slice(0, 140) + "…" : c.warning;
+  const head =
+    `<summary><div class="ixc-head">${badge}<strong class="ix-pair" dir="auto">${escapeHtml(c.heading)}</strong></div>` +
+    `<div class="ixc-lead" dir="auto">${escapeHtml(lead)}</div>` +
+    `<div class="ixc-meta">${escapeHtml(c.type)}${c.evidence ? " · " + escapeHtml(c.evidence) : ""}</div></summary>`;
+  let body = "";
+  const section = (name, html) => `<h4>${name}</h4>${html}`;
+  if (c.severity === "not_found") {
+    body = `<p>${escapeHtml(c.detail || "")}</p>`;
+  } else if (isInfo) {
+    body = section("Summary", `<p dir="auto">${escapeHtml(c.warning)}</p>`) +
+      (c.info_source ? `<p class="ix-sources">${escapeHtml(c.info_source)}</p>` : "");
+  } else {
+    body =
+      section("Evidence", `<p>${escapeHtml(c.evidence)}</p>`) +
+      section("Severity", `<p>${escapeHtml(L)}</p>`) +
+      section("Warning", `<p dir="auto">${escapeHtml(c.warning)}</p>`);
+    if ((c.management_list || []).length) {
+      body += section("Clinical management", `<ul>${c.management_list.map((m) =>
+        `<li dir="auto">${escapeHtml(m.text)} <span class="ixc-src">(${escapeHtml(m.source)})</span></li>`).join("")}</ul>`);
+    }
+    if ((c.mechanisms || []).length) body += section("Probable mechanism", `<p>${escapeHtml(c.mechanisms.join("; "))}</p>`);
+    const texts = c.source_texts || [];
+    if (texts.length) {
+      body += `<details class="ixc-more"><summary>Source text (${c.source_count || texts.length})</summary>${texts.map((t) =>
+        `<div class="ixc-ex"><span class="ixc-src">${escapeHtml(t.source)} · ${escapeHtml(t.section)}${t.via ? " · matched via: " + escapeHtml(t.via) : ""}${t.severity ? " · " + escapeHtml(t.severity) : ""}</span><br><span dir="auto">${escapeHtml(t.text)}</span></div>`).join("")}</details>`;
+    }
+    const refs = c.references || [];
+    if (refs.length) {
+      body += `<details class="ixc-more"><summary>References (${refs.length})</summary><ul>${refs.map((r) =>
+        `<li class="ixc-src">${escapeHtml(r)}</li>`).join("")}</ul></details>`;
+    }
+  }
+  return `<details class="ixc ixc-${c.severity}">${head}<div class="ixc-body">${body}</div></details>`;
+}
+
+function ixcHtml() {
+  const r = ixView.result;
+  const cards = r.cards || [];
+  const counts = {};
+  cards.forEach((c) => { if (IXC_GRADES.includes(c.severity)) counts[c.severity] = (counts[c.severity] || 0) + 1; });
+  const pills = IXC_GRADES.filter((g) => counts[g]).map((g) =>
+    `<button class="ix-badge ixb-${g} ixc-pill${ixView.off.has(g) ? " is-off" : ""}" data-ix-grade="${g}">${escapeHtml((r.labels || {})[g] || g)} (${counts[g]})</button>`).join("");
+  const types = ["All", ...new Set(cards.map((c) => c.type))];
+  if (!types.includes(ixView.type)) ixView.type = "All";
+  const tabs = types.length > 2
+    ? types.map((t) => `<button class="ixc-tab${t === ixView.type ? " is-on" : ""}" data-ix-type="${escapeHtml(t)}">${escapeHtml(t)}</button>`).join("")
+    : "";
+  const shown = cards.filter((c) =>
+    (ixView.type === "All" || c.type === ixView.type) && (!IXC_GRADES.includes(c.severity) || !ixView.off.has(c.severity)));
+  return (
+    (r.bottom_line ? `<div class="ix-bottom" dir="auto"><strong>Bottom line:</strong> ${escapeHtml(r.bottom_line)}</div>` : "") +
+    (pills ? `<div class="ix-summary">${pills}</div>` : "") +
+    (tabs ? `<div class="ixc-tabs">${tabs}</div>` : "") +
+    (shown.map(ixcCardHtml).join("") || `<p class="muted">Nothing to show with these filters.</p>`) +
+    (r.note ? `<p class="muted ix-note"><strong>How results are made:</strong> ${escapeHtml(r.note)}</p>` : "")
+  );
+}
+
 function renderInteractionResult(drugs, answer, structured) {
   const result = document.getElementById("interaction-result");
   result.hidden = false;
-  const body = structured && Array.isArray(structured.interactions) ? interactionCardsHtml(structured) : richText(answer);
+  ixView = structured && Array.isArray(structured.cards) ? { result: structured, off: new Set(), type: "All" } : null;
+  const body = ixView ? `<div id="ixc-body" class="ix-result">${ixcHtml()}</div>`
+    : structured && Array.isArray(structured.interactions) ? interactionCardsHtml(structured) : richText(answer);
   result.innerHTML =
     `<p class="muted">${escapeHtml(drugs.join(" · "))}</p>` +
     `<div class="qa-msg a ix-result">${body}` +
@@ -3947,7 +4019,7 @@ function wireDrugsTab() {
     t.addEventListener("click", () => drugsTab(t.dataset.drugtab));
   });
 
-  const interactionSuggest = wireDrugSuggest("interaction-input", "interaction-suggestions", addInteractionDrug);
+  const interactionSuggest = wireDrugSuggest("interaction-input", "interaction-suggestions", addInteractionDrug, "&ix=1");
   document.getElementById("interaction-add").addEventListener("click", () => {
     interactionSuggest.close();
     addInteractionDrug(document.getElementById("interaction-input").value);
@@ -4024,7 +4096,17 @@ function wireDrugsTab() {
 
   document.getElementById("interaction-result").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-export-interaction]");
-    if (btn) exportTopic(btn, interactionTopicId);
+    if (btn) return exportTopic(btn, interactionTopicId);
+    const grade = e.target.closest("[data-ix-grade]");
+    const type = e.target.closest("[data-ix-type]");
+    if (!ixView || (!grade && !type)) return;
+    if (grade) {
+      const g = grade.dataset.ixGrade;
+      if (ixView.off.has(g)) ixView.off.delete(g); else ixView.off.add(g);
+    } else {
+      ixView.type = type.dataset.ixType;
+    }
+    document.getElementById("ixc-body").innerHTML = ixcHtml();
   });
   const interactionEmpty = "No saved interaction checks yet. Every check is saved automatically.";
   document.getElementById("interaction-history").addEventListener("click", () =>

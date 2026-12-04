@@ -39,6 +39,7 @@ import time
 
 import cost_ledger
 import interaction_ai
+import interaction_db
 import interaction_classes
 import interaction_rules
 import renal_calc
@@ -564,12 +565,36 @@ def quick_alerts(p: dict, drugs: list[dict]) -> list[dict]:
     drugs: [{"name", "sections", "classes", "dose"}] -- the labels found for the patient's drugs.
     Every alert the fixed rules give, interactions included. No AI.
     """
-    alerts = []
-    if len(drugs) >= 2:
+    return interaction_alerts(drugs) + patient_alerts(p, drugs)
+
+
+def interaction_alerts(drugs: list[dict]) -> list[dict]:
+    """
+    The drug-drug alerts for a list. Pairs come from the interaction
+    database (interaction_db); a drug it does not hold is still checked
+    against the others by the label rules, as before.
+    """
+    if len(drugs) < 2:
+        return []
+    known, items = set(), []
+    for d in drugs:
+        sections = d.get("sections") or {}
+        e = interaction_db.resolve_any(d["name"], ALIASES.get(d["name"].lower()), sections.get("_generic"), sections.get("_name"))
+        if e:
+            known.add(d["name"])
+            items.append({"id": e["id"], "label": d["name"]})
+    entries = []
+    if len(items) >= 2:
+        for c in interaction_db.check(items, extras=False)["interactions"]:
+            c = dict(c)
+            c["title"] = c["title"] or "Interaction"
+            c["effect"], c["mechanism"] = c["warning"], ("Probable mechanism: " + c["mechanism"] + "." if c["mechanism"] else "")
+            entries.append(c)
+    if len(known) < len(drugs):
         found = interaction_ai._all_findings(drugs)
-        alerts += _interaction_alerts(interaction_ai._build_result(None, drugs, found, "English")["interactions"])
-    alerts += patient_alerts(p, drugs)
-    return alerts
+        entries += [e for e in interaction_ai._build_result(None, drugs, found, "English")["interactions"]
+                    if not set(e["drugs"]) <= known]
+    return _interaction_alerts(entries)
 
 
 def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:

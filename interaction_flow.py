@@ -1,23 +1,12 @@
 """
 Multi-drug interaction checker.
 
-Lets the user add as many drugs as they want -- via lookup_drug, the same
-openFDA-backed lookup /dose uses, with an AI fallback (interaction_ai.py's
-resolve_drug_name) when a typed name doesn't match directly, so a typo or an
-unusual brand name still resolves (with a "Did you mean X?" confirmation
-rather than silently guessing) -- then asks Claude to read each drug's own
-"Drug Interactions" and "Contraindications" label sections and describe what
-they say (or don't say) about the others.
-
-This is grounded ONLY in each drug's own real FDA label text (openFDA, the
-same source /dose shows verbatim) -- Claude is never asked to recall an
-interaction from its own training, only to read and summarize the fetched
-excerpts (see interaction_ai.py's system prompt). It is deliberately NOT a
-curated drug-interaction database (like Lexicomp/Micromedex/an
-interaction-checker API), and the bot says so up front and again in every
-result: a label not mentioning another drug does not mean there's no
-interaction (many are described by drug CLASS -- "other CNS depressants",
-"strong CYP3A4 inhibitors" -- rather than by naming every specific drug).
+The user adds drugs one by one, then every pair is checked against the
+interaction database (interaction_db.py): fixed FDA-label statements, no AI
+call. A typed name is matched against the database's own names and brands,
+then against everyday names (paracetamol), then through the FDA label of
+that name, and last through an AI guess that the user confirms ("Did you
+mean X?") -- a typo or an unusual brand never gets added silently.
 
 Same FSM-in-its-own-router pattern as renal_flow.py / calc_flow.py.
 """
@@ -33,9 +22,11 @@ from aiogram.types import CallbackQuery, Message
 
 import ui_text
 import interaction_ai
+import interaction_db
+import patients
 import subscriptions
 import drug_lookup
-from drug_lookup import lookup_drug, DrugNotFoundError, DrugLookupRateLimitedError
+from drug_lookup import lookup_drug
 from keyboards import interaction_menu_kb, interaction_confirm_kb
 from telegram_helpers import md_bold, send_long_text
 
@@ -50,14 +41,13 @@ class InteractionStates(StatesGroup):
 
 _NOT_A_COMMAND = F.text & ~F.text.startswith("/")
 
-# Not a hard technical limit -- just a point past which the interaction
-# analysis prompt gets long enough that quality/latency suffer. Explained to
-# the user rather than silently enforced.
+# Not a hard technical limit -- just a point past which the result is too
+# long to read. Explained to the user rather than silently enforced.
 MAX_DRUGS = 15
 
 _LOOKUP_TIMEOUT_SECONDS = 25
 _RESOLVE_TIMEOUT_SECONDS = 15
-_ANALYZE_TIMEOUT_SECONDS = 85  # a structured block per pair takes a while to write
+_ANALYZE_TIMEOUT_SECONDS = 60
 
 
 @router.message(Command("interactions"))
@@ -67,14 +57,12 @@ async def cmd_interactions(message: Message, state: FSMContext):
     await message.answer(
         "🔀 *Drug Interaction Checker*\n\n"
         "Type a drug name to add it to the list -- generic or brand name, and it's fine if the "
-        "spelling isn't perfect. When you have at least 2, tap *Check Interactions* and the bot will "
-        "read each drug's own FDA label (Drug Interactions + Contraindications sections) and describe "
-        "what each one says about the others.\n\n"
-        "⚠️ This is grounded in each drug's own label text, not a curated interaction database. A drug "
-        "NOT being mentioned does *not* mean there's no interaction (many are described by drug class, "
-        "not by name), and a mention doesn't automatically mean the interaction is clinically "
-        "significant. Always confirm with a dedicated interaction checker or a pharmacist before "
-        "acting on this.",
+        "spelling isn't perfect. When you have at least 2, tap *Check Interactions*: every pair is "
+        "checked against FDA prescribing-label text, with severity, what to do, and the source. "
+        "Each drug's alcohol, food, lab-test, pregnancy and breastfeeding warnings are listed too.\n\n"
+        "⚠️ A pair is flagged when one drug's label names the other drug, its class, or a shared "
+        "mechanism. \"No interaction found\" means the label texts don't mention it -- it is *not* proof "
+        "of safety. Confirm with a pharmacist before acting on this.",
         parse_mode="Markdown",
         reply_markup=interaction_menu_kb(0),
     )
@@ -138,8 +126,6 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
         await callback.message.answer("Add at least 2 drugs before checking interactions.")
         return
 
-    # Metered like the mini app's check: it is a Claude call over several
-    # full label sections, and the chat version used to be free and uncapped.
     try:
         subscriptions.consume(callback.from_user.id, "interactions")
     except subscriptions.QuotaExceeded as e:
@@ -147,27 +133,19 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
         return
 
     status = await callback.message.answer("Processing...")
-    await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
     try:
-        text = await asyncio.wait_for(
-            asyncio.to_thread(
-                interaction_ai.analyze_interactions, drugs, subscriptions.get_language(callback.from_user.id)
-            ),
+        result = await asyncio.wait_for(
+            asyncio.to_thread(interaction_db.check, [{"id": d["id"], "name": d["name"]} for d in drugs]),
             timeout=_ANALYZE_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
         subscriptions.refund(callback.from_user.id, "interactions")
         await status.edit_text("That took too long and wasn't counted. Please try again.")
         return
-    except interaction_ai.InteractionAIError as e:
-        logger.warning("Interaction analysis failed: %s", e)
-        subscriptions.refund(callback.from_user.id, "interactions")
-        await status.edit_text(f"Couldn't analyze interactions right now: {e}")
-        return
     except Exception:
-        logger.exception("Unexpected error analyzing interactions for %s", [d["name"] for d in drugs])
+        logger.exception("Unexpected error checking interactions for %s", [d["name"] for d in drugs])
         subscriptions.refund(callback.from_user.id, "interactions")
-        await status.edit_text("Something went wrong analyzing interactions (not counted). Please try again.")
+        await status.edit_text("Something went wrong checking interactions (not counted). Please try again.")
         return
 
     try:
@@ -175,26 +153,40 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
     except Exception:
         pass  # not critical if the "Processing..." message can't be deleted (e.g. already gone)
 
-    with ui_text.untranslated():  # interaction_ai already wrote this in the user's language
-        ok = await send_long_text(callback.message.answer, interaction_ai.to_telegram_markdown(text))
+    with ui_text.untranslated():  # the labels' own English wording, shown as written
+        ok = True
+        for chunk in interaction_db.to_telegram_chunks(result):
+            ok = await send_long_text(callback.message.answer, chunk) and ok
     if not ok:
         await callback.message.answer("Couldn't send the results (Telegram rejected the message).")
 
 
-async def _lookup_and_add(answer_fn, edit_fn, state: FSMContext, drugs: list[dict], name: str, generic: str | None, sections: dict) -> None:
-    """Shared "actually add this confirmed drug" step, used by both the direct-match and the AI-confirmed paths."""
-    if any(d["name"].lower() == name.lower() for d in drugs):
-        await edit_fn(f"{name} is already in the list.")
+async def _add(answer_fn, edit_fn, state: FSMContext, drugs: list[dict], entry: dict) -> None:
+    """Shared "actually add this drug" step, used by both the direct-match and the confirmed-guess paths."""
+    if any(d["id"] == entry["id"] for d in drugs):
+        await edit_fn(f"{entry['name']} is already in the list.")
         return
 
-    drugs.append({"name": name, "generic": generic, "sections": sections})
+    drugs.append({"id": entry["id"], "name": entry["name"]})
     await state.update_data(drugs=drugs, pending=None)
 
-    await edit_fn(f"✅ Added {name}. {_list_line(drugs)}")
+    await edit_fn(f"✅ Added {entry['name']}. {_list_line(drugs)}")
     prompt = "Add another, or tap an option below:"
     if len(drugs) >= 2:
         prompt = "Add another, or tap 'Check Interactions' when ready:"
     await answer_fn(prompt, reply_markup=interaction_menu_kb(len(drugs)))
+
+
+async def _find(raw_name: str) -> dict | None:
+    """The database's drug for a typed name: its own names, everyday names, then the FDA label's generic name."""
+    found = await asyncio.to_thread(interaction_db.resolve_any, raw_name, patients.ALIASES.get(raw_name.lower()))
+    if found is None:
+        try:
+            sections = await asyncio.wait_for(lookup_drug(raw_name), timeout=_LOOKUP_TIMEOUT_SECONDS)
+            found = interaction_db.resolve_any(sections.get("_generic"), sections.get("_name"))
+        except Exception:
+            found = None
+    return found
 
 
 @router.message(InteractionStates.collecting, _NOT_A_COMMAND)
@@ -221,68 +213,52 @@ async def handle_ix_add_drug(message: Message, state: FSMContext):
         return
     status_msg = await message.answer(f"Looking up {raw_name}...")
 
+    async def _edit(text: str, **kwargs):
+        await status_msg.edit_text(text, **kwargs)
+
     try:
-        sections = await asyncio.wait_for(lookup_drug(raw_name), timeout=_LOOKUP_TIMEOUT_SECONDS)
-    except asyncio.TimeoutError:
-        await status_msg.edit_text("The FDA database took too long to respond. Please try again.")
-        return
-    except DrugLookupRateLimitedError as e:
-        await status_msg.edit_text(str(e))
-        return
-    except DrugNotFoundError:
-        # Direct match failed -- fall back to asking Claude what real drug this
-        # was likely meant to be (typo fix, or an uncommon brand name) before
-        # giving up. Never auto-added: the user confirms the AI's guess first.
-        await status_msg.edit_text(f"Couldn't match '{raw_name}' directly. Checking for a likely match...")
-        try:
-            candidate = await asyncio.wait_for(
-                asyncio.to_thread(interaction_ai.resolve_drug_name, raw_name),
-                timeout=_RESOLVE_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            logger.exception("interaction_ai.resolve_drug_name failed for '%s'", raw_name)
-            candidate = None
-
-        if candidate is None:
-            await status_msg.edit_text(
-                f"No FDA label found for '{raw_name}', and I couldn't confidently guess what you meant. "
-                "Try the plain generic name (e.g. 'amoxicillin' rather than 'Amoxil 500mg')."
-            )
-            return
-
-        try:
-            candidate_sections = await asyncio.wait_for(lookup_drug(candidate), timeout=_LOOKUP_TIMEOUT_SECONDS)
-        except Exception:
-            await status_msg.edit_text(
-                f"No FDA label found for '{raw_name}'. Try the plain generic name "
-                "(e.g. 'amoxicillin' rather than 'Amoxil 500mg')."
-            )
-            return
-
-        candidate_name = candidate_sections.get("_name", candidate)
-        await state.update_data(
-            pending={
-                "name": candidate_name,
-                "generic": candidate_sections.get("_generic"),
-                "sections": candidate_sections,
-            }
-        )
-        await status_msg.edit_text(
-            f"Did you mean *{md_bold(candidate_name)}*?", parse_mode="Markdown", reply_markup=interaction_confirm_kb()
-        )
-        return
+        found = await _find(raw_name)
     except Exception:
         logger.exception("Interaction-checker lookup failed for '%s'", raw_name)
         await status_msg.edit_text(f"Lookup failed for {raw_name}. Please try again.")
         return
+    if found is not None:
+        await _add(message.answer, _edit, state, drugs, found)
+        return
 
-    name = sections.get("_name", raw_name)
-    generic = sections.get("_generic")
+    # No direct match -- offer the closest names in the database, or ask
+    # Claude what real drug this was likely meant to be (a typo, a brand
+    # from another country). Never auto-added: the user confirms the guess.
+    candidate = None
+    close = await asyncio.to_thread(interaction_db.search, raw_name, 1)
+    if close:
+        candidate = close[0]
+    else:
+        await status_msg.edit_text(f"Couldn't match '{raw_name}' directly. Checking for a likely match...")
+        try:
+            guess = await asyncio.wait_for(
+                asyncio.to_thread(interaction_ai.resolve_drug_name, raw_name), timeout=_RESOLVE_TIMEOUT_SECONDS,
+            )
+        except Exception:
+            logger.exception("interaction_ai.resolve_drug_name failed for '%s'", raw_name)
+            guess = None
+        if guess:
+            try:
+                candidate = await _find(guess)
+            except Exception:
+                candidate = None
 
-    async def _edit(text: str, **kwargs):
-        await status_msg.edit_text(text, **kwargs)
+    if candidate is None:
+        await status_msg.edit_text(
+            f"'{raw_name}' isn't in the interaction database, and I couldn't confidently guess what you meant. "
+            "Try the plain generic name (e.g. 'amoxicillin' rather than 'Amoxil 500mg')."
+        )
+        return
 
-    await _lookup_and_add(message.answer, _edit, state, drugs, name, generic, sections)
+    await state.update_data(pending={"id": candidate["id"], "name": candidate["name"]})
+    await status_msg.edit_text(
+        f"Did you mean *{md_bold(candidate['name'])}*?", parse_mode="Markdown", reply_markup=interaction_confirm_kb()
+    )
 
 
 @router.callback_query(F.data == "ix:confirm:yes", InteractionStates.collecting)
@@ -302,9 +278,10 @@ async def handle_ix_confirm_yes(callback: CallbackQuery, state: FSMContext):
     async def _edit(text: str, **kwargs):
         await callback.message.answer(text, **kwargs)
 
-    await _lookup_and_add(
-        callback.message.answer, _edit, state, drugs, pending["name"], pending.get("generic"), pending["sections"]
-    )
+    if pending.get("id") is None:
+        await callback.message.answer("That one expired -- type the drug name again.")
+        return
+    await _add(callback.message.answer, _edit, state, drugs, pending)
 
 
 @router.callback_query(F.data == "ix:confirm:no", InteractionStates.collecting)
