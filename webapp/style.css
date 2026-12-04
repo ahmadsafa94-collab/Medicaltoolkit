@@ -1543,3 +1543,9 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .book-tool { margin: 8px 0 0; font-family: var(--font-head); font-size: 22px; font-weight: 700; color: var(--head-ink, var(--text)); display: flex; align-items: center; gap: 8px; }
 .book-tool .ic { color: var(--link); }
 .case-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+
+.root-back-row{flex-basis:100%;display:flex;}
+.root-back-row[hidden]{display:none;}
+.ask-add-more{margin-top:8px;display:inline-flex;align-items:center;gap:6px;}
+.ask-add-more[hidden]{display:none;}
+.topbar:has(> .root-back-row){flex-wrap:wrap;}

@@ -1657,6 +1657,60 @@ async def review_flashcard_endpoint(request: Request):
     return JSONResponse(card)
 
 
+async def export_flashcards_pdf(request: Request):
+    """The deck as a PDF (question, then answer, by chapter): to the Telegram chat, or downloaded on the website."""
+    user = require_user(request)
+    book_id = request.path_params["book_id"]
+    book = _book_or_404(user["id"], book_id)
+    cards = flashcards.get_deck(user["id"], book_id)
+    if not cards:
+        raise ApiError(status_code=409, detail="No cards to export yet -- generate some first.")
+    lines, chapter = [], None
+    for n, c in enumerate(cards, 1):
+        ch = c.get("chapter_title") or ""
+        if ch and ch != chapter:
+            chapter = ch
+            lines += ["", ch.upper(), ""]
+        lines += [f"{n}. Q: {c.get('front', '')}", f"A: {c.get('back', '')}", ""]
+    title = f"{book['title']} - Flashcards"
+    try:
+        pdf_bytes = await asyncio.to_thread(pdf_export.generate_text_pdf, title, "\n".join(lines).strip())
+    except Exception:
+        logger.exception("Flashcards PDF export failed")
+        raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(title), f"🗂 Flashcards -- {book['title']}")
+
+
+async def export_quiz_attempt_pdf(request: Request):
+    """One quiz attempt: questions, options, the right answer, what was chosen and the explanation."""
+    user = require_user(request)
+    book_id = request.path_params["book_id"]
+    book = _book_or_404(user["id"], book_id)
+    attempt = library.get_quiz_attempt(user["id"], book_id, request.path_params["attempt_id"])
+    if attempt is None:
+        raise ApiError(status_code=404, detail="Quiz attempt not found.")
+    lines = [f"Score: {attempt.get('correct_count')} / {attempt.get('total')} ({attempt.get('percentage')}%)", ""]
+    for qi, q in enumerate(attempt.get("questions") or []):
+        answers = attempt.get("answers") or []
+        chosen = answers[qi] if qi < len(answers) else None
+        lines.append(f"{qi + 1}. {q.get('question', '')}")
+        for oi, opt in enumerate(q.get("options") or []):
+            mark = " (correct)" if oi == q.get("correct_index") else (" (your answer)" if oi == chosen else "")
+            lines.append(f"   {'ABCDEFGH'[oi] if oi < 8 else oi + 1}. {opt}{mark}")
+        if chosen is None:
+            lines.append("   (left unanswered)")
+        if q.get("explanation"):
+            lines.append(f"Explanation: {q['explanation']}")
+        lines.append("")
+    title = f"{book['title']} - Quiz {attempt.get('percentage')}%"
+    try:
+        pdf_bytes = await asyncio.to_thread(pdf_export.generate_text_pdf, title, "\n".join(lines).strip())
+    except Exception:
+        logger.exception("Quiz PDF export failed")
+        raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(title), f"❓ Quiz -- {book['title']}")
+
+
 async def export_flashcards_endpoint(request: Request):
     """
     Builds the deck's .apkg and sends it as a Telegram document to the
@@ -4198,6 +4252,8 @@ routes = [
     Route("/api/books/{book_id}/quiz/attempts", save_quiz_attempt_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/quiz/attempts", list_quiz_attempts_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/quiz/attempts/{attempt_id}", get_quiz_attempt_endpoint, methods=["GET"]),
+    Route("/api/books/{book_id}/quiz/attempts/{attempt_id}/export", _plan_only(export_quiz_attempt_pdf, "export"), methods=["POST"]),
+    Route("/api/books/{book_id}/flashcards/export-pdf", _plan_only(export_flashcards_pdf, "export"), methods=["POST"]),
     Route("/api/books/{book_id}/flashcards", list_flashcards_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/flashcards", delete_flashcards_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/flashcards/generate", generate_flashcards_endpoint, methods=["POST"]),
