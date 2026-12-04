@@ -78,6 +78,10 @@ TRANSLATION_MODEL = "claude-haiku-4-5-20251001"
 # matching and interface translations were NOT equal and stay where they are.
 SMALL_JOB_MODEL = os.environ.get("SMALL_JOB_MODEL", "claude-haiku-5-5")
 
+# Drug LookUp answers (written from one drug's monograph). Set the Railway
+# variable DRUG_QA_MODEL=claude-haiku-5-5 to answer with Haiku instead.
+DRUG_QA_MODEL = os.environ.get("DRUG_QA_MODEL", CLAUDE_MODEL)
+
 # Embedding model for "Ask my book" semantic search. voyage-context-4
 # embeds each passage together with the text around it (pdf_qa sends a book
 # in sections), so a passage like "the usual dose is 300 mg twice daily"

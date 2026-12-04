@@ -2250,7 +2250,11 @@ async def drug_resolve(request: Request):
     if body.get("ix"):
         return JSONResponse({"name": (await _ix_resolve(name))["name"]})
     sections = await _lookup_source(name)
-    return JSONResponse({"name": sections.get("_name") or name})
+    out = {"name": sections.get("_name") or name}
+    if sections.get("_reference"):
+        # The whole monograph, for reading it in full without spending a question.
+        out["monograph"] = drug_reference.public(sections["_reference"])
+    return JSONResponse(out)
 
 
 async def _lookup_source(name: str) -> dict:

@@ -3461,6 +3461,8 @@ const DRUG_SUGGEST_DEBOUNCE_MS = 250;
 
 let interactionDrugs = [];
 let lookupDrug = null;
+let lookupMono = null;      // the drug's full monograph, when it is in the drug reference
+let lookupMode = "read";    // "read" the monograph or "ask" the AI
 let lookupThread = [];   // [{q, a}] -- sent back as history so follow-ups keep context
 let lookupTopicId = null;      // saved-topic id for this drug thread (kind "drug")
 let lookupWebSites = [];       // [{id, title}] websites Drug LookUp can also search (web_sources.py)
@@ -3469,7 +3471,7 @@ let interactionTopicId = null; // saved-topic id of the check on screen (kind "i
 let drugsBusy = false;
 
 function drugsTab(name) {
-  document.querySelectorAll("#view-drugs .subtab").forEach((t) => {
+  document.querySelectorAll("#view-drugs .subtab[data-drugtab]").forEach((t) => {
     t.classList.toggle("is-active", t.dataset.drugtab === name);
   });
   document.getElementById("drugs-pane-interactions").hidden = name !== "interactions";
@@ -3874,10 +3876,20 @@ function lookupWebIds() {
 function renderLookupState() {
   const label = document.getElementById("lookup-current");
   const askPanel = document.getElementById("lookup-ask-panel");
+  const modeBox = document.getElementById("lookup-mode");
+  const monoBox = document.getElementById("lookup-mono");
+  const hasMono = !!(lookupDrug && lookupMono);
+  const mode = hasMono ? lookupMode : "ask";
+  modeBox.hidden = !hasMono;
+  modeBox.querySelectorAll("[data-lookup-mode]").forEach((b) => b.classList.toggle("is-active", b.dataset.lookupMode === mode));
+  monoBox.hidden = !(hasMono && mode === "read");
+  document.getElementById("lookup-thread").hidden = mode === "read";
+  document.getElementById("lookup-web").classList.toggle("mono-hidden", mode === "read");
   if (lookupDrug) {
-    label.hidden = false;
+    // With a monograph its heading names the drug; the input already shows it too.
+    label.hidden = hasMono;
     label.textContent = `Asking about: ${lookupDrug}`;
-    askPanel.hidden = false;
+    askPanel.hidden = mode === "read";
   } else {
     label.hidden = true;
     askPanel.hidden = true;
@@ -3904,7 +3916,67 @@ function renderLookupThread() {
   document.getElementById("lookup-topic-pdf").hidden = !(answered && lookupTopicId);
 }
 
+// ---- The full monograph ----
+
+function monoTextHtml(text, find) {
+  // Lines from the reference: "Heading:" subheadings, "- " bullets, the rest paragraphs.
+  const re = find ? new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : null;
+  // Marked before escaping, so a search for "amp" can't land inside "&amp;".
+  const mark = (s) => {
+    if (!re) return escapeHtml(s);
+    return escapeHtml(s.replace(re, (m) => `\u0001${m}\u0002`)).replace(/\u0001/g, "<mark>").replace(/\u0002/g, "</mark>");
+  };
+  let out = "", inList = false;
+  for (const line of String(text).split("\n")) {
+    if (line.startsWith("- ")) {
+      if (!inList) { out += "<ul>"; inList = true; }
+      out += `<li dir="auto">${mark(line.slice(2))}</li>`;
+      continue;
+    }
+    if (inList) { out += "</ul>"; inList = false; }
+    const sub = line.length < 90 && line.endsWith(":");
+    out += `<p dir="auto"${sub ? ' class="mono-sub"' : ""}>${mark(line)}</p>`;
+  }
+  return out + (inList ? "</ul>" : "");
+}
+
+function renderMonograph() {
+  const m = lookupMono;
+  if (!m) return;
+  const find = document.getElementById("mono-find").value.trim();
+  const findLc = find.length >= 2 ? find.toLowerCase() : "";
+  const meta = [["Brands", m.brands], ["Class", m.classes], ["Route", m.routes]]
+    .filter(([, v]) => v)
+    .map(([k, v]) => `<p class="mono-meta"><b>${k}:</b> ${escapeHtml(v)}</p>`).join("");
+  document.getElementById("mono-head").innerHTML = `<h3>${escapeHtml(m.name)}</h3>${meta}`;
+
+  const topics = [];
+  let body = "", hits = 0;
+  m.sections.forEach((s, i) => {
+    if (findLc && !(s.title + "\n" + s.text).toLowerCase().includes(findLc)) return;
+    if (findLc) hits++;
+    const topic = s.topic || s.title;
+    if (!topics.includes(topic)) {
+      topics.push(topic);
+      body += `<h4 class="mono-topic" id="mono-t-${topics.length - 1}">${escapeHtml(topic)}</h4>`;
+    }
+    const warn = /boxed warning|contraindications/i.test(s.title) ? " is-warning" : "";
+    // Searching opens every matching section; otherwise the first (adult dosing) starts open.
+    const open = findLc || i === 0 ? " open" : "";
+    body += `<details class="mono-sec${warn}"${open}><summary>${escapeHtml(s.title)}</summary>` +
+      `<div class="mono-text">${monoTextHtml(s.text, findLc ? find : "")}</div></details>`;
+  });
+  document.getElementById("mono-toc").innerHTML = topics
+    .map((t, k) => `<button class="chip-btn" data-mono-topic="${k}">${escapeHtml(t)}</button>`).join("");
+  document.getElementById("mono-body").innerHTML = body ||
+    `<p class="muted">Nothing in this monograph mentions “${escapeHtml(find)}”. Try the Ask AI tab.</p>`;
+  const count = document.getElementById("mono-count");
+  count.hidden = !findLc;
+  count.textContent = findLc ? `${hits} section${hits === 1 ? "" : "s"} mention “${find}”.` : "";
+}
+
 function lookupStartTopic() {
+  lookupMono = null;
   lookupDrug = null;
   lookupThread = [];
   lookupTopicId = null;
@@ -3923,7 +3995,7 @@ async function setLookupDrug(name) {
   try {
     // Confirmed before the first question rather than on it, so a typo
     // costs a second here instead of a full answer round-trip.
-    const { name: resolved } = await api("/api/drugs/resolve", {
+    const { name: resolved, monograph } = await api("/api/drugs/resolve", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: clean }),
@@ -3935,6 +4007,10 @@ async function setLookupDrug(name) {
       lookupTopicId = null;
     }
     lookupDrug = resolved;
+    lookupMono = monograph || null;
+    lookupMode = lookupMono ? "read" : "ask";
+    document.getElementById("mono-find").value = "";
+    renderMonograph();
     input.value = resolved;
     renderLookupState();
   } catch (e) {
@@ -4022,7 +4098,7 @@ function wireDrugsTab() {
       if (t.dataset.tab === "view-calc") openCalculators();
     });
   });
-  document.querySelectorAll("#view-drugs .subtab").forEach((t) => {
+  document.querySelectorAll("#view-drugs .subtab[data-drugtab]").forEach((t) => {
     t.addEventListener("click", () => drugsTab(t.dataset.drugtab));
   });
 
@@ -4066,6 +4142,32 @@ function wireDrugsTab() {
   });
   document.getElementById("lookup-ask").addEventListener("click", askLookup);
   document.getElementById("lookup-reset").addEventListener("click", lookupStartTopic);
+  document.getElementById("lookup-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-lookup-mode]");
+    if (!b) return;
+    lookupMode = b.dataset.lookupMode;
+    renderLookupState();
+    if (lookupMode === "ask") document.getElementById("lookup-question").focus();
+  });
+  let monoFindTimer = null;
+  document.getElementById("mono-find").addEventListener("input", () => {
+    clearTimeout(monoFindTimer);
+    monoFindTimer = setTimeout(renderMonograph, 200);
+  });
+  document.getElementById("mono-expand").addEventListener("click", () => {
+    const secs = [...document.querySelectorAll("#mono-body details")];
+    const openAll = secs.some((d) => !d.open);
+    secs.forEach((d) => { d.open = openAll; });
+  });
+  document.getElementById("mono-toc").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mono-topic]");
+    if (!b) return;
+    const h = document.getElementById(`mono-t-${b.dataset.monoTopic}`);
+    if (!h) return;
+    let n = h.nextElementSibling;
+    while (n && n.tagName === "DETAILS") { n.open = true; n = n.nextElementSibling; }
+    h.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
   document.getElementById("lookup-topic-pdf").addEventListener("click", (e) => exportTopic(e.currentTarget, lookupTopicId));
   document.getElementById("lookup-thread").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-export-turn]");
@@ -4093,6 +4195,7 @@ function wireDrugsTab() {
     (topicId, topic) => {
       lookupTopicId = topicId;
       lookupDrug = (topic.books && topic.books[0] && topic.books[0].title) || null;
+      lookupMono = null;  // a saved conversation opens on its questions
       lookupThread = (topic.turns || []).map((t) => ({ q: t.q, a: t.a, sources: t.sources || [], done: true }));
       document.getElementById("lookup-drug-input").value = lookupDrug || "";
       renderLookupState();
