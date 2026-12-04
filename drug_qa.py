@@ -20,6 +20,7 @@ question rather than filling the gap with outside knowledge.
 import logging
 
 import cost_ledger
+import drug_reference
 from config import CLAUDE_MODEL
 from drug_lookup import DISCLAIMER, FIELDS
 from pdf_processor import client  # reuse the one Anthropic client instance
@@ -84,9 +85,18 @@ def answer_question(
     multi-turn messages so a follow-up ("and in renal impairment?") reads
     naturally instead of needing to be a fully self-contained question.
     """
-    context = _label_context(sections)
+    ref = sections.get("_reference")
+    # The drug reference monograph is the source when the drug is in it;
+    # otherwise the drug's FDA label, as before.
+    context = drug_reference.context(ref, question, history) if ref else _label_context(sections)
     if not context:
         raise DrugQAError(f"No usable label sections for {drug_name} to answer questions from.")
+    source = "drug reference monograph" if ref else "FDA label"
+    source_upper = "DRUG REFERENCE MONOGRAPH" if ref else "FDA LABEL EXCERPTS"
+    where = (
+        "e.g. '(see Dose Adjustments)' or '(see Medication Safety > Precautions)'"
+        if ref else "e.g. '(see Dosage & Administration)', so the user can jump to it via /dose for the full wording"
+    )
 
     history = (history or [])[-MAX_HISTORY_TURNS:]
     web_passages = (web_passages or [])[:MAX_WEB_PASSAGES]
@@ -97,14 +107,20 @@ def answer_question(
         )
 
     system_prompt = (
-        f"You are answering questions about the drug '{drug_name}' using ONLY the FDA label excerpts "
-        "below (from openFDA, the same source this bot's /dose command shows verbatim)"
+        (
+            f"You are answering questions about the drug '{drug_name}' using ONLY the drug reference monograph "
+            "below (dosing, dose adjustments, medication safety, pregnancy and lactation, monitoring, "
+            "pharmacokinetics, toxicology, how supplied)"
+            if ref else
+            f"You are answering questions about the drug '{drug_name}' using ONLY the FDA label excerpts "
+            "below (from openFDA, the same source this bot's /dose command shows verbatim)"
+        )
         + (" and the source passages (PubMed abstracts, websites) after them" if web_passages else "")
         + ". Follow these rules strictly:\n"
         + (
-            "0. The FDA label is the primary source. Use a website passage only where it adds to the label "
-            "or the label is silent, cite it inline as [n] right after the statement it supports, and say so "
-            "when a passage disagrees with the label rather than silently picking one. A passage that isn't "
+            f"0. The {source} is the primary source. Use a website passage only where it adds to it "
+            f"or it is silent, cite it inline as [n] right after the statement it supports, and say so "
+            f"when a passage disagrees with the {source} rather than silently picking one. A passage that isn't "
             "about this drug and question is ignored.\n"
             if web_passages
             else ""
@@ -113,8 +129,7 @@ def answer_question(
         "knowledge of this drug, even if you're confident about it, since the excerpts are the "
         "authoritative, current source here and outside knowledge can be outdated or wrong for this "
         "specific product/formulation.\n"
-        "2. Note which section(s) your answer is drawn from, e.g. '(see Dosage & Administration)', so "
-        "the user can jump to it via /dose for the full wording.\n"
+        f"2. Note which section(s) your answer is drawn from, {where}.\n"
         "3. If the excerpts don't address the question, say so plainly instead of guessing or falling "
         "back on general knowledge.\n"
         "4. Never invent or calculate a final numeric dose yourself. If the label states a rule that "
@@ -129,7 +144,12 @@ def answer_question(
             else ""
         )
         + f"7. Respond in {language}.\n"
-        + f"\nFDA LABEL EXCERPTS FOR {drug_name.upper()}:\n{context}"
+        + (
+            "8. If a section the question needs is listed as not included because of length, say that the "
+            "answer may be incomplete for that part rather than that the reference doesn't cover it.\n"
+            if ref else ""
+        )
+        + f"\n{source_upper} FOR {drug_name.upper()}:\n{context}"
     )
     if history:
         # A follow-up re-sends the same rules and label, which is most of
@@ -171,4 +191,7 @@ def answer_question(
         logger.exception("Cost ledger logging failed (non-fatal)")
 
     text = "".join(block.text for block in response.content if block.type == "text").strip()
+    if ref:
+        return (text + f"\n\n⚠️ Source: {drug_reference.SOURCE_LABEL} ({ref['name']}), reference only. "
+                "Not a substitute for clinical judgment -- verify before dosing a patient.")
     return text + "\n\n" + DISCLAIMER

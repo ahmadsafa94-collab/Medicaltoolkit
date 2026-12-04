@@ -79,6 +79,7 @@ import drug_lookup
 import drug_qa
 import interaction_ai
 import interaction_db
+import drug_reference
 import web_sources
 import name_resolver
 from bot_instance import bot as tg_bot
@@ -2212,6 +2213,11 @@ async def drug_search(request: Request):
             logger.exception("Interaction database search failed for %r (non-fatal)", prefix)
             found = []
         return JSONResponse({"names": [d["name"] for d in found], "hints": {d["name"]: d["hint"] for d in found if d["hint"]}})
+    if request.query_params.get("ref"):
+        # Drug LookUp: the drug reference's own names first (what it answers from).
+        found = await asyncio.to_thread(drug_reference.search, prefix[:80], 10)
+        if found:
+            return JSONResponse({"names": [d["name"] for d in found], "hints": {d["name"]: d["hint"] for d in found if d["hint"]}})
     try:
         names = await asyncio.wait_for(drug_lookup.search_drug_names(prefix), timeout=_DRUG_LOOKUP_TIMEOUT_SECONDS)
     except Exception:
@@ -2243,8 +2249,30 @@ async def drug_resolve(request: Request):
         raise ApiError(status_code=400, detail="Type a drug name first.")
     if body.get("ix"):
         return JSONResponse({"name": (await _ix_resolve(name))["name"]})
-    sections = await _fetch_label(name)
+    sections = await _lookup_source(name)
     return JSONResponse({"name": sections.get("_name") or name})
+
+
+async def _lookup_source(name: str) -> dict:
+    """
+    What Drug LookUp answers from: the drug reference monograph when the
+    drug is in it (also by brand or everyday name), otherwise its FDA label.
+    """
+    if drug_lookup.name_too_long(name):
+        raise ApiError(status_code=400, detail=drug_lookup.TOO_LONG_MESSAGE)
+    ref = await asyncio.to_thread(
+        lambda: drug_reference.lookup(drug_reference.resolve_any(name, patients.ALIASES.get(name.strip().lower())) or "")
+    )
+    if ref:
+        return ref
+    try:
+        return await _fetch_label(name)
+    except ApiError as e:
+        if e.status_code == 404 and isinstance(e.detail, dict):
+            close = [d["name"] for d in await asyncio.to_thread(drug_reference.search, name[:80], 5)]
+            e.detail["message"] = f'"{name[:80]}" isn\'t in the drug reference or the FDA labels.'
+            e.detail["suggestions"] = list(dict.fromkeys(close + list(e.detail.get("suggestions") or [])))[:8]
+        raise
 
 
 async def _ix_resolve(name: str, suggest: bool = True) -> dict:
@@ -2589,7 +2617,7 @@ async def drug_ask(request: Request):
             continue  # switched off since the list was loaded: just not searched
         webs.append({"id": wid[4:], "title": site["name"]})
 
-    sections = await _fetch_label(name)
+    sections = await _lookup_source(name)
     resolved = sections.get("_name") or name
 
     web_passages, skipped = [], []

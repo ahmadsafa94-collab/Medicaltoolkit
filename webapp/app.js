@@ -4052,7 +4052,7 @@ function wireDrugsTab() {
     renderInteractionChips();
   });
 
-  const lookupSuggest = wireDrugSuggest("lookup-drug-input", "lookup-suggestions", setLookupDrug);
+  const lookupSuggest = wireDrugSuggest("lookup-drug-input", "lookup-suggestions", setLookupDrug, "&ref=1");
   document.getElementById("lookup-drug-set").addEventListener("click", () => {
     lookupSuggest.close();
     setLookupDrug(document.getElementById("lookup-drug-input").value);
