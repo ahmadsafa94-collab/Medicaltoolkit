@@ -122,6 +122,22 @@ async function apiExport(path, opts = {}) {
   return true;
 }
 
+// A button that exports to a PDF: busy while it runs, then says where it went.
+async function exportPdfFrom(btn, path) {
+  const label = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = IS_WEB ? "Preparing…" : "Sending…";
+  try {
+    await apiExport(path, { method: "POST" });
+    btn.innerHTML = `${ic("circle-check")} ${IS_WEB ? "Downloaded" : "Sent to your chat"}`;
+    setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
+  } catch (e) {
+    btn.innerHTML = label;
+    btn.disabled = false;
+    alertMsg("Couldn't export: " + e.message);
+  }
+}
+
 // The message after an export, wherever it went.
 function exportDone(telegramMessage) {
   alertMsg(IS_WEB ? "Downloaded. Check your downloads folder." : telegramMessage);
@@ -211,9 +227,19 @@ const views = [
 // is not a step you reverse.
 const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-patients", "view-calc", "view-accounts"];
 let viewStack = ["view-shelf"];
+// The tabs visited before this one, so Back on a tab returns to the last
+// tab (and finally the shelf) instead of doing nothing.
+let tabHistory = [];
 
-function showView(id, { pushHistory = true } = {}) {
+function showView(id, { pushHistory = true, fromBack = false } = {}) {
   if (id !== "view-reader" && typeof readerFullscreen !== "undefined" && readerFullscreen) setReaderFullscreen(false);
+  const current = document.querySelector("section.view:not([hidden])");
+  if (pushHistory && !fromBack && ROOT_VIEWS.includes(id) && current && current.id !== id) {
+    const from = ROOT_VIEWS.includes(current.id) ? current.id : viewStack[0];
+    if (from && from !== id && ROOT_VIEWS.includes(from)) {
+      tabHistory = tabHistory.filter((v) => v !== from).concat(from).slice(-10);
+    }
+  }
   views.forEach((v) => (document.getElementById(v).hidden = v !== id));
   if (pushHistory) {
     if (ROOT_VIEWS.includes(id)) viewStack = [id];
@@ -237,8 +263,28 @@ function syncTabBar(activeId) {
   });
 }
 
+// Whether Back has somewhere to go from where the user is now.
+function canGoBack() {
+  const current = document.querySelector("section.view:not([hidden])");
+  if (!current) return false;
+  if (!ROOT_VIEWS.includes(current.id)) return true;
+  if (current.id === "view-ask" && !document.getElementById("ask-pick").hidden) return true;
+  if (current.id === "view-book" && current.classList.contains("tool-open")) return true;
+  return tabHistory.length > 0 || current.id !== "view-shelf";
+}
+
 function goBack() {
   if (readerFullscreen) return setReaderFullscreen(false);  // Back first leaves full screen
+  const now = document.querySelector("section.view:not([hidden])");
+  if (now && ROOT_VIEWS.includes(now.id)) {
+    // On a tab: first its own inner page, then the previous tab, then the shelf.
+    if (now.id === "view-ask" && !document.getElementById("ask-pick").hidden) return askShowPage("chat");
+    const prev = tabHistory.pop() || (now.id !== "view-shelf" ? "view-shelf" : null);
+    if (!prev) return;
+    showView(prev, { fromBack: true });
+    if (prev === "view-shelf") setShelfTab(shelfTab);
+    return;
+  }
   // Back from a book tool returns to the book's list of tools.
   const bookView = document.getElementById("view-book");
   if (!bookView.hidden && bookView.classList.contains("tool-open")) return closeBookTool();
@@ -262,7 +308,7 @@ function goBack() {
 const NO_BACK_VIEWS = ["view-upload"];   // an upload in progress finishes by itself
 function addBackButtons() {
   document.querySelectorAll("section.view").forEach((view) => {
-    if (ROOT_VIEWS.includes(view.id) || NO_BACK_VIEWS.includes(view.id)) return;
+    if (NO_BACK_VIEWS.includes(view.id)) return;
     const bar = view.querySelector("header.topbar");
     if (!bar || bar.querySelector(".app-back")) return;
     const btn = document.createElement("button");
@@ -271,14 +317,24 @@ function addBackButtons() {
     btn.setAttribute("aria-label", "Back");
     btn.innerHTML = `${ic("chevron-left")}<span>Back</span>`;
     btn.addEventListener("click", () => goBack());
-    bar.prepend(btn);
+    if (ROOT_VIEWS.includes(view.id)) {
+      // Tabs: on a row of its own above the title and profile button.
+      const row = document.createElement("div");
+      row.className = "root-back-row";
+      row.appendChild(btn);
+      bar.prepend(row);
+    } else {
+      bar.prepend(btn);
+    }
   });
+  updateBackButton();
 }
 
 function updateBackButton() {
+  const can = canGoBack();
+  document.querySelectorAll(".root-back-row").forEach((r) => { r.hidden = !can; });
   if (!tg || !tg.BackButton) return;
-  const bookView = document.getElementById("view-book");
-  if (viewStack.length > 1 || (!bookView.hidden && bookView.classList.contains("tool-open"))) {
+  if (can) {
     tg.BackButton.show();
     tg.BackButton.onClick(goBack);
   } else {
@@ -3056,7 +3112,7 @@ async function endQuizTest() {
   document.getElementById("quiz-retake").addEventListener("click", handleQuizMenu);
 
   try {
-    await api(`/api/books/${currentBook.book_id}/quiz/attempts`, {
+    const saved = await api(`/api/books/${currentBook.book_id}/quiz/attempts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -3068,6 +3124,14 @@ async function endQuizTest() {
     });
     const statusEl = document.getElementById("quiz-save-status");
     if (statusEl) statusEl.textContent = "Saved to Quiz History.";
+    const retake = document.getElementById("quiz-retake");
+    if (retake && saved && saved.attempt_id) {
+      const b = document.createElement("button");
+      b.className = "btn secondary";
+      b.innerHTML = `${ic("file-text")} Export as PDF`;
+      b.addEventListener("click", () => exportPdfFrom(b, `/api/books/${currentBook.book_id}/quiz/attempts/${saved.attempt_id}/export`));
+      retake.before(b);
+    }
   } catch (e) {
     const statusEl = document.getElementById("quiz-save-status");
     if (statusEl) {
@@ -3134,7 +3198,10 @@ async function openQuizAttempt(attemptId) {
 // interaction -- this is a review, not a retake.
 function renderQuizReview(attempt) {
   panel(`
-    <button class="link-btn" id="quiz-review-back">← Back to history</button>
+    <div class="case-top">
+      <button class="link-btn" id="quiz-review-back">← Back to history</button>
+      ${attempt.attempt_id ? `<button class="mini-btn" id="quiz-pdf">${ic("file-text")} Export as PDF</button>` : ""}
+    </div>
     <div class="quiz-summary">
       <p class="quiz-summary-pct">${attempt.percentage}%</p>
       <p class="muted">${attempt.correct_count} / ${attempt.total} questions correct</p>
@@ -3142,6 +3209,9 @@ function renderQuizReview(attempt) {
     <div id="quiz-review-list"></div>
   `);
   document.getElementById("quiz-review-back").addEventListener("click", showQuizHistoryList);
+  const quizPdf = document.getElementById("quiz-pdf");
+  if (quizPdf) quizPdf.addEventListener("click", () =>
+    exportPdfFrom(quizPdf, `/api/books/${currentBook.book_id}/quiz/attempts/${attempt.attempt_id}/export`));
 
   const list = document.getElementById("quiz-review-list");
   attempt.questions.forEach((q, qi) => {
@@ -3298,6 +3368,7 @@ function renderFlashcardsMenu() {
       : `<p class="muted">${deck.cards.length ? "Nothing to review in this chapter right now." : "No cards yet -- generate some below."}</p>`}
     ${deck.cards.length ? `
       <div class="flash-review-row">
+        <button class="btn secondary" id="flash-pdf">${ic("file-text")} Export as PDF</button>
         <button class="btn secondary" id="flash-export">${ic("share")} Export to Anki</button>
         <button class="btn secondary" id="flash-delete">${ic("trash-2")} Delete deck</button>
       </div>` : ""}
@@ -3319,6 +3390,8 @@ function renderFlashcardsMenu() {
 
   const exportBtn = document.getElementById("flash-export");
   if (exportBtn) exportBtn.addEventListener("click", () => exportFlashcards(exportBtn));
+  const pdfBtn = document.getElementById("flash-pdf");
+  if (pdfBtn) pdfBtn.addEventListener("click", () => exportPdfFrom(pdfBtn, `/api/books/${currentBook.book_id}/flashcards/export-pdf`));
 
   const deleteBtn = document.getElementById("flash-delete");
   if (deleteBtn) {
@@ -4537,6 +4610,7 @@ function renderAskSelection() {
   hint.hidden = n > 0;
   hint.textContent = "Tap “Choose resources” above to pick the books to answer from.";
   document.getElementById("ask-choose").classList.toggle("secondary", n > 0);
+  document.getElementById("ask-add-more").hidden = n === 0;
   document.getElementById("ask-send").disabled = n === 0 || askBusy;
   document.getElementById("ask-clear").hidden = n === 0;
   const done = document.getElementById("ask-pick-done");
@@ -4550,6 +4624,7 @@ function askShowPage(page) {
   document.getElementById("ask-pick").hidden = !picking;
   document.getElementById("ask-chat").hidden = picking;
   window.scrollTo(0, 0);
+  updateBackButton();
 }
 
 function askAnswerHtml(text, sources) {
@@ -5208,6 +5283,11 @@ function wireAskTab() {
     renderAskLibrary();
   });
   document.getElementById("ask-choose").addEventListener("click", () => askShowPage("pick"));
+document.getElementById("ask-add-more").addEventListener("click", () => {
+  askShowPage("pick");
+  const q = document.getElementById("ask-book-search");
+  if (q) q.focus();
+});
   document.getElementById("ask-pick-done").addEventListener("click", () => {
     askShowPage("chat");
     if (askSelected.size) document.getElementById("ask-question").focus();
