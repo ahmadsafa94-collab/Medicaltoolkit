@@ -60,6 +60,7 @@ from config import (
     FREE_DAILY_BOOK_PROCESSING,
     FREE_DAILY_FLASHCARD_SETS,
     FREE_DAILY_CASES,
+    FREE_DAILY_INTERACTIONS,
     FREE_SHELF_BOOKS,
 )
 
@@ -80,6 +81,7 @@ FREE_LIMITS = {
     "books": FREE_DAILY_BOOK_PROCESSING,
     "flashcards": FREE_DAILY_FLASHCARD_SETS,
     "cases": FREE_DAILY_CASES,
+    "interactions": FREE_DAILY_INTERACTIONS,
 }
 MONTHLY_FEATURES = ("books",)
 FEATURE_LABELS = {
@@ -732,8 +734,7 @@ _usage_lock = threading.RLock()
 
 
 def _bucket(tier: str | None, feature: str) -> str:
-    # Guests' interaction checks share their "questions" allowance, as before tiers.
-    return "questions" if tier is None and feature == "interactions" else feature
+    return feature
 
 
 def limit_for(tier: str | None, feature: str) -> int | None:
@@ -767,7 +768,8 @@ def consume(user_id: int, feature: str, units: int = 1) -> None:
     units = max(1, int(units))
     with _usage_lock:
         tier, owner = _plan(user_id)
-        if owner is not None:
+        # Interaction checks cost no AI: unlimited and free on every paid plan.
+        if owner is not None and feature not in UNMETERED_ON_PLANS:
             status = _status_for(tier, owner)
             if status["remaining"] <= 0:
                 raise CreditsExhausted(tier, status["resets_at"])
@@ -888,6 +890,9 @@ def check_shelf_capacity(user_id: int, current_count: int) -> None:
         raise ShelfLimitReached(current_count, limit=limit, tier=tier)
 
 
+# Features a paid plan never pays credits for (no AI call behind them).
+UNMETERED_ON_PLANS = ("interactions",)
+
 PLAN_FEATURES = ("questions", "summaries", "quizzes", "flashcards", "interactions", "books", "cases")
 
 
@@ -897,12 +902,11 @@ def usage_summary(user_id: int) -> dict:
     profile: {tier, label, credits (see credit_status), usage: {feature: n},
     limits: {feature: cap|None} (only guests have caps),
     periods: {feature: "day"|"month"}, features: {multi_book, ...},
-    shelf_limit}. Guests' interaction checks come out of "questions", so
-    they aren't listed separately for a guest.
+    shelf_limit}.
     """
     tier = tier_of(user_id)
     sub = _load(user_id)
-    features = [f for f in PLAN_FEATURES if not (tier is None and f == "interactions")]
+    features = list(PLAN_FEATURES)
     return {
         "tier": tier,
         "label": tier_label(tier),
