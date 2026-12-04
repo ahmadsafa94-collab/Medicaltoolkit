@@ -718,7 +718,7 @@ _trial_running = False
 async def cmd_drug_qa_trial(message: Message):
     """
     /drugqatrial -- the same 21 Drug LookUp questions answered by the current
-    model and by Claude Haiku 5.5, sent back as a side-by-side HTML report.
+    model and by the other of Sonnet 5 / Haiku 5.5, sent back as a side-by-side HTML report.
     Costs well under $1; takes a few minutes.
     """
     global _trial_running

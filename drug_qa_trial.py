@@ -16,7 +16,8 @@ from config import DRUG_QA_MODEL
 
 logger = logging.getLogger(__name__)
 
-MODELS = [DRUG_QA_MODEL, "claude-haiku-5-5"]
+# The live model against the other one.
+MODELS = [DRUG_QA_MODEL, "claude-sonnet-5" if "haiku" in DRUG_QA_MODEL else "claude-haiku-5-5"]
 
 # Chosen to probe where a smaller model tends to slip: dosing that needs
 # a calculation or two sections together, caveats in another section, and
