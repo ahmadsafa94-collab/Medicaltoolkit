@@ -17,11 +17,11 @@ import os
 import time
 
 import case_practice as cp
-from config import CLAUDE_MODEL, STORAGE_DIR
+from config import CASE_FEEDBACK_MODEL, CLAUDE_MODEL, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
-MODELS = [CLAUDE_MODEL, "claude-haiku-5-5"]
+MODELS = [CASE_FEEDBACK_MODEL, CLAUDE_MODEL if "haiku" in CASE_FEEDBACK_MODEL else "claude-haiku-5-5"]
 CASES = 10
 
 
