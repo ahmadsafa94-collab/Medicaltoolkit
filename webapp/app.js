@@ -198,7 +198,31 @@ function alertMsg(msg) {
   try {
     if (tg && tg.showAlert) return tg.showAlert(m);
   } catch (_) { /* popup already open, or an old client */ }
-  try { window.alert(m); } catch (_) {}
+  appDialog(m, false);
+}
+
+// In-page message box for the website: the browser's own alert/confirm
+// would title it with the server's address.
+function appDialog(msg, withCancel) {
+  return new Promise((resolve) => {
+    const wrap = document.createElement("div");
+    wrap.className = "app-dialog-backdrop";
+    wrap.innerHTML = `<div class="app-dialog" role="alertdialog" aria-modal="true">
+      <p class="app-dialog-msg"></p>
+      <div class="app-dialog-actions">
+        ${withCancel ? '<button type="button" class="mini-btn" data-v="0">Cancel</button>' : ""}
+        <button type="button" class="mini-btn primary" data-v="1">OK</button>
+      </div></div>`;
+    wrap.querySelector(".app-dialog-msg").textContent = msg;
+    const done = (v) => { wrap.remove(); resolve(v); };
+    wrap.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-v]");
+      if (b) done(b.dataset.v === "1");
+      else if (e.target === wrap) done(false);
+    });
+    document.body.appendChild(wrap);
+    wrap.querySelector('button[data-v="1"]').focus();
+  });
 }
 
 // tg.showConfirm, but it can't throw and never leaves the caller hanging.
@@ -208,7 +232,7 @@ function confirmMsg(msg) {
     try {
       if (tg && tg.showConfirm) return tg.showConfirm(m, (ok) => resolve(!!ok));
     } catch (_) {}
-    try { resolve(window.confirm(m)); } catch (_) { resolve(false); }
+    appDialog(m, true).then(resolve);
   });
 }
 
@@ -5363,6 +5387,11 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
 (async () => {
   if (!INIT_DATA) {
     INIT_DATA = await waitForInitData();
+  }
+  if (!INIT_DATA && /\.up\.railway\.app$/.test(location.hostname)) {
+    // The hosting address opened in a browser: move to the real site.
+    location.replace("https://medicaltoolkit.app" + location.pathname + location.search + location.hash);
+    return;
   }
   if (!INIT_DATA) {
     // The website / Android app: nothing works until the person logs in.
