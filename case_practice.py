@@ -501,3 +501,48 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
     case["finished_at"] = int(time.time())
     save(user_id, case)
     return public(case)
+
+
+def report_text(case: dict, book_title: str = "") -> str:
+    """
+    The case as a PDF's text: the consultation, then (once finished) the
+    answer, the feedback and the book's management. Nothing hidden goes
+    into an unfinished case's report.
+    """
+    p = case["hidden"]["patient"]
+    lines = []
+    if book_title:
+        lines.append(f"Book: {book_title}")
+    lines += [f"Chapter: {case['chapter_title']}", f"Level: {case.get('level') or 'student'}",
+              f"Patient: {p.get('name')}, {p.get('age')}, {p.get('sex')}",
+              f"Setting: {case['hidden']['setting']}", "", "CONSULTATION", "",
+              f"{p.get('name')}: {case['hidden']['opening']}"]
+    who = {"student": "You", "patient": p.get("name") or "Patient", "finding": "Finding"}
+    for m in case["messages"]:
+        lines.append(f"{who.get(m['role'], m['role'].title())}: {m['text']}")
+    f = case.get("feedback")
+    if not f:
+        lines += ["", "(Case in progress: the diagnosis and feedback appear here once it is finished.)"]
+        return "\n".join(lines)
+    verdict = {"correct": "Correct diagnosis", "partly": "Partly correct", "incorrect": "Not the diagnosis"}.get(f.get("verdict"), "")
+    answer = case.get("answer") or {}
+    lines += ["", "YOUR ANSWER", "", f"Diagnosis: {answer.get('diagnosis') or '(none given)'}",
+              f"Management plan: {answer.get('plan') or '(none given)'}", "",
+              "FEEDBACK", "", verdict + (f" -- {f['score']}/100" if f.get("score") is not None else ""),
+              f"Diagnosis: {f.get('true_diagnosis')}"]
+    if f.get("diagnosis_comment"):
+        lines.append(f["diagnosis_comment"])
+
+    def block(title, items):
+        if items:
+            lines.extend(["", title] + [f"- {x}" for x in items])
+
+    block("What you did well", f.get("did_well"))
+    block("What was missed", f.get("missed"))
+    if f.get("plan_comment"):
+        lines += ["", "Your plan", f["plan_comment"]]
+    lines += ["", "Management in the book", f.get("management") or ""]
+    block("Differentials", f.get("differentials"))
+    block("Learning points", f.get("teaching_points"))
+    lines += ["", f"Written by AI from the chapter \"{case['chapter_title']}\". Check anything important against the book."]
+    return "\n".join(lines)
