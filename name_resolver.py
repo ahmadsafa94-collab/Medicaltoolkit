@@ -27,6 +27,7 @@ import logging
 
 import cost_ledger
 from config import CLAUDE_MODEL
+from model_choice import pick
 from pdf_processor import client  # reuse the one Anthropic client instance
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,7 @@ class NameResolverError(Exception):
 def _ask(system_prompt: str, user_text: str, feature: str, max_tokens: int, model: str | None = None) -> str:
     try:
         response = client.messages.create(
-            model=model or CLAUDE_MODEL,
+            model=model or pick(CLAUDE_MODEL),
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},

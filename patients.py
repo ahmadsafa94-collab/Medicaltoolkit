@@ -44,6 +44,7 @@ import interaction_classes
 import interaction_rules
 import renal_calc
 from config import CLAUDE_MODEL
+from model_choice import pick
 from paths import user_dir
 from pdf_processor import client
 
@@ -823,7 +824,7 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
     user = f"PATIENT:\n{_patient_text(p)}\n\nMEDICATIONS AND LABEL TEXT:\n{material}"
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL, thinking={"type": "disabled"}, max_tokens=4000, system=system,
+            model=pick(CLAUDE_MODEL), thinking={"type": "disabled"}, max_tokens=4000, system=system,
             messages=[{"role": "user", "content": user}],
         )
     except Exception:

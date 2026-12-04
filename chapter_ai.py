@@ -23,6 +23,7 @@ import pdfplumber
 
 import cost_ledger
 from config import CLAUDE_MODEL
+from model_choice import pick
 from pdf_processor import client, fast_page_texts, heavy_pages, page_text  # the one Anthropic client; heavy-page skipping
 
 logger = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ def extract_text_for_page_range(
 def _call_claude(system_prompt: str, user_content: str, max_tokens: int, feature: str = "chapter_ai") -> str:
     """Synchronous call (the anthropic SDK's default client is sync) -- callers run this via asyncio.to_thread."""
     response = client.messages.create(
-        model=CLAUDE_MODEL,
+        model=pick(CLAUDE_MODEL),
         # Sonnet 5 thinks by default when this is omitted, and thinking
         # tokens count against max_tokens -- which is sized for the answer.
         thinking={"type": "disabled"},
@@ -343,7 +344,7 @@ def generate_flashcards(
     )
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             # Raised from a 4000 ceiling (which silently truncated/broke JSON
             # past ~24 cards) to 8000 -- comfortably covers
             # MAX_CARDS_PER_GENERATION, same headroom quiz_ai.generate_quiz

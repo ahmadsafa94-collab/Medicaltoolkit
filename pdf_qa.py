@@ -38,6 +38,7 @@ import voyageai
 
 import content_cache
 import cost_ledger
+from model_choice import pick
 from config import (
     CLAUDE_MODEL,
     SMALL_JOB_MODEL,
@@ -656,7 +657,7 @@ async def answer_question(
     try:
         response = await asyncio.to_thread(
             claude_client.messages.create,
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},
@@ -855,7 +856,7 @@ async def answer_question_multi(
     try:
         response = await asyncio.to_thread(
             claude_client.messages.create,
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             thinking={"type": "disabled"},  # thinking tokens would count against max_tokens
             max_tokens=2000,
             system=system_prompt,

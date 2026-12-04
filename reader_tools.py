@@ -24,6 +24,7 @@ import uuid
 
 import cost_ledger
 from config import CLAUDE_MODEL, STORAGE_DIR
+from model_choice import pick
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +242,7 @@ def explain(book_title: str, page: int | None, passage: str, context: str, langu
         + (f"SURROUNDING PAGE TEXT (for context):\n{context}\n" if context else "")
     )
     response = client.messages.create(
-        model=CLAUDE_MODEL,
+        model=pick(CLAUDE_MODEL),
         thinking={"type": "disabled"},
         max_tokens=900,
         system=system,

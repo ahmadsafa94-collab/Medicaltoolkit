@@ -18,6 +18,7 @@ import re
 
 import cost_ledger
 from config import CLAUDE_MODEL
+from model_choice import pick
 from pdf_processor import client  # reuse the shared Anthropic client instance
 from chapter_ai import extract_text_for_page_range, ChapterAIError, MAX_CHARS_PER_CHAPTER
 
@@ -103,7 +104,7 @@ def generate_quiz(
 
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},

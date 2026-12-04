@@ -792,3 +792,46 @@ async def cmd_case_trial(message: Message):
             _case_trial_running = False
 
     asyncio.create_task(go())
+
+
+_model_trial_running = False
+
+
+@router.message(Command("modeltrial"))
+async def cmd_model_trial(message: Message):
+    """
+    /modeltrial -- every feature still on the main model (summaries,
+    flashcards, mnemonics, quizzes, case writing, explain, Ask, chapter
+    detection, interaction checks, dose review) run on the same real inputs
+    by the main model and by Claude Haiku 5.5, as a side-by-side HTML report.
+    """
+    global _model_trial_running
+    if not await _require_admin_message(message):
+        return
+    if _model_trial_running:
+        await message.answer("A model trial is already running; the report will arrive when it finishes.")
+        return
+    import model_trial
+    from aiogram.types import BufferedInputFile
+
+    _model_trial_running = True
+    await message.answer(f"Running every main-model feature with {' and '.join(model_trial.MODELS)} on two "
+                         "specialty books and four made-up patients. This takes 10-20 minutes and costs about "
+                         "$1-3; the report will come here.")
+
+    async def go():
+        global _model_trial_running
+        try:
+            report, totals = await model_trial.run()
+            summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} runs" for m, t in totals.items())
+            await message.answer_document(
+                BufferedInputFile(report.encode("utf-8"), filename="model_trial.html"),
+                caption="Model trial, every feature\n" + summary,
+            )
+        except Exception:
+            logger.exception("Model trial failed")
+            await message.answer("The model trial failed; see the server logs.")
+        finally:
+            _model_trial_running = False
+
+    asyncio.create_task(go())
