@@ -36,6 +36,7 @@ Design notes:
 """
 
 import calendar
+import datetime
 import json
 import language
 import logging
@@ -73,7 +74,7 @@ logger = logging.getLogger(__name__)
 _ADMIN_DIR = os.path.join(STORAGE_DIR, "_admin")
 _INDEX_PATH = os.path.join(_ADMIN_DIR, "users_index.json")
 
-# Guest caps. Every cap is per UTC day except MONTHLY_FEATURES.
+# Guest caps. Every cap is per UTC day except MONTHLY_FEATURES and WEEKLY_FEATURES.
 FREE_LIMITS = {
     "summaries": FREE_DAILY_SUMMARIES,
     "quizzes": FREE_DAILY_QUIZZES,
@@ -84,6 +85,7 @@ FREE_LIMITS = {
     "interactions": FREE_DAILY_INTERACTIONS,
 }
 MONTHLY_FEATURES = ("books",)
+WEEKLY_FEATURES = ("interactions",)  # weeks start on Monday, UTC
 FEATURE_LABELS = {
     "summaries": "AI chapter summaries",
     "quizzes": "quizzes",
@@ -123,8 +125,9 @@ class QuotaExceeded(Exception):
         self.feature = feature
         label = FEATURE_LABELS.get(feature, feature)
         monthly = feature in MONTHLY_FEATURES
-        when = "this month" if monthly else "today"
-        refill = "on the 1st of next month" if monthly else "tomorrow"
+        weekly = feature in WEEKLY_FEATURES
+        when = "this month" if monthly else "this week" if weekly else "today"
+        refill = "on the 1st of next month" if monthly else "on Monday" if weekly else "tomorrow"
         if tier is None:
             limit = FREE_LIMITS.get(feature, 0) if limit is None else limit
             if limit == 0:
@@ -224,6 +227,12 @@ def _period_key(ts: float | None = None) -> str:
 _month_key = _period_key  # the reset boundary for MONTHLY_FEATURES
 
 
+def _week_key(ts: float | None = None) -> str:
+    """ISO week (Monday start, UTC) -- the reset boundary for WEEKLY_FEATURES."""
+    year, week, _ = datetime.datetime.fromtimestamp(ts if ts is not None else time.time(), datetime.timezone.utc).isocalendar()
+    return f"{year:04d}-W{week:02d}"
+
+
 def _day_key(ts: float | None = None) -> str:
     """UTC calendar day -- the reset boundary for every free-tier cap (see FREE_LIMITS)."""
     t = time.gmtime(ts if ts is not None else time.time())
@@ -240,6 +249,8 @@ def _default_sub(user_id: int) -> dict:
         "usage": {"summaries": 0, "quizzes": 0, "questions": 0, "flashcards": 0, "interactions": 0},
         "usage_month": _month_key(),
         "month_usage": {"books": 0},
+        "usage_week": _week_key(),
+        "week_usage": {"interactions": 0},
         "premium_tier": None,
         "trial_used": {"ecg": False, "lab": False},
         "language": "English",
@@ -268,6 +279,7 @@ def _load(user_id: int) -> dict:
     # old counters must not be charged against today's allowance.
     stored_day = data.get("usage_day")
     stored_month = data.get("usage_month")
+    stored_week = data.get("usage_week")
     for k, v in default.items():
         data.setdefault(k, v)
     # usage/trial_used are nested dicts -- setdefault above only fills them in
@@ -277,6 +289,8 @@ def _load(user_id: int) -> dict:
         data["usage"].setdefault(k, v)
     for k, v in default["month_usage"].items():
         data["month_usage"].setdefault(k, v)
+    for k, v in default["week_usage"].items():
+        data["week_usage"].setdefault(k, v)
     for k, v in default["trial_used"].items():
         data["trial_used"].setdefault(k, v)
 
@@ -286,6 +300,9 @@ def _load(user_id: int) -> dict:
     if stored_month != _month_key():
         data["usage_month"] = _month_key()
         data["month_usage"] = dict(default["month_usage"])
+    if stored_week != _week_key():
+        data["usage_week"] = _week_key()
+        data["week_usage"] = dict(default["week_usage"])
     data["usage"].pop("books", None)  # books moved to the monthly counter
     return data
 
@@ -752,6 +769,8 @@ def limit_for(tier: str | None, feature: str) -> int | None:
 
 
 def _counters(sub: dict, feature: str) -> dict:
+    if feature in WEEKLY_FEATURES:
+        return sub["week_usage"]
     return sub["month_usage"] if feature in MONTHLY_FEATURES else sub["usage"]
 
 
@@ -901,7 +920,7 @@ def usage_summary(user_id: int) -> dict:
     The user's plan and what they've used of it, for 'My Plan' and the
     profile: {tier, label, credits (see credit_status), usage: {feature: n},
     limits: {feature: cap|None} (only guests have caps),
-    periods: {feature: "day"|"month"}, features: {multi_book, ...},
+    periods: {feature: "day"|"week"|"month"}, features: {multi_book, ...},
     shelf_limit}.
     """
     tier = tier_of(user_id)
@@ -913,7 +932,7 @@ def usage_summary(user_id: int) -> dict:
         "credits": credit_status(user_id),
         "usage": {f: _counters(sub, f).get(f, 0) for f in features},
         "limits": {f: limit_for(tier, f) for f in features},
-        "periods": {f: "month" if f in MONTHLY_FEATURES else "day" for f in features},
+        "periods": {f: "month" if f in MONTHLY_FEATURES else "week" if f in WEEKLY_FEATURES else "day" for f in features},
         "features": {f: has_feature(user_id, f) for f in TIER_FEATURE_LABELS},
         "shelf_limit": _shelf_limit_for(tier),
     }

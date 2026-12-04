@@ -6443,7 +6443,8 @@ function planUsageHtml(plan) {
   }
   const rows = Object.entries(plan.limits || {}).map(([f, limit]) => {
     const used = (plan.usage || {})[f] || 0;
-    const per = (plan.periods || {})[f] === "month" ? "this month" : "today";
+    const period = (plan.periods || {})[f];
+    const per = period === "month" ? "this month" : period === "week" ? "this week" : "today";
     const full = limit != null && used >= limit;
     return `<div class="access-row${full ? " is-full" : ""}">${ic("activity")}<span>${escapeHtml(PLAN_FEATURE_NAMES[f] || f)} ${per}</span>` +
       `<b>${limit == null ? `${used} · no limit` : `${used} / ${limit}`}</b></div>`;
@@ -6460,6 +6461,8 @@ function renderLanguageChoice() {
   document.querySelectorAll(".lang-select").forEach((sel) => {
     sel.innerHTML = langs.map((l) => `<option value="${escapeHtml(l)}" ${l === current ? "selected" : ""}>${escapeHtml(l)}</option>`).join("");
   });
+  // English only (the server offers one language): no picker at all.
+  document.querySelectorAll("[data-lang-box]").forEach((box) => { box.hidden = langs.length < 2; });
 }
 
 document.addEventListener("click", (e) => {
@@ -6564,8 +6567,8 @@ function renderAccountUI() {
       `${q.questions_left} of ${q.questions_per_day} AI questions left today · no uploads or saving`;
     document.getElementById("guest-limit-q").textContent =
       `${q.questions_per_day} AI questions a day (Ask, Drug LookUp, Explain)`;
-    if (q.interactions_per_day != null) {
-      document.getElementById("guest-limit-ix").textContent = `${q.interactions_per_day} drug interaction checks a day`;
+    if (q.interactions_per_week != null) {
+      document.getElementById("guest-limit-ix").textContent = `${q.interactions_per_week} drug interaction checks a week`;
     }
   }
 }
