@@ -63,6 +63,19 @@ def _label_context(sections: dict) -> str:
     return "\n".join(lines).strip()
 
 
+def _strip_footer(answer: str) -> str:
+    """
+    An earlier answer without the source line added after it. Sent back
+    with the footer, the model copied it into its next answer, which then
+    got a second one.
+    """
+    for marker in ("\n\n⚠️ Source: ", "\n\n" + DISCLAIMER):
+        i = answer.rfind(marker)
+        if i > 0:
+            return answer[:i]
+    return answer
+
+
 def answer_question(
     drug_name: str,
     sections: dict,
@@ -173,7 +186,7 @@ def answer_question(
     messages = []
     for turn in history:
         messages.append({"role": "user", "content": turn["question"]})
-        messages.append({"role": "assistant", "content": turn["answer"]})
+        messages.append({"role": "assistant", "content": _strip_footer(turn["answer"])})
     messages.append({"role": "user", "content": question})
 
     try:
@@ -182,7 +195,7 @@ def answer_question(
             # Sonnet 5 thinks by default when this is omitted, and thinking
             # tokens count against max_tokens -- which is sized for the answer.
             thinking={"type": "disabled"},
-            max_tokens=1200,
+            max_tokens=1600,
             system=system,
             messages=messages,
         )
