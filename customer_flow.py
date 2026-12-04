@@ -382,6 +382,10 @@ async def handle_referral(callback: CallbackQuery):
 
 async def _prompt_language(answer_fn):
     """Shared by the 🌐 Language main-menu button (bot.py) and the legacy plan:language callback below."""
+    if not language.LANGUAGES_ENABLED:
+        # An old keyboard can still carry the button while other languages are off.
+        await answer_fn("The bot is in English only for now.")
+        return
     await answer_fn(
         "🌐 Pick the language AI-generated content (summaries, quizzes, Ask-AI, drug answers) "
         "should be written in:",

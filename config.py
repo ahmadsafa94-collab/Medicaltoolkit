@@ -226,7 +226,8 @@ FREE_DAILY_SUMMARIES = 0
 FREE_DAILY_QUIZZES = 0
 FREE_DAILY_QUESTIONS = 3
 # Drug interaction checks read a fixed database (no AI), so paid plans have
-# them unlimited and free of credits; guests get their own small daily cap.
+# them unlimited and free of credits; guests get their own small WEEKLY cap
+# (subscriptions.WEEKLY_FEATURES), despite the name.
 FREE_DAILY_INTERACTIONS = 3
 # Flashcard generation used to draw from the summaries allowance, which
 # confused users ("why did making cards use up a summary?").

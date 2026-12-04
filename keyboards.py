@@ -14,6 +14,7 @@ from aiogram.types import (
     WebAppInfo,
 )
 
+import language as _language
 import ui_text
 
 
@@ -134,7 +135,8 @@ def main_menu_kb(webapp_url: str = "", is_admin: bool = False, language: str | N
         rows.append([btn(BTN_SHELF)])
     rows.append([btn(BTN_DRUGS_INFO), btn(BTN_CALCULATORS)])
     rows.append([btn(BTN_STUDY_TOOLS)])
-    rows.append([btn(BTN_MY_PLAN), btn(BTN_LANGUAGE)])
+    # 🌐 Language only while other languages are switched on (language.LANGUAGES_ENABLED).
+    rows.append([btn(BTN_MY_PLAN), btn(BTN_LANGUAGE)] if _language.LANGUAGES_ENABLED else [btn(BTN_MY_PLAN)])
     rows.append([btn(BTN_SUPPORT)])
     rows.append([btn(BTN_FEEDBACK)])
     if is_admin:

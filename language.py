@@ -19,6 +19,8 @@ against the real term rather than by a hardcoded string table, and why
 every lookup in ui_text.py falls back to English rather than guessing.
 """
 
+import os
+
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 # Every language the bot offers. Short on purpose: each one carries a real
@@ -27,12 +29,20 @@ from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 # wording nobody on the team can proofread. Add one by adding it here;
 # nothing else needs to change, though an RTL language must also be listed
 # in bidi_text.RTL_LANGUAGES or its mixed English will render out of order.
-SUPPORTED_LANGUAGES = [
+ALL_LANGUAGES = [
     "English",
     "Arabic",
     "Persian",
     "Russian",
 ]
+
+# Other languages are switched off for now: the bot, the mini app and every
+# AI answer are English only, and the language pickers are hidden. Nothing
+# else was removed -- set LANGUAGES_ENABLED=1 (Railway variable) to bring
+# them all back. Users' stored choices are kept, so whoever had picked a
+# language gets it again then (see normalize).
+LANGUAGES_ENABLED = os.environ.get("LANGUAGES_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+SUPPORTED_LANGUAGES = list(ALL_LANGUAGES) if LANGUAGES_ENABLED else ["English"]
 
 
 def normalize(language: str | None) -> str:

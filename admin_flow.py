@@ -242,7 +242,7 @@ async def _send_lookup_result(answer_fn, target_id: int):
     credits = subscriptions.credit_status(target_id)
     if credits and not credits.get("unlimited"):
         lines.extend(subscriptions.credit_bar_text(credits))
-    lines.append(f"Usage today: {sub['usage']}; this month: {sub['month_usage']}")
+    lines.append(f"Usage today: {sub['usage']}; this week: {sub.get('week_usage')}; this month: {sub['month_usage']}")
     lines.append(f"Blocked: {'yes' if sub.get('blocked') else 'no'}")
     await answer_fn("\n".join(lines), reply_markup=admin_lookup_result_kb(target_id, sub.get("blocked", False)))
 
