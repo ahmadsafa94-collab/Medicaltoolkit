@@ -107,7 +107,9 @@ async function apiExport(path, opts = {}) {
     err.status = res.status;
     throw err;
   }
-  const blob = await res.blob();
+  // A generic type, so phones save the .pdf as a file in Downloads instead
+  // of opening it in the browser's own PDF viewer.
+  const blob = new Blob([await res.arrayBuffer()], { type: "application/octet-stream" });
   const cd = res.headers.get("Content-Disposition") || "";
   const m = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="([^"]+)"/);
   const name = m ? decodeURIComponent(m[1]) : "export.pdf";

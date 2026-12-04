@@ -108,6 +108,30 @@ def _bidi_paragraphs(text: str, style: ParagraphStyle, width: float, bold: bool,
     return out
 
 
+WATERMARK = "medicaltoolkit.app"
+
+
+def _watermark(canvas, doc) -> None:
+    """A faint diagonal medicaltoolkit.app across each page, plus a linked footer."""
+    w, h = _PAGE
+    canvas.saveState()
+    canvas.setFillColorRGB(0.12, 0.45, 0.85, alpha=0.07)
+    canvas.setFont(_FONT_BOLD, 54)
+    canvas.translate(w / 2, h / 2)
+    canvas.rotate(35)
+    canvas.drawCentredString(0, -18, WATERMARK)
+    canvas.restoreState()
+    canvas.saveState()
+    canvas.setFillColorRGB(0.45, 0.5, 0.58)
+    canvas.setFont(_FONT, 8.5)
+    footer = f"{WATERMARK}  ·  page {doc.page}"
+    canvas.drawCentredString(w / 2, _MARGIN / 2, footer)
+    fw = stringWidth(WATERMARK, _FONT, 8.5)
+    x0 = w / 2 - stringWidth(footer, _FONT, 8.5) / 2
+    canvas.linkURL("https://" + WATERMARK, (x0, _MARGIN / 2 - 2, x0 + fw, _MARGIN / 2 + 9), relative=0)
+    canvas.restoreState()
+
+
 def generate_text_pdf(title: str, body_text: str) -> bytes:
     """
     Render `title` as a heading followed by `body_text` (one paragraph per
@@ -161,5 +185,5 @@ def generate_text_pdf(title: str, body_text: str) -> bytes:
             markup = _ltr_markup(line)
             story.append(Paragraph(f"<b>{markup}</b>" if bold else markup, body_ltr))
 
-    doc.build(story)
+    doc.build(story, onFirstPage=_watermark, onLaterPages=_watermark)
     return buffer.getvalue()
