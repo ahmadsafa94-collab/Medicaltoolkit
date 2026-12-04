@@ -24,6 +24,8 @@ import os
 import threading
 import time
 
+import model_choice
+
 from config import (
     STORAGE_DIR,
     CLAUDE_INPUT_PRICE_PER_MILLION_USD,
@@ -163,6 +165,9 @@ def record_claude_response(feature: str, response, user_id: int | None = None) -
         / 1_000_000 * in_price
         + output_tokens / 1_000_000 * out_price
     )
+    if model_choice.trial_active():
+        model_choice.note(usd, input_tokens, output_tokens)
+        feature = "model_trial"  # kept apart from the real features' spend
     entry = {
         "ts": time.time(),
         "kind": "claude",

@@ -41,6 +41,7 @@ import time
 import cost_ledger
 from chapter_ai import ChapterAIError, extract_text_for_page_range
 from config import CASE_FEEDBACK_MODEL, CLAUDE_MODEL, STORAGE_DIR
+from model_choice import pick
 from paths import user_dir
 from pdf_processor import client  # the shared Anthropic client
 
@@ -244,7 +245,7 @@ def _ask(purpose: str, system, messages: list, max_tokens: int, model: str = CLA
          stats: dict | None = None) -> str:
     try:
         response = client.messages.create(
-            model=model,
+            model=pick(model),
             thinking={"type": "disabled"},  # thinking tokens would count against max_tokens
             max_tokens=max_tokens,
             system=system,

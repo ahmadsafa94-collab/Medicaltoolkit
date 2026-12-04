@@ -36,6 +36,7 @@ import interaction_rules
 import name_resolver
 import rxclass
 from config import CLAUDE_MODEL
+from model_choice import pick
 from pdf_processor import client  # reuse the one Anthropic client instance
 
 logger = logging.getLogger(__name__)
@@ -431,7 +432,7 @@ def _check_interactions(drugs: list[dict], language: str = "English") -> tuple[d
 
     try:
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             # Thinking tokens would count against max_tokens, which is sized for the answer.
             thinking={"type": "disabled"},
             max_tokens=5000,

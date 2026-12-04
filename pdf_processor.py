@@ -28,6 +28,7 @@ from pypdf.filters import ASCII85Decode, ASCIIHexDecode
 
 import content_cache
 import cost_ledger
+from model_choice import pick
 from config import (
     ANTHROPIC_API_KEY,
     ANTHROPIC_CLIENT_TIMEOUT_SECONDS,
@@ -392,7 +393,7 @@ def _detect_window(previews: list[str], start: int, end: int, total: int) -> lis
     # whole upload over it is worse than a second call.
     for attempt in range(2):
         response = client.messages.create(
-            model=CLAUDE_MODEL,
+            model=pick(CLAUDE_MODEL),
             max_tokens=8000,
             thinking={"type": "disabled"},
             system=system_prompt,
