@@ -93,6 +93,40 @@ const RESTART_WAITS_MS = [1500, 3000, 5000, 8000, 10000, 10000, 10000];
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+// An export: in Telegram the server sends the file to the chat with the
+// bot (the in-app WebView can't download reliably); on the website it is
+// downloaded here directly. Returns true when it was downloaded.
+async function apiExport(path, opts = {}) {
+  if (!IS_WEB) { await api(path, opts); return false; }
+  const headers = Object.assign(authHeaders(), opts.headers || {}, { "X-Deliver": "download" });
+  const res = await fetch(path, Object.assign({}, opts, { headers }));
+  if (!res.ok) {
+    let detail = null;
+    try { detail = (await res.json()).detail; } catch (_) {}
+    const err = new Error((typeof detail === "string" && detail) || (detail && detail.message) || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
+  const blob = await res.blob();
+  const cd = res.headers.get("Content-Disposition") || "";
+  const m = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="([^"]+)"/);
+  const name = m ? decodeURIComponent(m[1]) : "export.pdf";
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return true;
+}
+
+// The message after an export, wherever it went.
+function exportDone(telegramMessage) {
+  alertMsg(IS_WEB ? "Downloaded. Check your downloads folder." : telegramMessage);
+}
+
 async function api(path, opts = {}) {
   const headers = Object.assign(authHeaders(), opts.headers || {});
   const method = (opts.method || "GET").toUpperCase();
@@ -2510,14 +2544,14 @@ function followSummaryJob(jobType) {
 async function exportSummaryAsPdf(btn, title, text) {
   const originalLabel = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = "Sending…";
+  btn.textContent = IS_WEB ? "Preparing…" : "Sending…";
   try {
-    await api(`/api/books/${currentBook.book_id}/summarize/export`, {
+    await apiExport(`/api/books/${currentBook.book_id}/summarize/export`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title, text }),
     });
-    alertMsg("Sent! Check your Telegram chat with this bot to download the PDF.");
+    exportDone("Sent! Check your Telegram chat with this bot to download the PDF.");
   } catch (e) {
     alertMsg("Couldn't export: " + e.message);
   } finally {
@@ -2777,14 +2811,14 @@ document.getElementById("view-book").addEventListener("click", (e) => {
 async function exportAnswerAsPdf(btn, question, answer, sources) {
   const originalLabel = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = "Sending…";
+  btn.textContent = IS_WEB ? "Preparing…" : "Sending…";
   try {
-    await api(`/api/books/${currentBook.book_id}/ask/export`, {
+    await apiExport(`/api/books/${currentBook.book_id}/ask/export`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ question, answer, sources }),
     });
-    alertMsg("Sent! Check your Telegram chat with this bot to download the PDF.");
+    exportDone("Sent! Check your Telegram chat with this bot to download the PDF.");
   } catch (e) {
     alertMsg("Couldn't export: " + e.message);
   } finally {
@@ -3382,8 +3416,8 @@ async function deleteFlashcardDeck() {
 async function exportFlashcards(btn) {
   btn.disabled = true;
   try {
-    await api(`/api/books/${currentBook.book_id}/flashcards/export`, { method: "POST" });
-    alertMsg("Sent! Check your Telegram chat with this bot to download the .apkg file.");
+    await apiExport(`/api/books/${currentBook.book_id}/flashcards/export`, { method: "POST" });
+    exportDone("Sent! Check your Telegram chat with this bot to download the .apkg file.");
   } catch (e) {
     alertMsg("Couldn't export: " + e.message);
   } finally {
@@ -4566,14 +4600,14 @@ async function exportTopic(btn, topicId, turn) {
   if (!topicId) return;
   const label = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = "Sending…";
+  btn.textContent = IS_WEB ? "Preparing…" : "Sending…";
   try {
-    await api("/api/ask/export", {
+    await apiExport("/api/ask/export", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(turn === undefined ? { topic_id: topicId } : { topic_id: topicId, turn }),
     });
-    btn.innerHTML = `${ic("circle-check")} Sent to your chat`;
+    btn.innerHTML = `${ic("circle-check")} ${IS_WEB ? "Downloaded" : "Sent to your chat"}`;
     setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
   } catch (e) {
     btn.innerHTML = label;
@@ -6332,10 +6366,10 @@ document.getElementById("reader-hl-export").addEventListener("click", async (e) 
   const btn = e.currentTarget;
   const label = btn.innerHTML;
   btn.disabled = true;
-  btn.textContent = "Sending…";
+  btn.textContent = IS_WEB ? "Preparing…" : "Sending…";
   try {
-    await api(`/api/books/${currentBook.book_id}/highlights/export`, { method: "POST" });
-    btn.innerHTML = `${ic("circle-check")} Sent to your chat`;
+    await apiExport(`/api/books/${currentBook.book_id}/highlights/export`, { method: "POST" });
+    btn.innerHTML = `${ic("circle-check")} ${IS_WEB ? "Downloaded" : "Sent to your chat"}`;
     setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
   } catch (err) {
     btn.innerHTML = label;
@@ -8207,8 +8241,8 @@ function caseMsgHtml(m) {
 async function exportCase(btn, caseId) {
   btn.disabled = true;
   try {
-    await api(`/api/cases/${caseId}/export`, { method: "POST" });
-    alertMsg("Sent! Check your Telegram chat with this bot for the PDF.");
+    await apiExport(`/api/cases/${caseId}/export`, { method: "POST" });
+    exportDone("Sent! Check your Telegram chat with this bot for the PDF.");
   } catch (e) {
     alertMsg("Couldn't export: " + e.message);
   } finally {
@@ -8769,8 +8803,8 @@ async function ptFullReview() {
       const label = btn.innerHTML;
       btn.disabled = true;
       try {
-        await api(`/api/patients/${ptState.patient.id}/export`, { method: "POST" });
-        btn.innerHTML = `${ic("circle-check")} Sent to your chat`;
+        await apiExport(`/api/patients/${ptState.patient.id}/export`, { method: "POST" });
+        btn.innerHTML = `${ic("circle-check")} ${IS_WEB ? "Downloaded" : "Sent to your chat"}`;
         setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2500);
       } catch (err) {
         btn.disabled = false;

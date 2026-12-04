@@ -240,7 +240,8 @@ def pool_size(book_id: str, chapter: dict, level: str, language: str) -> int:
 # AI
 # ---------------------------------------------------------------------------
 
-def _ask(purpose: str, system, messages: list, max_tokens: int, model: str = CLAUDE_MODEL) -> str:
+def _ask(purpose: str, system, messages: list, max_tokens: int, model: str = CLAUDE_MODEL,
+         stats: dict | None = None) -> str:
     try:
         response = client.messages.create(
             model=model,
@@ -253,7 +254,9 @@ def _ask(purpose: str, system, messages: list, max_tokens: int, model: str = CLA
         logger.warning("Case practice AI request failed: %s", e)
         raise CaseError("The AI service didn't respond properly. Please try again in a moment.")
     try:
-        cost_ledger.record_claude_response(purpose, response)
+        usd = cost_ledger.record_claude_response(purpose, response)
+        if stats is not None:
+            stats.update(usd=usd, input_tokens=response.usage.input_tokens, output_tokens=response.usage.output_tokens)
     except Exception:
         logger.exception("Cost ledger logging failed (non-fatal)")
     return "".join(block.text for block in response.content if block.type == "text").strip()
@@ -455,6 +458,16 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
     if case.get("feedback"):
         return public(case)
     diagnosis, plan = _text(diagnosis, 400), _text(plan, 1500)
+    case["answer"] = {"diagnosis": diagnosis, "plan": plan}
+    case["feedback"] = grade(case, diagnosis, plan)
+    case["finished_at"] = int(time.time())
+    save(user_id, case)
+    return public(case)
+
+
+def grade(case: dict, diagnosis: str, plan: str, model: str = CLAUDE_MODEL, purpose: str = "case_feedback",
+          stats: dict | None = None) -> dict:
+    """Blocking. The examiner's feedback on an answer, without saving anything (the case trial uses it too)."""
     hidden = case["hidden"]
     transcript = "\n".join(
         ("TRAINEE: " if m["role"] == "student" else "PATIENT: " if m["role"] == "patient" else "FINDING: ") + m["text"]
@@ -479,7 +492,7 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
         f"CONSULTATION:\n{transcript}\n\nTRAINEE'S DIAGNOSIS: {diagnosis or '(none given)'}\n"
         f"TRAINEE'S MANAGEMENT PLAN: {plan or '(none given)'}"
     )
-    data = _json(_ask("case_feedback", system, [{"role": "user", "content": user}], 1500))
+    data = _json(_ask(purpose, system, [{"role": "user", "content": user}], 1500, model=model, stats=stats))
     if not isinstance(data, dict):
         raise CaseError("The AI's feedback came back in an unreadable format. Please try again.")
     try:
@@ -487,8 +500,7 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
     except (TypeError, ValueError):
         score = None
     verdict = data.get("verdict") if data.get("verdict") in ("correct", "partly", "incorrect") else "partly"
-    case["answer"] = {"diagnosis": diagnosis, "plan": plan}
-    case["feedback"] = {
+    return {
         "verdict": verdict, "score": score,
         "diagnosis_comment": _text(data.get("diagnosis_comment"), 800),
         "did_well": [_text(x, 400) for x in (data.get("did_well") or []) if x][:4],
@@ -498,9 +510,6 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
         "true_diagnosis": hidden["diagnosis"], "management": hidden["management"],
         "differentials": hidden["differentials"], "teaching_points": hidden["teaching_points"],
     }
-    case["finished_at"] = int(time.time())
-    save(user_id, case)
-    return public(case)
 
 
 def report_text(case: dict, book_title: str = "") -> str:
