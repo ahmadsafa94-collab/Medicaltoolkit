@@ -1500,3 +1500,11 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .plan-cost-table { width: 100%; border-collapse: collapse; font-size: 13px; white-space: nowrap; }
 .plan-cost-table th, .plan-cost-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid rgba(128,128,128,0.18); }
 .plan-cost-table th { font-weight: 600; color: var(--hint); font-size: 12px; }
+
+/* Six tabs: tighter labels. */
+.tabbar .tab { min-width: 0; }
+.tabbar .tab small { font-size: 10px; letter-spacing: -0.1px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.beta-note { margin: 0 12px 8px; font-size: 0.85em; }
+.topbar h1 .beta-badge { vertical-align: middle; margin-left: 4px; }
+.sel-search-group { margin: 10px 12px 4px; font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; }
+.sel-search-item.is-soon { opacity: 0.75; }

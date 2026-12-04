@@ -168,14 +168,14 @@ function confirmMsg(msg) {
 
 const views = [
   "view-shelf", "view-ask", "view-drugs", "view-bookmarks", "view-request-book",
-  "view-upload", "view-book", "view-reader", "view-web", "view-accounts",
+  "view-upload", "view-book", "view-reader", "view-web", "view-accounts", "view-patients", "view-calc",
 ];
 
 // The tab bar's destinations. A root view resets the navigation stack
 // rather than being pushed onto it, so the Telegram BackButton is hidden
 // there -- there is nothing above a tab to go back to, and switching tabs
 // is not a step you reverse.
-const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-accounts"];
+const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-patients", "view-calc", "view-accounts"];
 let viewStack = ["view-shelf"];
 
 function showView(id, { pushHistory = true } = {}) {
@@ -353,6 +353,17 @@ function specialtyLabel(spec, extra = "") {
   return spec.books.length ? `${spec.name} (${spec.books.length})${extra}` : `${spec.name} · coming soon`;
 }
 
+// A specialty list's options: the ones with books first, the rest under
+// their own heading. An empty one can still be picked (to suggest a book).
+const OTHER_SPECIALTIES = "Other specialties (coming soon)";
+function specialtyOptionsHtml(specs, selected, labelOf = (x) => specialtyLabel(x)) {
+  const opt = (x, label) => `<option value="${escapeHtml(x.name)}" ${x.name === selected ? "selected" : ""}>${escapeHtml(label)}</option>`;
+  const stocked = specs.filter((x) => x.books.length);
+  const empty = specs.filter((x) => !x.books.length);
+  return stocked.map((x) => opt(x, labelOf(x))).join("") +
+    (empty.length ? `<optgroup label="${OTHER_SPECIALTIES}">${empty.map((x) => opt(x, x.name)).join("")}</optgroup>` : "");
+}
+
 // With nothing chosen, open on the first specialty that has books.
 function firstStocked(catalog) {
   const s = catalog.find((x) => x.books.length) || catalog[0];
@@ -423,9 +434,7 @@ async function loadSpecialtyShelf() {
   if (!shelfSpecChosen && preferredSpecialty(names)) shelfSpecialty = preferredSpecialty(names);
   if (!names.includes(shelfSpecialty)) shelfSpecialty = askSpecialty && names.includes(askSpecialty) ? askSpecialty : firstStocked(shelfCatalog);
   select.hidden = !names.length;
-  select.innerHTML = shelfCatalog
-    .map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === shelfSpecialty ? "selected" : ""}>${escapeHtml(specialtyLabel(x))}</option>`)
-    .join("");
+  select.innerHTML = specialtyOptionsHtml(shelfCatalog, shelfSpecialty);
   renderSpecialtyShelf();
 }
 
@@ -3466,10 +3475,6 @@ function drugsTab(name) {
   document.getElementById("drugs-pane-interactions").hidden = name !== "interactions";
   document.getElementById("drugs-pane-lookup").hidden = name !== "lookup";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
-  document.getElementById("drugs-pane-calc").hidden = name !== "calc";
-  document.getElementById("drugs-pane-patients").hidden = name !== "patients";
-  if (name === "patients") openPatients();
-  if (name === "calc") openCalculators();
   if (name === "web") loadWebSites();
 }
 
@@ -4013,6 +4018,8 @@ function wireDrugsTab() {
       if (t.dataset.tab === "view-shelf") setShelfTab(shelfTab);
       if (t.dataset.tab === "view-ask") loadAskLibrary();
       if (t.dataset.tab === "view-accounts") openAccounts();
+      if (t.dataset.tab === "view-patients") openPatients();
+      if (t.dataset.tab === "view-calc") openCalculators();
     });
   });
   document.querySelectorAll("#view-drugs .subtab").forEach((t) => {
@@ -4240,13 +4247,10 @@ function askRowHtml(b, { shared, label }) {
 // The dropdown shows how many books are ticked inside each specialty, so
 // ticks made in one are still visible after switching to another.
 function renderAskSpecialtyOptions() {
-  document.getElementById("ask-specialty").innerHTML = askLib.specialties
-    .map((s) => {
-      const ticked = s.books.filter((b) => askSelected.has(b.book_id)).length;
-      const label = specialtyLabel(s, ticked ? ` — ${ticked} ticked` : "");
-      return `<option value="${escapeHtml(s.name)}" ${s.name === askSpecialty ? "selected" : ""}>${escapeHtml(label)}</option>`;
-    })
-    .join("");
+  document.getElementById("ask-specialty").innerHTML = specialtyOptionsHtml(askLib.specialties, askSpecialty, (s) => {
+    const ticked = s.books.filter((b) => askSelected.has(b.book_id)).length;
+    return specialtyLabel(s, ticked ? ` — ${ticked} ticked` : "");
+  });
 }
 
 let askQuery = "";  // the picker's search box
@@ -6483,8 +6487,14 @@ function renderSpecialtyChoice() {
   const sel = document.getElementById("account-specialty");
   if (!sel || !me) return;
   const names = me.specialties || [];
+  // Which ones have books is known once a specialty list has loaded.
+  const catalog = (typeof askLib !== "undefined" && askLib && askLib.specialties) || shelfCatalog || [];
+  const stocked = new Set(catalog.filter((x) => x.books.length).map((x) => x.name));
+  const opt = (n) => `<option value="${escapeHtml(n)}" ${me.specialty === n ? "selected" : ""}>${escapeHtml(n)}</option>`;
+  const empty = stocked.size ? names.filter((n) => !stocked.has(n)) : [];
   sel.innerHTML = `<option value="">— None —</option>` +
-    names.map((n) => `<option value="${escapeHtml(n)}" ${me.specialty === n ? "selected" : ""}>${escapeHtml(n)}</option>`).join("");
+    names.filter((n) => !empty.includes(n)).map(opt).join("") +
+    (empty.length ? `<optgroup label="${OTHER_SPECIALTIES}">${empty.map(opt).join("")}</optgroup>` : "");
 }
 
 // The profile's specialty arrived (or changed): lists not picked by hand yet open on it now.
@@ -7382,6 +7392,47 @@ async function sendBugReport() {
 }
 
 document.getElementById("bug-btn").addEventListener("click", openBugSheet);
+
+// Feedback and suggestions, from the profile sheet: a note to the team.
+function openFeedbackSheet() {
+  document.getElementById("feedback-text").value = "";
+  document.getElementById("feedback-error").hidden = true;
+  document.getElementById("feedback-sheet").hidden = false;
+  setTimeout(() => document.getElementById("feedback-text").focus(), 60);
+}
+function closeFeedbackSheet() {
+  document.getElementById("feedback-sheet").hidden = true;
+}
+async function sendFeedback() {
+  const text = document.getElementById("feedback-text").value.trim();
+  const err = document.getElementById("feedback-error");
+  if (text.length < 3) {
+    err.textContent = "Write your feedback or suggestion first.";
+    err.hidden = false;
+    return;
+  }
+  const send = document.getElementById("feedback-send");
+  send.disabled = true;
+  try {
+    await api("/api/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, kind: document.getElementById("feedback-kind").value }),
+    });
+    closeFeedbackSheet();
+    alertMsg("Thank you! Your message was sent to the team.");
+  } catch (e) {
+    err.textContent = e.message;
+    err.hidden = false;
+  } finally {
+    send.disabled = false;
+  }
+}
+document.querySelectorAll("[data-feedback]").forEach((b) => b.addEventListener("click", openFeedbackSheet));
+document.getElementById("feedback-send").addEventListener("click", sendFeedback);
+document.getElementById("feedback-cancel").addEventListener("click", closeFeedbackSheet);
+document.getElementById("feedback-close").addEventListener("click", closeFeedbackSheet);
+document.getElementById("feedback-sheet").addEventListener("click", (e) => { if (e.target.id === "feedback-sheet") closeFeedbackSheet(); });
 document.getElementById("bug-send").addEventListener("click", sendBugReport);
 document.getElementById("bug-cancel").addEventListener("click", closeBugSheet);
 document.getElementById("bug-close").addEventListener("click", closeBugSheet);
@@ -7561,12 +7612,19 @@ function openSelectSearch(sel) {
   const input = sheet.querySelector(".sel-search-input");
   const list = sheet.querySelector(".sel-search-list");
   const close = () => sheet.remove();
-  const options = Array.from(sel.options).map((o) => ({ value: o.value, text: o.textContent }));
+  const options = Array.from(sel.options).map((o) => ({
+    value: o.value, text: o.textContent, group: o.parentNode.tagName === "OPTGROUP" ? o.parentNode.label : "",
+  }));
   const draw = () => {
     const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     const hits = options.filter((o) => words.every((w) => o.text.toLowerCase().includes(w)));
+    let group = "";
     list.innerHTML = hits.length
-      ? hits.map((o) => `<button class="sel-search-item${o.value === sel.value ? " is-current" : ""}" data-v="${escapeHtml(o.value)}" dir="auto">${escapeHtml(o.text)}</button>`).join("")
+      ? hits.map((o) => {
+          const head = o.group && o.group !== group ? `<p class="sel-search-group">${escapeHtml(o.group)}</p>` : "";
+          group = o.group;
+          return head + `<button class="sel-search-item${o.value === sel.value ? " is-current" : ""}${o.group ? " is-soon" : ""}" data-v="${escapeHtml(o.value)}" dir="auto">${escapeHtml(o.text)}</button>`;
+        }).join("")
       : `<p class="muted sel-search-empty">No specialty matches “${escapeHtml(input.value)}”.</p>`;
   };
   draw();
