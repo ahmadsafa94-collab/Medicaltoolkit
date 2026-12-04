@@ -40,7 +40,7 @@ import time
 
 import cost_ledger
 from chapter_ai import ChapterAIError, extract_text_for_page_range
-from config import CLAUDE_MODEL, STORAGE_DIR
+from config import CASE_FEEDBACK_MODEL, CLAUDE_MODEL, STORAGE_DIR
 from paths import user_dir
 from pdf_processor import client  # the shared Anthropic client
 
@@ -51,7 +51,7 @@ MAX_TURNS = 30               # student messages in one case
 MAX_MESSAGE_CHARS = 600
 MAX_CASES_PER_USER = 20
 MAX_POOL_CASES = 30          # pooled cases kept per library chapter + level + language
-CASE_TURN_MODEL = CLAUDE_MODEL  # the model that plays the patient (create and assess use CLAUDE_MODEL)
+CASE_TURN_MODEL = CLAUDE_MODEL  # the model that plays the patient (create uses CLAUDE_MODEL, grading CASE_FEEDBACK_MODEL)
 LEVELS = {
     "student": "a typical, textbook presentation with clear clues",
     "resident": "a realistic presentation with one or two distracting or atypical features, where the tests matter",
@@ -465,9 +465,10 @@ def assess(user_id: int, case: dict, diagnosis: str, plan: str) -> dict:
     return public(case)
 
 
-def grade(case: dict, diagnosis: str, plan: str, model: str = CLAUDE_MODEL, purpose: str = "case_feedback",
+def grade(case: dict, diagnosis: str, plan: str, model: str | None = None, purpose: str = "case_feedback",
           stats: dict | None = None) -> dict:
     """Blocking. The examiner's feedback on an answer, without saving anything (the case trial uses it too)."""
+    model = model or CASE_FEEDBACK_MODEL
     hidden = case["hidden"]
     transcript = "\n".join(
         ("TRAINEE: " if m["role"] == "student" else "PATIENT: " if m["role"] == "patient" else "FINDING: ") + m["text"]
@@ -492,7 +493,7 @@ def grade(case: dict, diagnosis: str, plan: str, model: str = CLAUDE_MODEL, purp
         f"CONSULTATION:\n{transcript}\n\nTRAINEE'S DIAGNOSIS: {diagnosis or '(none given)'}\n"
         f"TRAINEE'S MANAGEMENT PLAN: {plan or '(none given)'}"
     )
-    data = _json(_ask(purpose, system, [{"role": "user", "content": user}], 1500, model=model, stats=stats))
+    data = _json(_ask(purpose, system, [{"role": "user", "content": user}], 2000, model=model, stats=stats))
     if not isinstance(data, dict):
         raise CaseError("The AI's feedback came back in an unreadable format. Please try again.")
     try:

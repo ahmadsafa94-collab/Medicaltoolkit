@@ -84,6 +84,11 @@ SMALL_JOB_MODEL = os.environ.get("SMALL_JOB_MODEL", "claude-haiku-5-5")
 # The Railway variable DRUG_QA_MODEL overrides it.
 DRUG_QA_MODEL = os.environ.get("DRUG_QA_MODEL", "claude-haiku-5-5")
 
+# Grades the trainee's diagnosis and plan at the end of a patient case. The
+# case trial (/casetrial) found Haiku's feedback as good as Sonnet's at about
+# 1/17 of the cost. The Railway variable CASE_FEEDBACK_MODEL overrides it.
+CASE_FEEDBACK_MODEL = os.environ.get("CASE_FEEDBACK_MODEL", "claude-haiku-5-5")
+
 # Embedding model for "Ask my book" semantic search. voyage-context-4
 # embeds each passage together with the text around it (pdf_qa sends a book
 # in sections), so a passage like "the usual dose is 300 mg twice daily"
