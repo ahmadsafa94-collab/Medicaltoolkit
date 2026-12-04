@@ -33,7 +33,7 @@ from aiogram import Router, F
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, Message, InlineKeyboardButton, InlineKeyboardMarkup
 
 import ui_text
 import drug_qa
@@ -123,11 +123,49 @@ async def _begin_questions(answer_fn, state: FSMContext, sections: dict, fallbac
     name = sections.get("_name", fallback_name)
     await state.set_state(DrugQAStates.awaiting_question)
     await state.update_data(drug_name=name, sections=sections, history=[])
-    what = "the drug reference" if sections.get("_reference") else "the label"
+    ref = sections.get("_reference")
+    if ref:
+        await answer_fn(
+            f"Found {name}. Tap a section below to read it in full, or type a question -- dose, "
+            "side effects, interactions, anything the drug reference covers:",
+            reply_markup=_sections_kb(ref),
+        )
+        return
     await answer_fn(
-        f"Found {name}. Ask your question -- dose, side effects, interactions, anything {what} "
-        "covers:"
+        f"Found {name}. Ask your question -- dose, side effects, interactions, anything the label covers:"
     )
+
+
+def _sections_kb(ref: dict) -> InlineKeyboardMarkup:
+    """One button per monograph section, two to a row."""
+    buttons = [
+        InlineKeyboardButton(text=title[:40], callback_data=f"dqa:sec:{i}")
+        for i, (_topic, title, _text) in enumerate(ref["sections"])
+    ]
+    rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.append([InlineKeyboardButton(text="📖 Whole monograph", callback_data="dqa:sec:all")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data.startswith("dqa:sec:"), DrugQAStates.awaiting_question)
+async def handle_section(callback: CallbackQuery, state: FSMContext):
+    data = await state.get_data()
+    ref = (data.get("sections") or {}).get("_reference")
+    if not ref:
+        await callback.answer("This lookup expired. Look the drug up again.", show_alert=True)
+        return
+    await callback.answer()
+    which = callback.data.split(":", 2)[2]
+    secs = ref["sections"]
+    picked = secs if which == "all" else ([secs[int(which)]] if which.isdigit() and int(which) < len(secs) else [])
+    if not picked:
+        return
+    text = "\n\n".join(f"{ref['name']} -- {title}\n\n{body}" if len(picked) == 1 else f"■ {title}\n{body}"
+                       for _topic, title, body in picked)
+    # Plain text: the reference's own asterisks and underscores aren't markdown.
+    await send_long_text(lambda chunk, **_kw: callback.message.answer(chunk), text)
+    await callback.message.answer("Tap another section, or type a question about this drug.",
+                                  reply_markup=_sections_kb(ref))
 
 
 async def _resolve_candidate(name: str) -> tuple[str, dict] | None:

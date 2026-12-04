@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=84" />
+  <link rel="stylesheet" href="style.css?v=85" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -119,9 +119,9 @@
     <div id="drugs-pane-lookup" class="drugs-pane" hidden>
       <div class="panel">
         <p class="muted">
-          Pick a drug, then ask anything about it in your own words. Answers come from the drug
-          reference monograph (dosing, safety, pregnancy, monitoring, toxicology), and follow-up
-          questions keep the thread.
+          Search a drug to read its full monograph (dosing, safety, pregnancy, monitoring,
+          toxicology and more), or ask the AI about it in your own words: answers come from the
+          same monograph, and follow-up questions keep the thread.
         </p>
         <div class="drug-input-row">
           <input id="lookup-drug-input" class="drug-input" type="text" placeholder="Drug name, e.g. metformin"
@@ -130,6 +130,10 @@
         </div>
         <div id="lookup-suggestions" class="suggestions" hidden></div>
         <p id="lookup-current" class="muted" hidden></p>
+        <div id="lookup-mode" class="subtabs lookup-mode" hidden>
+          <button class="subtab is-active" data-lookup-mode="read"><svg class="ic" aria-hidden="true"><use href="#i-book-open"/></svg> Monograph</button>
+          <button class="subtab" data-lookup-mode="ask"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg> Ask AI</button>
+        </div>
         <div id="lookup-web" class="lookup-web" hidden>
           <p class="ask-heading"><svg class="ic" aria-hidden="true"><use href="#i-globe"/></svg> Also search</p>
           <div id="lookup-web-list" class="check-list"></div>
@@ -141,6 +145,18 @@
       <div id="lookup-topics" class="panel" hidden>
         <div class="reader-source-head"><strong><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg> Saved drug questions</strong><button class="mini-btn topics-close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
         <div class="topics-list"></div>
+      </div>
+      <div id="lookup-mono" class="panel mono" hidden>
+        <div id="mono-head" class="mono-head"></div>
+        <div class="mono-tools">
+          <input id="mono-find" class="drug-input" type="search" placeholder="Find in this monograph, e.g. renal"
+                 autocomplete="off" enterkeyhint="search" dir="auto" />
+          <button id="mono-expand" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg> Open all</button>
+        </div>
+        <p id="mono-count" class="muted" hidden></p>
+        <div id="mono-toc" class="mono-toc"></div>
+        <div id="mono-body"></div>
+        <p class="muted mono-foot">Drug Reference monograph. Reference only; verify before clinical use.</p>
       </div>
       <div id="lookup-thread" class="qa-thread"></div>
       <div class="panel ask-compose" id="lookup-ask-panel" hidden>
@@ -799,6 +815,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=84"></script>
+  <script src="app.js?v=85"></script>
 </body>
 </html>

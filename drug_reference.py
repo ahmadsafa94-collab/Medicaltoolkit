@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 _PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "interaction_data", "drug_reference.zip")
 SOURCE_LABEL = "Drug Reference"
+VIEW_ONLY = {"References"}  # shown in the monograph view, left out of what answers are written from
 
 _lock = threading.Lock()
 _index = None      # [[name, brands, classes, routes], ...]
@@ -165,6 +166,15 @@ def lookup(name: str) -> dict | None:
     }
 
 
+def public(ref: dict) -> dict:
+    """The monograph as the mini app shows it."""
+    return {
+        "name": ref["name"], "brands": ref.get("brands") or "", "classes": ref.get("classes") or "",
+        "routes": ref.get("routes") or "",
+        "sections": [{"topic": t, "title": title, "text": text} for t, title, text in ref["sections"]],
+    }
+
+
 # ---------------------------------------------------------------------------
 # The text an answer is written from
 # ---------------------------------------------------------------------------
@@ -211,7 +221,11 @@ def context(ref: dict, question: str = "", history: list[dict] | None = None) ->
         head.append(f"Class: {ref['classes']}")
     if ref.get("routes"):
         head.append(f"Route: {ref['routes']}")
-    blocks = [(f"== {t} > {title} ==" if t and t != title else f"== {title} ==", text) for t, title, text in ref["sections"]]
+    # The reference list is for reading, not for answering from.
+    blocks = [
+        (f"== {t} > {title} ==" if t and t != title else f"== {title} ==", text)
+        for t, title, text in ref["sections"] if title not in VIEW_ONLY
+    ]
     total = sum(len(h) + len(b) + 2 for h, b in blocks)
     if total <= CONTEXT_CHARS:
         return "\n".join(head) + "\n\n" + "\n\n".join(f"{h}\n{b}" for h, b in blocks)

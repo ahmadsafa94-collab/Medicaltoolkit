@@ -1508,3 +1508,28 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .topbar h1 .beta-badge { vertical-align: middle; margin-left: 4px; }
 .sel-search-group { margin: 10px 12px 4px; font-size: 0.78em; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.6; }
 .sel-search-item.is-soon { opacity: 0.75; }
+
+/* ---- Drug LookUp: the full monograph ---- */
+.lookup-mode { padding: 10px 0 0; }
+.mono-head h3 { margin: 0 0 4px; font-size: 18px; }
+.mono-head .mono-meta { font-size: 13px; color: var(--hint); margin: 2px 0; }
+.mono-head .mono-meta b { color: var(--text); font-weight: 600; }
+.mono-tools { display: flex; gap: 8px; align-items: center; margin: 12px 0 6px; }
+.mono-tools input { flex: 1; min-width: 0; }
+.mono-toc { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.mono-toc .chip-btn { font-size: 12px; padding: 5px 10px; }
+.mono-topic { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--hint); scroll-margin-top: 70px; }
+.mono-sec { border: 1px solid rgba(128,128,128,0.25); border-radius: 10px; margin: 6px 0; background: var(--bg); }
+.mono-sec > summary { padding: 10px 12px; font-weight: 600; cursor: pointer; list-style: none; display: flex; justify-content: space-between; gap: 8px; }
+.mono-sec > summary::-webkit-details-marker { display: none; }
+.mono-sec > summary::after { content: "+"; color: var(--hint); font-weight: 400; }
+.mono-sec[open] > summary::after { content: "\2212"; }
+.mono-sec.is-warning > summary { color: #c0392b; }
+.mono-text { padding: 0 12px 12px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.mono-text p { margin: 6px 0; }
+.mono-text .mono-sub { font-weight: 600; margin-top: 10px; }
+.mono-text ul { margin: 4px 0; padding-left: 20px; }
+.mono-text li { margin: 3px 0; }
+.mono-text mark { background: #ffe58a; color: #000; border-radius: 2px; }
+.mono-foot { font-size: 12px; margin-top: 12px; }
+.lookup-web.mono-hidden { display: none; }
