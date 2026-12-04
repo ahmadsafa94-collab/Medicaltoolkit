@@ -179,11 +179,12 @@ def public(ref: dict) -> dict:
 # The text an answer is written from
 # ---------------------------------------------------------------------------
 
-# A monograph up to this size goes in whole (most do: the median is about
-# 17,000 characters). A longer one keeps its most relevant sections up to
+# A monograph up to this size goes in whole (all do today: the median is
+# about 17,000 characters; at 60,000, 41 lost sections such as enoxaparin's
+# contraindications and boxed warning). A longer one keeps its most relevant sections up to
 # this budget, and the rest are listed by name so the answer can say what
 # was left out rather than "the reference doesn't say".
-CONTEXT_CHARS = 60_000
+CONTEXT_CHARS = 125_000  # every monograph fits (the largest is ~118,000)
 
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = {
