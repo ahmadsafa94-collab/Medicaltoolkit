@@ -35,6 +35,7 @@ import case_practice
 import book_store
 import cost_ledger
 import asyncio
+import urllib.parse
 import contextvars
 import logging
 import os
@@ -53,7 +54,7 @@ from starlette.exceptions import HTTPException
 from starlette.middleware import Middleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, FileResponse, JSONResponse, StreamingResponse
+from starlette.responses import RedirectResponse, FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -1023,20 +1024,7 @@ async def export_summary_pdf(request: Request):
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
 
     filename = safe_pdf_filename(f"{title} - Summary")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"],
-            document=BufferedInputFile(pdf_bytes, filename=filename),
-            caption=f"📝 Summary -- {title}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send summary export PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, filename, f"📝 Summary -- {title}")
 
 
 # ---------------------------------------------------------------------------
@@ -1252,20 +1240,7 @@ async def export_answer_pdf(request: Request):
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
 
     filename = safe_pdf_filename((book.get("title") or "qa-answer") + " - Q&A")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"],
-            document=BufferedInputFile(pdf_bytes, filename=filename),
-            caption=f"📄 Q&A export -- {book.get('title') or 'your book'}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send Q&A export PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, filename, f"📄 Q&A export -- {book.get('title') or 'your book'}")
 
 
 # ---------------------------------------------------------------------------
@@ -1421,18 +1396,7 @@ async def case_export(request: Request):
     except Exception:
         logger.exception("Case PDF export failed")
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"], document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(title)),
-            caption=f"🩺 {title}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send case PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(title), f"🩺 {title}")
 
 
 async def case_message(request: Request):
@@ -1723,20 +1687,7 @@ async def export_flashcards_endpoint(request: Request):
         _safe_remove(output_path)
 
     filename = f"{book['title'][:50].strip() or 'deck'}.apkg"
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"],
-            document=BufferedInputFile(apkg_bytes, filename=filename),
-            caption=f"🗂 Anki deck -- {book['title']}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send .apkg export to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, apkg_bytes, filename, f"🗂 Anki deck -- {book['title']}")
 
 
 async def delete_flashcards_endpoint(request: Request):
@@ -1868,19 +1819,7 @@ async def export_highlights_pdf(request: Request):
     except Exception:
         logger.exception("Highlights PDF export failed for book_id=%s", book_id)
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"],
-            document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(f"{title} - Highlights")),
-            caption=f"🖍 Highlights -- {title}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send highlights PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(f"{title} - Highlights"), f"🖍 Highlights -- {title}")
 
 
 async def search_book_endpoint(request: Request):
@@ -2184,6 +2123,30 @@ def has_full_access(user_id: int) -> bool:
     """Logged in to an account, Premium, or the admin. Everyone else is a guest."""
     return subscriptions.is_premium(user_id)
 
+
+
+async def _deliver_file(request: Request, user: dict, data: bytes, filename: str, caption: str):
+    """
+    An export: in Telegram it goes to the user's chat with the bot (the
+    in-app WebView has no reliable download); on the website (the client
+    sends X-Deliver: download) it comes back as the file itself.
+    """
+    if request.headers.get("x-deliver") == "download":
+        media = "application/pdf" if filename.lower().endswith(".pdf") else "application/octet-stream"
+        ascii_name = filename.encode("ascii", "ignore").decode().replace('"', "") or "export"
+        return Response(data, media_type=media, headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(filename)}",
+            "Cache-Control": "no-store",
+        })
+    try:
+        await tg_bot.send_document(chat_id=user["id"], document=BufferedInputFile(data, filename=filename), caption=caption)
+    except TelegramAPIError:
+        logger.exception("Failed to send %s to chat_id=%s", filename, user["id"])
+        raise ApiError(
+            status_code=502,
+            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
+        )
+    return JSONResponse({"sent": True})
 
 def _plan_only(endpoint, feature: str):
     """The endpoint needs a tier feature (config.TIERS: multi_book, export): 403 with what to buy otherwise."""
@@ -2596,18 +2559,7 @@ async def patient_export(request: Request):
     except Exception:
         logger.exception("Patient review PDF export failed")
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"], document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(title)),
-            caption=f"📋 {title}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send patient review PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(title), f"📋 {title}")
 
 
 async def drug_ask(request: Request):
@@ -3728,19 +3680,7 @@ async def ask_export(request: Request):
     except Exception:
         logger.exception("Ask topic PDF export failed")
         raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
-    try:
-        await tg_bot.send_document(
-            chat_id=user["id"],
-            document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(f"{title[:60]} - Answers")),
-            caption=f"📄 {'Answer' if len(turns) == 1 else f'{len(turns)} answers'} -- {title[:80]}",
-        )
-    except TelegramAPIError:
-        logger.exception("Failed to send Ask export PDF to chat_id=%s", user["id"])
-        raise ApiError(
-            status_code=502,
-            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
-        )
-    return JSONResponse({"sent": True})
+    return await _deliver_file(request, user, pdf_bytes, safe_pdf_filename(f"{title[:60]} - Answers"), f"📄 {'Answer' if len(turns) == 1 else f'{len(turns)} answers'} -- {title[:80]}")
 
 
 # ---------------------------------------------------------------------

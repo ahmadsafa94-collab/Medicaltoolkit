@@ -751,3 +751,44 @@ async def cmd_drug_qa_trial(message: Message):
             _trial_running = False
 
     asyncio.create_task(go())
+
+
+_case_trial_running = False
+
+
+@router.message(Command("casetrial"))
+async def cmd_case_trial(message: Message):
+    """
+    /casetrial -- patient-case feedback for the same answers written by the
+    current model and by Claude Haiku 5.5, as a side-by-side HTML report.
+    """
+    global _case_trial_running
+    if not await _require_admin_message(message):
+        return
+    if _case_trial_running:
+        await message.answer("A case trial is already running; the report will arrive when it finishes.")
+        return
+    import case_trial
+    from aiogram.types import BufferedInputFile
+
+    _case_trial_running = True
+    await message.answer(f"Grading up to {case_trial.CASES} patient cases with {' and '.join(case_trial.MODELS)}. "
+                         "This takes a few minutes; the report will come here.")
+
+    async def go():
+        global _case_trial_running
+        try:
+            report, totals = await case_trial.run()
+            summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} gradings, {t['seconds'] / max(t['n'], 1):.1f} s each"
+                                for m, t in totals.items())
+            await message.answer_document(
+                BufferedInputFile(report.encode("utf-8"), filename="case_feedback_model_trial.html"),
+                caption="Case feedback model trial\n" + summary,
+            )
+        except Exception:
+            logger.exception("Case trial failed")
+            await message.answer("The case trial failed; see the server logs.")
+        finally:
+            _case_trial_running = False
+
+    asyncio.create_task(go())
