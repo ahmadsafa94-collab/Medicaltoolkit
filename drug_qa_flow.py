@@ -41,6 +41,8 @@ import name_resolver
 import session_cache
 import subscriptions
 import drug_lookup
+import drug_reference
+import patients
 from drug_lookup import lookup_drug, DrugNotFoundError, DrugLookupRateLimitedError
 from keyboards import cancel_kb, drug_suggestion_kb
 from telegram_helpers import md_bold, send_long_text
@@ -84,6 +86,11 @@ async def handle_drug_name(message: Message, state: FSMContext):
         return
     status = await message.answer(f"Looking up {drug_name}...")
 
+    # The drug reference first; the FDA label only for a drug it doesn't hold.
+    ref = await asyncio.to_thread(_reference_for, drug_name)
+    if ref:
+        await _begin_questions(status.edit_text, state, ref, drug_name)
+        return
     try:
         sections = await asyncio.wait_for(lookup_drug(drug_name), timeout=_LOOKUP_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
@@ -106,19 +113,28 @@ async def handle_drug_name(message: Message, state: FSMContext):
     await _begin_questions(status.edit_text, state, sections, drug_name)
 
 
+def _reference_for(name: str) -> dict | None:
+    real = drug_reference.resolve_any(name, patients.ALIASES.get(name.strip().lower()))
+    return drug_reference.lookup(real) if real else None
+
+
 async def _begin_questions(answer_fn, state: FSMContext, sections: dict, fallback_name: str):
     """Shared by a direct hit and a confirmed suggestion -- both land in the same question loop."""
     name = sections.get("_name", fallback_name)
     await state.set_state(DrugQAStates.awaiting_question)
     await state.update_data(drug_name=name, sections=sections, history=[])
+    what = "the drug reference" if sections.get("_reference") else "the label"
     await answer_fn(
-        f"Found {name}. Ask your question -- dose, side effects, interactions, anything the label "
+        f"Found {name}. Ask your question -- dose, side effects, interactions, anything {what} "
         "covers:"
     )
 
 
 async def _resolve_candidate(name: str) -> tuple[str, dict] | None:
     """Look a suggested name up; None if it doesn't resolve after all."""
+    ref = await asyncio.to_thread(_reference_for, name)
+    if ref:
+        return ref["_name"], ref
     try:
         sections = await asyncio.wait_for(lookup_drug(name), timeout=_LOOKUP_TIMEOUT_SECONDS)
     except Exception:
@@ -127,15 +143,19 @@ async def _resolve_candidate(name: str) -> tuple[str, dict] | None:
 
 
 async def _offer_name_suggestions(status: Message, state: FSMContext, raw_name: str):
-    await status.edit_text(f"No FDA label found for '{raw_name}'. Checking what you might have meant...")
+    await status.edit_text(f"Couldn't find '{raw_name}'. Checking what you might have meant...")
 
-    try:
-        candidates = await asyncio.wait_for(
-            asyncio.to_thread(name_resolver.resolve_drug_names, raw_name), timeout=_RESOLVE_TIMEOUT_SECONDS
-        )
-    except Exception:
-        logger.exception("name_resolver.resolve_drug_names failed for '%s'", raw_name)
-        candidates = []
+    # Close names in the drug reference first (a partial name, another salt),
+    # then what the AI thinks was meant.
+    candidates = [d["name"] for d in await asyncio.to_thread(drug_reference.search, raw_name, 4)]
+    if not candidates:
+        try:
+            candidates = await asyncio.wait_for(
+                asyncio.to_thread(name_resolver.resolve_drug_names, raw_name), timeout=_RESOLVE_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.exception("name_resolver.resolve_drug_names failed for '%s'", raw_name)
+            candidates = []
 
     # Every candidate is verified against openFDA before being offered:
     # Claude naming a real drug is no guarantee the database carries a label
@@ -156,7 +176,7 @@ async def _offer_name_suggestions(status: Message, state: FSMContext, raw_name: 
 
     if not options:
         await status.edit_text(
-            f"No FDA label found for '{raw_name}', and I couldn't work out what you meant.\n\n"
+            f"Couldn't find '{raw_name}', and I couldn't work out what you meant.\n\n"
             "Try the plain generic name (e.g. 'amoxicillin' rather than 'Amoxil 500mg')."
         )
         return
@@ -230,7 +250,7 @@ async def handle_question(message: Message, state: FSMContext):
         await message.answer(str(e))
         return
 
-    status = await message.answer("Searching the label...")
+    status = await message.answer("Searching the drug reference..." if sections.get("_reference") else "Searching the label...")
     language = subscriptions.get_language(message.from_user.id)
     try:
         answer = await asyncio.wait_for(
