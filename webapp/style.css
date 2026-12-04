@@ -1408,6 +1408,38 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .pt-type { font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; color: var(--hint); }
 .pt-dismiss { margin-top: 8px; opacity: 0.8; }
 .ix-card.is-dismissed { opacity: 0.7; }
+/* Label-database interaction cards */
+.ixb-contraindicated { background: #d92d20; color: #fff; }
+.ixb-major { background: #ef6c00; color: #fff; }
+.ixb-moderate { background: #f5c518; color: #3a2e00; }
+.ixb-minor { background: #2e9e5b; color: #fff; }
+.ixb-none { background: #4a90c2; color: #fff; }
+.ixb-info, .ixb-not_found { background: #8a94a6; color: #fff; }
+.ixc-pill { border: 0; cursor: pointer; font-family: inherit; padding: 4px 10px; }
+.ixc-pill.is-off { opacity: 0.3; }
+.ixc-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.ixc-tab { border: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: transparent; color: inherit; border-radius: 999px; padding: 4px 10px; font-size: 0.82em; font-family: inherit; cursor: pointer; }
+.ixc-tab.is-on { background: var(--accent, #2f7de1); border-color: var(--accent, #2f7de1); color: #fff; }
+.ixc { border: 1px solid color-mix(in srgb, currentColor 15%, transparent); border-left: 5px solid #8a94a6; border-radius: 10px; overflow: hidden; }
+.ixc-contraindicated { border-left-color: #d92d20; }
+.ixc-major { border-left-color: #ef6c00; }
+.ixc-moderate { border-left-color: #f5c518; }
+.ixc-minor { border-left-color: #2e9e5b; }
+.ixc-none { border-left-color: #4a90c2; }
+.ixc > summary { list-style: none; cursor: pointer; padding: 10px 12px; }
+.ixc > summary::-webkit-details-marker { display: none; }
+.ixc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ixc-lead { margin-top: 4px; font-size: 0.92em; overflow-wrap: anywhere; }
+.ixc-meta { margin-top: 4px; font-size: 0.78em; opacity: 0.65; }
+.ixc-body { padding: 2px 12px 12px; border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent); }
+.ixc-body h4 { margin: 12px 0 3px; font-size: 0.9em; color: var(--accent, #2f7de1); }
+.ixc-body p, .ixc-body li { margin: 3px 0; font-size: 0.92em; overflow-wrap: anywhere; }
+.ixc-body ul { margin: 4px 0; padding-left: 18px; }
+.ixc-src { font-size: 0.8em; opacity: 0.65; }
+.ixc-more { margin-top: 10px; }
+.ixc-more > summary { cursor: pointer; font-size: 0.88em; color: var(--accent, #2f7de1); }
+.ixc-ex { margin: 6px 0; padding: 6px 9px; border-left: 3px solid color-mix(in srgb, currentColor 25%, transparent); background: color-mix(in srgb, currentColor 5%, transparent); font-size: 0.88em; overflow-wrap: anywhere; }
+.suggestion-hint { display: block; font-size: 0.8em; opacity: 0.6; font-weight: 400; }
 .pt-ok { margin: 12px 0; }
 .pt-ok summary { cursor: pointer; font-size: 14px; }
 .pt-ok .ix-result { margin-top: 8px; }
