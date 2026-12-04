@@ -225,6 +225,9 @@ SUPPORT_ADMIN_USERNAME = os.environ.get("SUPPORT_ADMIN_USERNAME", "").lstrip("@"
 FREE_DAILY_SUMMARIES = 0
 FREE_DAILY_QUIZZES = 0
 FREE_DAILY_QUESTIONS = 3
+# Drug interaction checks read a fixed database (no AI), so paid plans have
+# them unlimited and free of credits; guests get their own small daily cap.
+FREE_DAILY_INTERACTIONS = 3
 # Flashcard generation used to draw from the summaries allowance, which
 # confused users ("why did making cards use up a summary?").
 FREE_DAILY_FLASHCARD_SETS = 0

@@ -6388,6 +6388,7 @@ function planTableHtml() {
       `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
       `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
+      "Unlimited drug interaction checks",
     ];
     if (p.daily_cases) lines.splice(1, 0, `${p.daily_cases} patient practice case${p.daily_cases === 1 ? "" : "s"} a day`);
     if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
@@ -6563,6 +6564,9 @@ function renderAccountUI() {
       `${q.questions_left} of ${q.questions_per_day} AI questions left today · no uploads or saving`;
     document.getElementById("guest-limit-q").textContent =
       `${q.questions_per_day} AI questions a day (Ask, Drug LookUp, Explain)`;
+    if (q.interactions_per_day != null) {
+      document.getElementById("guest-limit-ix").textContent = `${q.interactions_per_day} drug interaction checks a day`;
+    }
   }
 }
 

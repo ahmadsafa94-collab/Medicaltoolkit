@@ -3936,6 +3936,7 @@ async def me_endpoint(request: Request):
         out["guest"] = {
             "questions_left": max(0, q_limit - summary["usage"].get("questions", 0)),
             "questions_per_day": q_limit,
+            "interactions_per_day": summary["limits"].get("interactions") or 0,
         }
     return JSONResponse(out)
 
