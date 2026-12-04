@@ -1533,3 +1533,5 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .mono-text mark { background: #ffe58a; color: #000; border-radius: 2px; }
 .mono-foot { font-size: 12px; margin-top: 12px; }
 .lookup-web.mono-hidden { display: none; }
+/* Opened from inside the profile sheet, so it has to sit above it. */
+#feedback-sheet { z-index: 950; }
