@@ -3548,6 +3548,44 @@ async def suggest_book(request: Request):
     return JSONResponse({"sent": True})
 
 
+_FEEDBACK_KINDS = {"suggestion": "💡 Suggestion", "feedback": "💬 Feedback", "other": "✉️ Message"}
+_feedback_times: dict[int, list[float]] = {}
+
+
+async def send_feedback(request: Request):
+    """A customer's feedback or suggestion: kept in a file and sent to every admin."""
+    user = require_user(request)
+    body = await _json_body(request)
+    text = _text(body, "text", 2000)
+    if len(text) < 3:
+        raise ApiError(status_code=400, detail="Write your feedback or suggestion first.")
+    now = time.time()
+    recent = [t for t in _feedback_times.get(user["id"], []) if now - t < 3600]
+    if len(recent) >= 10:
+        raise ApiError(status_code=429, detail="That's a lot of messages in one hour. Please try again later.")
+    _feedback_times[user["id"]] = recent + [now]
+    kind = body.get("kind") if body.get("kind") in _FEEDBACK_KINDS else "feedback"
+    username = user.get("username")
+    who = f"@{username}" if username else f"id {user['id']}"
+    try:
+        path = os.path.join(STORAGE_DIR, "_feedback.jsonl")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": now, "user_id": user["id"], "who": who, "kind": kind, "text": text}, ensure_ascii=False) + "\n")
+    except OSError:
+        logger.exception("Couldn't save feedback from %s", who)
+    message = f"{_FEEDBACK_KINDS[kind]} from {who}:\n\n{text}\n\nReply: /replyuser {user['id']} <message>"
+    delivered = False
+    for admin_id in ADMIN_USER_IDS:
+        try:
+            await tg_bot.send_message(chat_id=admin_id, text=message)
+            delivered = True
+        except TelegramAPIError:
+            logger.exception("Couldn't forward feedback to admin %s", admin_id)
+    if not delivered:
+        raise ApiError(status_code=502, detail="Couldn't send your message just now. Please try again.")
+    return JSONResponse({"sent": True})
+
+
 # ---------------------------------------------------------------------------
 # Saved Ask topics: list, reopen, delete, export as PDF
 # ---------------------------------------------------------------------------
@@ -4226,6 +4264,7 @@ routes = [
     Route("/api/admin/web/browser/save", web_browser_save, methods=["POST"]),
     Route("/api/admin/web/browser/close", web_browser_close, methods=["POST"]),
     Route("/api/suggest-book", suggest_book, methods=["POST"]),
+    Route("/api/feedback", send_feedback, methods=["POST"]),
     Route("/api/shared/specialties", shared_add_specialty, methods=["POST"]),
     Route("/api/shared/specialties/remove", shared_remove_specialty, methods=["POST"]),
     Route("/api/shared/upload", shared_upload, methods=["POST"]),
