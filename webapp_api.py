@@ -1408,6 +1408,33 @@ async def get_case(request: Request):
     return JSONResponse(case_practice.public(_case_or_404(user["id"], request.path_params["case_id"])))
 
 
+async def case_export(request: Request):
+    """The case (consultation, and once finished the feedback) as a PDF, sent to the user's Telegram chat."""
+    user = require_user(request)
+    case = _case_or_404(user["id"], request.path_params["case_id"])
+    p = case["hidden"]["patient"]
+    title = f"Patient case: {p.get('name')}, {p.get('age')} ({case['chapter_title']})"
+    try:
+        pdf_bytes = await asyncio.to_thread(
+            pdf_export.generate_text_pdf, title, case_practice.report_text(case, case.get("book_title") or "")
+        )
+    except Exception:
+        logger.exception("Case PDF export failed")
+        raise ApiError(status_code=500, detail="Couldn't build the PDF. Please try again.")
+    try:
+        await tg_bot.send_document(
+            chat_id=user["id"], document=BufferedInputFile(pdf_bytes, filename=safe_pdf_filename(title)),
+            caption=f"🩺 {title}",
+        )
+    except TelegramAPIError:
+        logger.exception("Failed to send case PDF to chat_id=%s", user["id"])
+        raise ApiError(
+            status_code=502,
+            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
+        )
+    return JSONResponse({"sent": True})
+
+
 async def case_message(request: Request):
     user = require_user(request)
     case = _case_or_404(user["id"], request.path_params["case_id"])
@@ -4224,6 +4251,7 @@ routes = [
     Route("/api/cases/{case_id}", delete_case, methods=["DELETE"]),
     Route("/api/cases/{case_id}/message", case_message, methods=["POST"]),
     Route("/api/cases/{case_id}/finish", case_finish, methods=["POST"]),
+    Route("/api/cases/{case_id}/export", _plan_only(case_export, "export"), methods=["POST"]),
     Route("/api/calculators", calc_catalog, methods=["GET"]),
     Route("/api/calculators/{calc_id}", calc_compute, methods=["POST"]),
     Route("/api/books/{book_id}/quiz", create_quiz, methods=["POST"]),

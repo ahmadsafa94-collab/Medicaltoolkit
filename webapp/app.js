@@ -205,6 +205,9 @@ function syncTabBar(activeId) {
 
 function goBack() {
   if (readerFullscreen) return setReaderFullscreen(false);  // Back first leaves full screen
+  // Back from a book tool returns to the book's list of tools.
+  const bookView = document.getElementById("view-book");
+  if (!bookView.hidden && bookView.classList.contains("tool-open")) return closeBookTool();
   if (viewStack.length <= 1) {
     // Opened straight on an inner screen (a link): back means the shelf.
     const current = document.querySelector("section.view:not([hidden])");
@@ -240,7 +243,8 @@ function addBackButtons() {
 
 function updateBackButton() {
   if (!tg || !tg.BackButton) return;
-  if (viewStack.length > 1) {
+  const bookView = document.getElementById("view-book");
+  if (viewStack.length > 1 || (!bookView.hidden && bookView.classList.contains("tool-open"))) {
     tg.BackButton.show();
     tg.BackButton.onClick(goBack);
   } else {
@@ -1412,8 +1416,7 @@ async function openBook(bookId) {
   panelSeq++;
   flashcardChapterFilter = null;  // a chapter index from a previously-open book wouldn't mean anything here
   renderBookHeader();
-  document.getElementById("book-panel").hidden = true;
-  document.getElementById("book-panel").innerHTML = "";
+  closeBookTool();
   showView("view-book");
   return true;
 }
@@ -1475,17 +1478,41 @@ function renderBookHeader() {
 
 let panelSeq = 0;  // bumped whenever the book panel or the open book changes
 
+// A book tool (summaries, quiz, flashcards, cases...) takes the whole
+// screen: the other tools are hidden and Back returns to them.
+let bookToolLabel = "";
+
 function panel(html) {
   panelSeq++;
   const p = document.getElementById("book-panel");
+  const view = document.getElementById("view-book");
+  const opening = !view.classList.contains("tool-open");
   p.hidden = false;
   p.innerHTML = html;
+  view.classList.add("tool-open");
+  const tool = document.getElementById("book-tool");
+  tool.hidden = !bookToolLabel;
+  tool.innerHTML = bookToolLabel;
+  if (opening) { window.scrollTo({ top: 0 }); updateBackButton(); }
   return p;
+}
+
+function closeBookTool() {
+  panelSeq++;  // anything still loading into the panel lets go of it
+  const p = document.getElementById("book-panel");
+  p.hidden = true;
+  p.innerHTML = "";
+  document.getElementById("view-book").classList.remove("tool-open");
+  document.getElementById("book-tool").hidden = true;
+  window.scrollTo({ top: 0 });
+  updateBackButton();
 }
 
 document.querySelectorAll(".action-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
     const action = btn.dataset.action;
+    const label = btn.querySelector("span:not(.icon):not(.badge)");
+    bookToolLabel = `${btn.querySelector(".icon").innerHTML} ${escapeHtml(label ? label.textContent : "")}`;
     if (action === "chapters") handleChapters();
     else if (action === "read") openReader();
     else if (action === "summarize") handleSummarizeMenu();
@@ -8108,11 +8135,14 @@ async function loadCaseList() {
           ? `${escapeHtml(c.diagnosis || "")}${c.score != null ? ` · ${c.score}/100` : ""}`
           : `in progress, ${c.turns} ${c.turns === 1 ? "turn" : "turns"}`}</span></span>
       <button class="mini-btn" data-open>${c.finished ? "Review" : "Continue"}</button>
+      <button class="mini-btn" data-pdf title="Save as PDF">${ic("file-text")}</button>
       <button class="mini-btn" data-del title="Delete this case">${ic("trash-2")}</button>
     </div>`).join("");
   box.onclick = async (e) => {
     const row = e.target.closest("[data-case]");
     if (!row) return;
+    const pdfBtn = e.target.closest("[data-pdf]");
+    if (pdfBtn) return exportCase(pdfBtn, row.dataset.case);
     if (e.target.closest("[data-del]")) {
       if (!(await askConfirm("Delete this case?"))) return;
       try { await api(`/api/cases/${row.dataset.case}`, { method: "DELETE" }); } catch (err) { return alertMsg(err.message); }
@@ -8173,11 +8203,27 @@ function caseMsgHtml(m) {
   return `<div class="case-msg case-${m.role}"><span class="case-who">${escapeHtml(who)}</span><div dir="auto">${escapeHtml(m.text)}</div></div>`;
 }
 
+// Same "send to the Telegram chat" route as the other PDF exports.
+async function exportCase(btn, caseId) {
+  btn.disabled = true;
+  try {
+    await api(`/api/cases/${caseId}/export`, { method: "POST" });
+    alertMsg("Sent! Check your Telegram chat with this bot for the PDF.");
+  } catch (e) {
+    alertMsg("Couldn't export: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function renderCase(c) {
   caseOpen = c;
   caseBusy = false;
   const head = `
-    <button class="link-btn" id="case-back">${ic("chevron-left")} Cases</button>
+    <div class="case-top">
+      <button class="link-btn" id="case-back">${ic("chevron-left")} Cases</button>
+      <button class="mini-btn" id="case-pdf">${ic("file-text")} Save as PDF</button>
+    </div>
     <div class="case-card">
       <div class="case-avatar">${ic("user")}</div>
       <div><strong>${escapeHtml(c.patient.name)}</strong>, ${escapeHtml(c.patient.age)}, ${escapeHtml(c.patient.sex)}
