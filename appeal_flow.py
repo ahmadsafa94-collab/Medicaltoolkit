@@ -137,7 +137,8 @@ async def on_admin_decision(callback: CallbackQuery):
             name = await _approve(record)
         except Exception as e:
             logger.exception("Couldn't add approved appeal %s", rid)
-            await callback.answer(f"Approved, but adding it failed: {e}", show_alert=True)
+            book_check.reopen(rid)  # still open: Approve can be tapped again
+            await callback.answer("Adding the book failed, so the appeal is still open. Try again; details are in the logs.", show_alert=True)
             return
         customer_text = (
             f"✅ Good news: your appeal was accepted. \"{name}\" is now on your shelf (📚 Book Shelf)."

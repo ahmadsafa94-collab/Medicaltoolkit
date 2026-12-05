@@ -41,6 +41,10 @@ from keyboards import (
 logger = logging.getLogger(__name__)
 
 router = Router(name="admin_flow")
+# The admin panel only answers in a private chat: in a group its replies
+# (user lookups, reports) would be posted for everyone there.
+router.message.filter(F.chat.type == "private")
+router.callback_query.filter(F.message.chat.type == "private")
 
 _TEST_CHAPTER_TEXT = (
     "Chapter 1: The Cardiac Cycle\n\n"
@@ -711,6 +715,7 @@ def register_admin_handlers(dp) -> None:
     dp.include_router(router)
 
 
+_TRIAL_TIMEOUT_SECONDS = 2400  # a hung run must not hold the flag (and its threads) until a restart
 _trial_running = False
 
 
@@ -724,7 +729,7 @@ async def cmd_drug_qa_trial(message: Message):
     global _trial_running
     if not await _require_admin_message(message):
         return
-    if _trial_running:
+    if _trial_running or _case_trial_running or _model_trial_running or _bookmark_test_running:
         await message.answer("A trial is already running; the report will arrive when it finishes.")
         return
     import drug_qa_trial
@@ -737,7 +742,7 @@ async def cmd_drug_qa_trial(message: Message):
     async def go():
         global _trial_running
         try:
-            report, totals = await drug_qa_trial.run()
+            report, totals = await asyncio.wait_for(drug_qa_trial.run(), timeout=_TRIAL_TIMEOUT_SECONDS)
             summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} answers, {t['seconds'] / max(t['n'], 1):.1f} s each"
                                 for m, t in totals.items())
             await message.answer_document(
@@ -765,7 +770,7 @@ async def cmd_case_trial(message: Message):
     global _case_trial_running
     if not await _require_admin_message(message):
         return
-    if _case_trial_running:
+    if _trial_running or _case_trial_running or _model_trial_running or _bookmark_test_running:
         await message.answer("A case trial is already running; the report will arrive when it finishes.")
         return
     import case_trial
@@ -778,7 +783,7 @@ async def cmd_case_trial(message: Message):
     async def go():
         global _case_trial_running
         try:
-            report, totals = await case_trial.run()
+            report, totals = await asyncio.wait_for(case_trial.run(), timeout=_TRIAL_TIMEOUT_SECONDS)
             summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} gradings, {t['seconds'] / max(t['n'], 1):.1f} s each"
                                 for m, t in totals.items())
             await message.answer_document(
@@ -808,7 +813,7 @@ async def cmd_model_trial(message: Message):
     global _model_trial_running
     if not await _require_admin_message(message):
         return
-    if _model_trial_running:
+    if _trial_running or _case_trial_running or _model_trial_running or _bookmark_test_running:
         await message.answer("A model trial is already running; the report will arrive when it finishes.")
         return
     import model_trial
@@ -822,7 +827,7 @@ async def cmd_model_trial(message: Message):
     async def go():
         global _model_trial_running
         try:
-            report, totals = await model_trial.run()
+            report, totals = await asyncio.wait_for(model_trial.run(), timeout=_TRIAL_TIMEOUT_SECONDS)
             summary = "\n".join(f"{m}: ${t['usd']:.3f} for {t['n']} runs" for m, t in totals.items())
             await message.answer_document(
                 BufferedInputFile(report.encode("utf-8"), filename="model_trial.html"),
@@ -855,7 +860,7 @@ async def cmd_bookmark_test(message: Message):
     global _bookmark_test_running
     if not await _require_admin_message(message):
         return
-    if _bookmark_test_running:
+    if _trial_running or _case_trial_running or _model_trial_running or _bookmark_test_running:
         await message.answer("A bookmark test is already running.")
         return
     import shared_library
@@ -883,7 +888,7 @@ async def cmd_bookmark_test(message: Message):
             for bid, b in books:
                 now = b.get("chapters") or []
                 try:
-                    previews, options, got = await asyncio.to_thread(one, b)
+                    previews, options, got = await asyncio.wait_for(asyncio.to_thread(one, b), timeout=300)
                 except Exception as e:
                     lines.append(f"• {b['title'][:60]}: error {type(e).__name__}")
                     continue

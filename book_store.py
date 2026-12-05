@@ -399,13 +399,30 @@ def start_direct_upload(upload_id: str, size: int) -> dict:
     return {"key": key, "mpu": mpu, "part_size": DIRECT_PART_BYTES, "urls": urls}
 
 
-def complete_direct_upload(key: str, mpu: str, parts: list[dict], dest_path: str) -> None:
-    """Join the parts in the bucket, then fetch the file to dest_path (for the server's checks). Blocking."""
+class UploadSizeMismatch(Exception):
+    """What reached the bucket isn't the size the upload declared."""
+
+
+def complete_direct_upload(key: str, mpu: str, parts: list[dict], dest_path: str, expected_size: int | None = None) -> None:
+    """
+    Join the parts in the bucket, then fetch the file to dest_path (for the
+    server's checks). Blocking. The joined size is checked BEFORE the fetch:
+    the phone uploads straight to the bucket, where each part may be far
+    bigger than declared, and fetching first would let one upload fill the disk.
+    """
     s3 = _s3()
     s3.complete_multipart_upload(
         Bucket=BUCKET, Key=key, UploadId=mpu,
         MultipartUpload={"Parts": [{"PartNumber": p["n"], "ETag": p["etag"]} for p in sorted(parts, key=lambda p: p["n"])]},
     )
+    if expected_size is not None:
+        actual = s3.head_object(Bucket=BUCKET, Key=key).get("ContentLength")
+        if actual != expected_size:
+            try:
+                s3.delete_object(Bucket=BUCKET, Key=key)
+            except Exception:
+                logger.exception("Couldn't delete mis-sized upload %s", key)
+            raise UploadSizeMismatch(f"{key}: {actual} bytes, declared {expected_size}")
     os.makedirs(os.path.dirname(dest_path), exist_ok=True)
     s3.download_file(BUCKET, key, dest_path)
 

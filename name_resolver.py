@@ -24,6 +24,8 @@ guess is how someone ends up reading the wrong drug's label.
 """
 
 import logging
+import threading
+import time
 
 import cost_ledger
 from config import CLAUDE_MODEL
@@ -39,7 +41,39 @@ class NameResolverError(Exception):
     pass
 
 
+# These lookups run when a typed name isn't found and are not counted
+# against anyone's allowance, so without a cap a user could send made-up
+# names all day, each one a paid AI call. Per user (cost_ledger.current_user),
+# in memory; over the cap the caller simply gets "not found".
+_MAX_PER_HOUR = 20
+_MAX_INPUT_CHARS = 200
+_recent_calls: dict = {}
+_calls_lock = threading.Lock()
+
+
+def _allow() -> bool:
+    who = cost_ledger.current_user.get()
+    if who is None:
+        return True  # admin trials and background work
+    now = time.time()
+    with _calls_lock:
+        if len(_recent_calls) > 5000:
+            for k in [k for k, v in _recent_calls.items() if not v or now - v[-1] > 3600]:
+                _recent_calls.pop(k, None)
+        stamps = [t for t in _recent_calls.get(who, []) if now - t < 3600]
+        if len(stamps) >= _MAX_PER_HOUR:
+            _recent_calls[who] = stamps
+            return False
+        stamps.append(now)
+        _recent_calls[who] = stamps
+        return True
+
+
 def _ask(system_prompt: str, user_text: str, feature: str, max_tokens: int, model: str | None = None) -> str:
+    if len(user_text) > _MAX_INPUT_CHARS:
+        raise NameResolverError("That name is too long.")
+    if not _allow():
+        raise NameResolverError("Too many name searches in the last hour. Check the spelling and try again later.")
     try:
         response = client.messages.create(
             model=model or pick(CLAUDE_MODEL),

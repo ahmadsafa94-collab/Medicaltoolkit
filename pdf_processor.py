@@ -634,6 +634,7 @@ def detect_chapters_cached(pdf_path: str, progress_cb=None) -> list[dict]:
 _CHAPTERISH_RE = re.compile(r"^\s*(chapter|chap\.?|ch\.)\s*[\dIVXLC]+\b|^\s*\d{1,3}\s*[.:)\-\u2013\u2014]?\s+[A-Za-z]", re.I)
 _CHECK_BATCH = 400          # bookmarks per check call
 _MAX_MISMATCH = 0.2         # more bookmarks than this not matching their page: don't trust the outline
+_MAX_CANDIDATES = 1200      # a real book has far fewer chapters; a crafted outline with thousands would buy dozens of AI calls
 
 
 def _looks_scanned(previews: list[str]) -> bool:
@@ -694,7 +695,7 @@ def bookmark_candidates(pdf_path: str, total_pages: int) -> list[list[dict]]:
             if page not in seen:
                 seen.add(page)
                 chs.append({"title": title, "start_page": page})
-        if len(chs) >= 2 and chs not in out:
+        if 2 <= len(chs) <= _MAX_CANDIDATES and chs not in out:
             out.append(chs)
     return out[:3]
 

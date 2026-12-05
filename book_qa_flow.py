@@ -194,12 +194,27 @@ async def handle_index_request(callback: CallbackQuery):
         return
 
     user_id = callback.from_user.id
-    book_id = pending["book_id"]
-    book = library.get_book(user_id, book_id)
+    book_id = pending.get("book_id")
+    book = library.get_book(user_id, book_id) if book_id else None
     if book is None:
         await callback.answer("This book is no longer available.", show_alert=True)
         return
+    # One build per book: every extra tap used to start another full
+    # (paid) embedding run writing the same files.
+    if book_id in _indexing:
+        await callback.answer("This book is already being indexed. Please wait.", show_alert=True)
+        return
+    _indexing.add(book_id)
+    try:
+        await _index_book(callback, user_id, book_id, book)
+    finally:
+        _indexing.discard(book_id)
 
+
+_indexing: set[str] = set()
+
+
+async def _index_book(callback: CallbackQuery, user_id: int, book_id: str, book: dict):
     await callback.answer()
     status_msg = await callback.message.answer("Starting indexing...")
 

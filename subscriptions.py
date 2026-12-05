@@ -819,6 +819,56 @@ def refund(user_id: int, feature: str, units: int = 1) -> None:
         logger.exception("Quota refund failed for user %s (%s x%s)", user_id, feature, units)
 
 
+class TooManyAtOnce(QuotaExceeded):
+    """More AI actions running for this user than MAX_PARALLEL_ACTIONS."""
+
+    def __init__(self):
+        self.feature = "parallel"
+        Exception.__init__(self, "A few of your requests are still running. Wait for them to finish, then try again.")
+
+
+# AI actions a user may have running at once. A plan's credits are checked
+# before an action and charged as it runs, so without a cap someone with a
+# fraction of a credit left could start hundreds at once and run far past
+# their plan.
+MAX_PARALLEL_ACTIONS = 3
+_running: dict[int, int] = {}
+
+
+def begin_action(user_id: int) -> None:
+    """Count one running AI action for the user; pair with end_action(). Raises TooManyAtOnce. The admin isn't limited."""
+    with _usage_lock:
+        if not is_admin(user_id) and _running.get(user_id, 0) >= MAX_PARALLEL_ACTIONS:
+            raise TooManyAtOnce()
+        _running[user_id] = _running.get(user_id, 0) + 1
+
+
+def end_action(user_id: int) -> None:
+    with _usage_lock:
+        left = _running.get(user_id, 0) - 1
+        if left > 0:
+            _running[user_id] = left
+        else:
+            _running.pop(user_id, None)
+
+
+def check(user_id: int, feature: str, units: int = 1) -> None:
+    """Raise what consume() would raise, without counting anything."""
+    with _usage_lock:
+        consume(user_id, feature, units)
+        refund(user_id, feature, units)
+
+
+def require_credits(user_id: int) -> None:
+    """Raise CreditsExhausted when a paid plan has no credits left (guests and the admin pass)."""
+    with _usage_lock:
+        tier, owner = _plan(user_id)
+        if owner is not None:
+            status = _status_for(tier, owner)
+            if status["remaining"] <= 0:
+                raise CreditsExhausted(tier, status["resets_at"])
+
+
 class metered:
     """
     `with subscriptions.metered(uid, "questions"): ...` -- consumes on
@@ -830,10 +880,16 @@ class metered:
         self.user_id, self.feature, self.units = user_id, feature, units
 
     def __enter__(self):
-        consume(self.user_id, self.feature, self.units)
+        begin_action(self.user_id)
+        try:
+            consume(self.user_id, self.feature, self.units)
+        except BaseException:
+            end_action(self.user_id)
+            raise
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        end_action(self.user_id)
         if exc_type is not None:
             refund(self.user_id, self.feature, self.units)
         return False

@@ -661,7 +661,7 @@ async def _dose_lookup_and_show(answer_fn, drug_name: str, user_id: int | None) 
         return
     except Exception as e:
         logger.exception("Drug lookup failed")
-        await status_msg.edit_text(f"Lookup failed: {e}")
+        await status_msg.edit_text("The lookup failed. Please try again in a moment.")
         return
 
     await _show_dose_menu(status_msg.edit_text, sections, drug_name, user_id)
@@ -959,6 +959,9 @@ async def cmd_glossary(message: Message):
         # English-only. It can only pick from the real term list, and the
         # definition shown is still the curated one.
         matches = glossary.search_glossary(term, limit=8)
+        if len(term) > 80:
+            await message.answer(str(e))
+            return
         if matches:
             await message.answer(str(e) + f"\n\nDid you mean: {', '.join(matches)}?")
             return
@@ -1011,7 +1014,7 @@ async def cmd_pregnancy(message: Message):
         return
     except Exception as e:
         logger.exception("Drug lookup failed (pregnancy shortcut)")
-        await status_msg.edit_text(f"Lookup failed: {e}")
+        await status_msg.edit_text("The lookup failed. Please try again in a moment.")
         return
 
     await status_msg.edit_text(f"Found {sections.get('_name', drug_name)}.")
