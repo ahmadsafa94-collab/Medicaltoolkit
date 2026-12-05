@@ -89,6 +89,17 @@ DRUG_QA_MODEL = os.environ.get("DRUG_QA_MODEL", "claude-haiku-5-5")
 # 1/17 of the cost. The Railway variable CASE_FEEDBACK_MODEL overrides it.
 CASE_FEEDBACK_MODEL = os.environ.get("CASE_FEEDBACK_MODEL", "claude-haiku-5-5")
 
+# Features the model trial (/modeltrial, Dec 2026) found Haiku 5.5 equal to the
+# main model on, at about 1/20 of the cost. Each has a Railway variable to put
+# it back. Stayed on CLAUDE_MODEL because Haiku was worse: chapter detection
+# (skipped whole runs of chapters), patient-case writing (half failed),
+# mnemonics (letters that didn't map), flashcards (one failed reply),
+# interaction checks and dose review (severity errors).
+ASK_MODEL = os.environ.get("ASK_MODEL", "claude-haiku-5-5")            # Ask your books (one or several)
+EXPLAIN_MODEL = os.environ.get("EXPLAIN_MODEL", "claude-haiku-5-5")    # reader: explain a passage
+SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-5-5")    # chapter and page-range summaries
+QUIZ_MODEL = os.environ.get("QUIZ_MODEL", "claude-haiku-5-5")          # multiple-choice quizzes
+
 # Embedding model for "Ask my book" semantic search. voyage-context-4
 # embeds each passage together with the text around it (pdf_qa sends a book
 # in sections), so a passage like "the usual dose is 300 mg twice daily"
