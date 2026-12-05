@@ -107,7 +107,7 @@ async def handle_drug_name(message: Message, state: FSMContext):
         return
     except Exception as e:
         logger.exception("Drug lookup failed (Ask AI about drugs flow)")
-        await status.edit_text(f"Lookup failed: {e}\n\nTry another name.", reply_markup=cancel_kb())
+        await status.edit_text("The lookup failed. Please try again in a moment, or try another name.", reply_markup=cancel_kb())
         return
 
     await _begin_questions(status.edit_text, state, sections, drug_name)
@@ -157,7 +157,7 @@ async def handle_section(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     which = callback.data.split(":", 2)[2]
     secs = ref["sections"]
-    picked = secs if which == "all" else ([secs[int(which)]] if which.isdigit() and int(which) < len(secs) else [])
+    picked = secs if which == "all" else ([secs[int(which)]] if which.isascii() and which.isdigit() and int(which) < len(secs) else [])
     if not picked:
         return
     text = "\n\n".join(f"{ref['name']} -- {title}\n\n{body}" if len(picked) == 1 else f"■ {title}\n{body}"
@@ -321,7 +321,7 @@ async def handle_question(message: Message, state: FSMContext):
 
     # Stay in the same state so follow-up questions about the same drug
     # don't require re-picking/re-fetching it every time.
-    history = history + [{"question": question, "answer": answer}]
+    history = (history + [{"question": question, "answer": answer}])[-drug_qa.MAX_HISTORY_TURNS:]
     await state.update_data(drug_name=drug_name, sections=sections, history=history)
 
 

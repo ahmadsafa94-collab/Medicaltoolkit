@@ -204,6 +204,19 @@ def _prune(data: dict) -> None:
             data.pop(rid, None)
 
 
+MAX_KEPT_REFUSALS_PER_USER = 3
+
+
+def reopen(rid: str) -> None:
+    """Put an approved appeal back to 'appealed' (adding the book failed), so the admin can decide again."""
+    with _lock:
+        data = _load()
+        r = data.get(rid)
+        if r is not None and r.get("status") == "approved":
+            r["status"] = "appealed"
+            _save(data)
+
+
 def set_aside(user_id: int, src_path: str, *, source: str, filename: str, title: str,
               verdict: dict, series=None, volume=None) -> dict:
     """Move a refused upload out of the way (kept for an appeal). Returns its record. Blocking."""
@@ -221,6 +234,14 @@ def set_aside(user_id: int, src_path: str, *, source: str, filename: str, title:
     with _lock:
         data = _load()
         _prune(data)
+        # At most a few un-appealed refusals kept per user: someone looping
+        # non-medical uploads shouldn't fill the storage.
+        mine = sorted((r for r in data.values() if r.get("user_id") == int(user_id) and r.get("status") == "refused"),
+                      key=lambda r: r.get("created", 0))
+        for old in mine[:max(0, len(mine) - (MAX_KEPT_REFUSALS_PER_USER - 1))]:
+            if old.get("path"):
+                _drop_file(old["path"])
+            data.pop(old["id"], None)
         data[rid] = record
         _save(data)
     # The lasting copy goes to the bucket, and the volume doesn't keep it.

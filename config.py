@@ -231,6 +231,13 @@ ADMIN_USER_IDS = {
 # falls back to the same live-forward-to-every-admin prompt Report a
 # problem uses (customer_flow.py's _prompt_support), since there's no
 # username to link to.
+# Accounts (usernames) whose WEBSITE logins act as the admin. Empty: the
+# admin panel works only inside Telegram. Without this an account the admin
+# once signed into in Telegram (say, to test a customer's login) would give
+# anyone with that account's password the admin's identity on the website.
+ADMIN_WEB_USERNAMES = {
+    x.strip().lower() for x in os.environ.get("ADMIN_WEB_USERNAMES", "").split(",") if x.strip()
+}
 SUPPORT_ADMIN_USERNAME = os.environ.get("SUPPORT_ADMIN_USERNAME", "").lstrip("@").strip()
 
 # Free-tier DAILY caps on the AI-heavy features -- see subscriptions.py.

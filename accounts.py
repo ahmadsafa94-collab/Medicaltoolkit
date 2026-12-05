@@ -37,7 +37,7 @@ import threading
 import time
 from collections import Counter, defaultdict
 
-from config import ADMIN_USER_IDS, DEFAULT_TIER, STORAGE_DIR, TIERS
+from config import ADMIN_USER_IDS, ADMIN_WEB_USERNAMES, DEFAULT_TIER, STORAGE_DIR, TIERS
 
 _DIR = os.path.join(STORAGE_DIR, "_admin")
 _PATH = os.path.join(_DIR, "accounts.json")
@@ -91,6 +91,27 @@ def _hash(password: str, salt: bytes | None = None) -> str:
     salt = salt or secrets.token_bytes(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
     return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+_DUMMY_HASH = None
+
+
+def _check_account(password: str, acct: dict | None) -> bool:
+    """_check for a possibly missing account: a missing one costs the same time, so timing doesn't reveal usernames."""
+    global _DUMMY_HASH
+    if acct is None:
+        if _DUMMY_HASH is None:
+            _DUMMY_HASH = _hash(secrets.token_hex(8))
+        _check(password, _DUMMY_HASH)
+        return False
+    return _check(password, acct.get("password", ""))
+
+
+def _trim_fails(table: dict, now: float) -> None:
+    """Drop stale entries once the table is big: keys are chosen by whoever is guessing."""
+    if len(table) > 5000:
+        for k in [k for k, v in table.items() if not _recent(v, now)]:
+            table.pop(k, None)
 
 
 def _check(password: str, stored: str) -> bool:
@@ -164,7 +185,7 @@ def login(telegram_id: int, username, password) -> str:
     with _lock:
         data = _load()
         acct = data.get(name)
-        if acct is None or not _check(str(password or ""), acct.get("password", "")):
+        if not _check_account(str(password or ""), acct):
             tg_fails.append(now)
             user_fails.append(now)
             if acct is not None:
@@ -485,8 +506,11 @@ def _account_uid(name: str) -> int:
         acct = data.get(name)
         if acct is None:
             raise AccountError("No such account.")
-        if acct.get("telegram_id"):
-            return int(acct["telegram_id"])
+        # A website login never becomes the admin just because the admin's
+        # Telegram account once signed into this account (config.ADMIN_WEB_USERNAMES).
+        tg = acct.get("telegram_id")
+        if tg and (int(tg) not in ADMIN_USER_IDS or name in ADMIN_WEB_USERNAMES):
+            return int(tg)
         if not acct.get("web_id"):
             used = {int(a["web_id"]) for a in data.values() if a.get("web_id")}
             n = WEB_ID_BASE + 1
@@ -551,6 +575,8 @@ def _enforce_devices(username, keep: str | None = None) -> None:
 def web_login(username, password, client: str, device: str = "") -> tuple[str, str]:
     """Check the password; returns (session token, username). `client`: the caller's IP, for the attempt limit."""
     now = time.time()
+    _trim_fails(_fails_client, now)
+    _trim_fails(_fails_user, now)
     client_fails = _fails_client[client] = _recent(_fails_client[client], now)
     if len(client_fails) >= _MAX_FAILS_PER_CLIENT:
         raise AccountError("Too many wrong attempts. Try again in 15 minutes.")
@@ -564,7 +590,7 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
         raise AccountError("Too many wrong attempts on this account. Try again in 15 minutes.")
     with _lock:
         acct = _load().get(name)
-        if acct is None or not _check(str(password or ""), acct.get("password", "")):
+        if not _check_account(str(password or ""), acct):
             client_fails.append(now)
             user_fails.append(now)
             if acct is not None:

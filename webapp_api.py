@@ -281,8 +281,14 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
     refused request must not cost anything.
     """
     try:
+        subscriptions.begin_action(user_id)
+    except subscriptions.QuotaExceeded as e:
+        coro.close()
+        raise ApiError(status_code=429, detail=str(e))
+    try:
         subscriptions.consume(user_id, feature, units)
     except subscriptions.QuotaExceeded as e:
+        subscriptions.end_action(user_id)
         coro.close()
         raise ApiError(status_code=402, detail=str(e))
 
@@ -292,6 +298,8 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
         except BaseException:
             subscriptions.refund(user_id, feature, units)
             raise
+        finally:
+            subscriptions.end_action(user_id)
 
     wrapper = refunding()
     try:
@@ -299,10 +307,12 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
     except ApiError:
         coro.close()
         subscriptions.refund(user_id, feature, units)
+        subscriptions.end_action(user_id)
         raise
     if not started:
         coro.close()
         subscriptions.refund(user_id, feature, units)
+        subscriptions.end_action(user_id)
     return started
 
 
@@ -1367,6 +1377,10 @@ async def _case_call(user_id: int, case_id: str, fn, *args):
     key = (user_id, case_id)
     if key in _case_busy:
         raise ApiError(status_code=409, detail="Still answering your last message.")
+    try:
+        subscriptions.require_credits(user_id)  # a case already started still stops when the credits run out
+    except subscriptions.QuotaExceeded as e:
+        raise ApiError(status_code=402, detail=str(e))
     _case_busy.add(key)
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn, user_id, *args), timeout=CASE_AI_TIMEOUT_SECONDS)
@@ -1473,6 +1487,8 @@ async def save_quiz_attempt_endpoint(request: Request):
 
     if not isinstance(questions, list) or not questions:
         raise ApiError(status_code=400, detail="No questions to record.")
+    if len(questions) > quiz_ai.MAX_QUESTIONS:
+        raise ApiError(status_code=400, detail="Too many questions.")
     if not isinstance(answers, list) or len(answers) != len(questions):
         raise ApiError(status_code=400, detail="answers must be a list the same length as questions.")
     if not isinstance(chapter_titles, list):
@@ -1498,10 +1514,10 @@ async def save_quiz_attempt_endpoint(request: Request):
             correct_count += 1
         validated_questions.append(
             {
-                "question": str(q["question"]),
-                "options": [str(o) for o in options],
+                "question": str(q["question"])[:2000],
+                "options": [str(o)[:600] for o in options],
                 "correct_index": ci,
-                "explanation": str(q.get("explanation", "")),
+                "explanation": str(q.get("explanation", ""))[:3000],
             }
         )
 
@@ -1510,7 +1526,7 @@ async def save_quiz_attempt_endpoint(request: Request):
         "attempt_id": uuid.uuid4().hex[:12],
         "created_at": time.time(),
         "difficulty": difficulty,
-        "chapter_titles": [str(t) for t in chapter_titles][:50],
+        "chapter_titles": [str(t)[:200] for t in chapter_titles][:50],
         "questions": validated_questions,
         "answers": [a if (isinstance(a, int) and not isinstance(a, bool) and 0 <= a < 4) else None for a in answers],
         "correct_count": correct_count,
@@ -1740,7 +1756,7 @@ async def export_flashcards_endpoint(request: Request):
     finally:
         _safe_remove(output_path)
 
-    filename = f"{book['title'][:50].strip() or 'deck'}.apkg"
+    filename = (re.sub(r"[^\w.\- ]", "_", book["title"][:50]).strip(". ") or "deck") + ".apkg"
     return await _deliver_file(request, user, apkg_bytes, filename, f"🗂 Anki deck -- {book['title']}")
 
 
@@ -2659,6 +2675,12 @@ async def drug_ask(request: Request):
 
     web_passages, skipped = [], []
     if webs:
+        # Before any paid work: searching the websites costs an AI call and
+        # browser time, and used to run even for someone out of questions.
+        try:
+            subscriptions.check(user["id"], "questions")
+        except subscriptions.QuotaExceeded as e:
+            raise ApiError(status_code=402, detail=str(e))
         terms = await web_sources.search_terms(f"{resolved}: {question}")
         if resolved.lower() not in terms.lower():
             terms = f"{resolved} {terms}"[:200]
@@ -3305,7 +3327,12 @@ async def upload_complete_direct(request: Request):
         raise ApiError(status_code=409, detail="This upload is already finished.")
     up["closed"] = True
     try:
-        await asyncio.to_thread(book_store.complete_direct_upload, direct["key"], direct["mpu"], parts, up["path"])
+        await asyncio.to_thread(book_store.complete_direct_upload, direct["key"], direct["mpu"], parts, up["path"], up["size"])
+    except book_store.UploadSizeMismatch:
+        logger.warning("Direct upload %s refused: size differs from what was declared", upload_id)
+        _uploads.pop(upload_id, None)
+        _safe_remove(_upload_meta_path(upload_id))
+        raise ApiError(status_code=400, detail="The file arrived incomplete. Please upload it again.")
     except Exception:
         logger.exception("Completing direct upload %s failed", upload_id)
         up["closed"] = False
@@ -3995,8 +4022,13 @@ async def me_endpoint(request: Request):
 
 
 def _client_ip(request: Request) -> str:
+    # The address the hosting proxy saw. The left of X-Forwarded-For is
+    # whatever the caller typed, so a guesser could give every attempt a new
+    # "address" and never hit the limit: take the proxy's own header, else
+    # the last (proxy-added) hop.
+    real = request.headers.get("x-real-ip", "").strip()
     fwd = request.headers.get("x-forwarded-for", "")
-    return (fwd.split(",")[0].strip() if fwd else "") or (request.client.host if request.client else "?")
+    return real or (fwd.split(",")[-1].strip() if fwd else "") or (request.client.host if request.client else "?")
 
 
 async def web_login_endpoint(request: Request):
@@ -4215,7 +4247,6 @@ async def admin_account_log(request: Request):
 
 routes = [
     Route("/api/books", list_books, methods=["GET"]),
-    Route("/api/upload", upload_book, methods=["POST"]),
     Route("/api/version", app_version, methods=["GET"]),
     Route("/api/uploads", upload_start, methods=["POST"]),
     Route("/api/uploads/{upload_id}/chunk", upload_chunk, methods=["PUT"]),
@@ -4279,7 +4310,7 @@ routes = [
     Route("/api/patients/{patient_id}", patient_delete, methods=["DELETE"]),
     Route("/api/patients/{patient_id}/review", patient_review, methods=["POST"]),
     Route("/api/patients/{patient_id}/dismiss", patient_dismiss, methods=["POST"]),
-    Route("/api/patients/{patient_id}/export", patient_export, methods=["POST"]),
+    Route("/api/patients/{patient_id}/export", _plan_only(patient_export, "export"), methods=["POST"]),
     Route("/api/drugs/interactions", drug_interactions, methods=["POST"]),
     Route("/api/drugs/ask", drug_ask, methods=["POST"]),
     Route("/api/drugs/websites", drug_websites, methods=["GET"]),
@@ -4496,7 +4527,11 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         path = request.url.path
+        if path.startswith("/api/") and "cache-control" not in response.headers:
+            # Patients, cases and logs must never be kept by a browser or proxy.
+            response.headers["Cache-Control"] = "no-store"
         if path.startswith(_IMMUTABLE_PREFIXES):
             # The PDF engine (1.4 MB), fonts and icons never change under the
             # same name, so the phone keeps them: with no-store they were
@@ -4528,6 +4563,10 @@ _WEBAPP_CSP = "; ".join([
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
+    # Only this site and Telegram's web clients may show the app in a frame
+    # (Telegram's phone and desktop apps don't use one): another site can't
+    # frame the login form and trick taps onto it.
+    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
 ])
 
 
@@ -4540,7 +4579,7 @@ class WwwRedirectMiddleware:
     async def __call__(self, scope, receive, send):
         if scope["type"] == "http":
             host = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1").split(":")[0].lower()
-            if host.startswith("www."):
+            if host.startswith("www.") and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
                 path = scope.get("raw_path") or scope.get("path", "/").encode()
                 query = scope.get("query_string") or b""
                 location = f"https://{host[4:]}{path.decode('latin-1')}" + (f"?{query.decode('latin-1')}" if query else "")

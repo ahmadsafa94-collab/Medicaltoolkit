@@ -112,7 +112,8 @@ async function apiExport(path, opts = {}) {
   const blob = new Blob([await res.arrayBuffer()], { type: "application/octet-stream" });
   const cd = res.headers.get("Content-Disposition") || "";
   const m = cd.match(/filename\*=UTF-8''([^;]+)/) || cd.match(/filename="([^"]+)"/);
-  const name = m ? decodeURIComponent(m[1]) : "export.pdf";
+  let name = "export.pdf";
+  try { if (m) name = decodeURIComponent(m[1]); } catch (_) { /* odd header: keep the default name */ }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
