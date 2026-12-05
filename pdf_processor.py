@@ -778,9 +778,69 @@ def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list
     for i, ch in enumerate(candidates):
         if i in drop or i in mismatch:
             continue
-        page = ch["start_page"] + (1 if i in nxt and ch["start_page"] < len(previews) else 0)
+        page = ch["start_page"]
+        if i in nxt and page < len(previews) and _heading_moved(ch["title"], previews[page - 1], previews[page]):
+            page += 1
         if page not in seen:
             seen.add(page)
             chapters.append({"title": ch["title"], "start_page": page})
     chapters.sort(key=lambda c: c["start_page"])
-    return chapters if len(chapters) >= 2 else None
+    if len(chapters) < 2:
+        return None
+    problem = _numbering_problem(chapters)
+    if problem:
+        logger.info("Bookmarks of %s rejected: %s", os.path.basename(pdf_path), problem)
+        return None
+    return chapters
+
+
+def _title_words(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in ("chapter", "with", "from", "that", "this")]
+
+
+def _heading_moved(title: str, page_text: str, next_text: str) -> bool:
+    """
+    Confirms the check model's "heading is on the next page": the title's words
+    are at the top of the next page and not on the bookmarked one. A shift the
+    text doesn't back up is not made, since the bookmark itself is usually exact.
+    """
+    words = _title_words(title)[:4]
+    if not words:
+        return False
+    here = sum(w in page_text[:400].lower() for w in words)
+    there = sum(w in next_text[:400].lower() for w in words)
+    return there > here and there >= max(1, (len(words) + 1) // 2)
+
+
+_CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=\S)", re.I)
+
+
+def _numbering_problem(chapters: list[dict]) -> str | None:
+    """
+    Why a bookmark chapter list can't be trusted, judged by the chapter
+    numbers in its titles, or None. Catches outlines that skip chapters
+    (only some chapters bookmarked), mix part numbers in with chapter numbers,
+    or repeat chapters (end-of-book answer sections bookmarked as chapters).
+    Lists with few numbered titles are not judged.
+    """
+    nums = []
+    for ch in chapters:
+        m = _CHAPTER_NO_RE.match(ch["title"])
+        if m:
+            nums.append(int(m.group(1)))
+    if len(nums) < 3 or len(nums) < 0.6 * len(chapters):
+        return None
+    # One typo in a big book's outline (Goldman has "733" for 102) is forgiven; a mix-up is not.
+    disorder = sum(1 for a, b in zip(nums, nums[1:]) if b <= a)
+    if disorder > len(nums) // 50:
+        return "chapter numbers out of order or repeated"
+    present = set(nums)
+    missing = sum(1 for n in range(nums[0], nums[-1] + 1) if n not in present)
+    # Starting at chapter 3 means 1 and 2 were missed; starting at 40 is a later volume.
+    if 2 < nums[0] <= 10:
+        missing += nums[0] - 1
+    # A chapter whose bookmark has no number still fills a gap.
+    missing -= len(chapters) - len(nums)
+    if missing > len(nums) // 20:
+        return f"{missing} chapter numbers missing"
+    return None

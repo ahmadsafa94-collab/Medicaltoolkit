@@ -1713,6 +1713,27 @@ async def _daily_flashcard_reminder_loop():
         await asyncio.sleep(_REMINDER_CHECK_INTERVAL_SECONDS)
 
 
+async def _return_free_memory_loop():
+    """
+    Hands memory freed after a big job (reading a 4,000-page book can take
+    10 GB) back to the system. Without this the C allocator keeps it, and
+    Railway bills the process at its peak size until the next restart.
+    """
+    import ctypes
+    import gc
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+    except OSError:
+        return
+    while True:
+        await asyncio.sleep(120)
+        try:
+            gc.collect()
+            await asyncio.to_thread(libc.malloc_trim, 0)
+        except Exception:
+            return
+
+
 async def main():
     """
     Runs the chat bot's polling loop and the Book Shelf mini app's web
@@ -1775,6 +1796,7 @@ async def main():
             logger.exception("Plan cost report failed")
 
     asyncio.create_task(_log_plan_costs())
+    asyncio.create_task(_return_free_memory_loop())
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
     book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies
