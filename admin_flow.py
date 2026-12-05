@@ -835,3 +835,77 @@ async def cmd_model_trial(message: Message):
             _model_trial_running = False
 
     asyncio.create_task(go())
+
+
+
+_bookmark_test_running = False
+
+
+def _chapter_lines(chapters: list[dict]) -> str:
+    return "\n".join(f"p{c['start_page']} {c['title']}" for c in chapters)
+
+
+@router.message(Command("bookmarktest"))
+async def cmd_bookmark_test(message: Message):
+    """
+    /bookmarktest -- for each specialty-library book: does it have chapter
+    bookmarks, what the Haiku-checked list gives, and how it compares with the
+    chapters the book has now. Saves nothing.
+    """
+    global _bookmark_test_running
+    if not await _require_admin_message(message):
+        return
+    if _bookmark_test_running:
+        await message.answer("A bookmark test is already running.")
+        return
+    import shared_library
+    import book_store
+    import pdf_processor
+    from aiogram.types import BufferedInputFile
+
+    books = [(bid, b) for bid, b in shared_library.list_books().items() if b.get("pdf_path")][:25]
+    _bookmark_test_running = True
+    await message.answer(f"Checking bookmarks in {len(books)} specialty books. This takes a few minutes; "
+                         "nothing is saved.")
+
+    def one(book):
+        pdf = book_store.ensure_local(book["pdf_path"])
+        previews = pdf_processor.extract_page_previews(pdf)
+        options = pdf_processor.bookmark_candidates(pdf, len(previews))
+        got = pdf_processor.chapters_from_bookmarks(pdf, previews) if options else None
+        return previews, options, got
+
+    async def go():
+        global _bookmark_test_running
+        import html as _html
+        rows, lines = [], []
+        try:
+            for bid, b in books:
+                now = b.get("chapters") or []
+                try:
+                    previews, options, got = await asyncio.to_thread(one, b)
+                except Exception as e:
+                    lines.append(f"• {b['title'][:60]}: error {type(e).__name__}")
+                    continue
+                if not options:
+                    verdict = "no usable bookmarks -> Sonnet"
+                elif not got:
+                    verdict = f"bookmarks ({len(options[0])}) rejected by the check -> Sonnet"
+                else:
+                    same = len({c['start_page'] for c in got} & {c['start_page'] for c in now})
+                    verdict = f"{len(got)} chapters from bookmarks; now {len(now)}; same start page: {same}"
+                lines.append(f"• {b['title'][:60]} ({len(previews)} pages): {verdict}")
+                cols = "".join(f"<td><pre>{_html.escape(_chapter_lines(lst))}</pre></td>" for lst in (now, got or []))
+                rows.append(f"<tr><td>{_html.escape(b['title'])}<br><small>{_html.escape(verdict)}</small></td>{cols}</tr>")
+            report = ("<!doctype html><meta charset=utf-8><title>Bookmark test</title><style>body{font:13px system-ui}"
+                      "td{border:1px solid #ccc;vertical-align:top;padding:6px}pre{white-space:pre-wrap;margin:0}</style>"
+                      "<table><tr><th>Book</th><th>Chapters now</th><th>From bookmarks</th></tr>" + "".join(rows) + "</table>")
+            await message.answer_document(BufferedInputFile(report.encode("utf-8"), filename="bookmark_test.html"),
+                                          caption="\n".join(lines)[:1000])
+        except Exception:
+            logger.exception("Bookmark test failed")
+            await message.answer("The bookmark test failed; see the server logs.")
+        finally:
+            _bookmark_test_running = False
+
+    asyncio.create_task(go())

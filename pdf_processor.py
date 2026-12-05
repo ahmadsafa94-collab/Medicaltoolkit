@@ -33,6 +33,7 @@ from config import (
     ANTHROPIC_API_KEY,
     ANTHROPIC_CLIENT_TIMEOUT_SECONDS,
     ANTHROPIC_WORKSPACE_ID,
+    CHAPTER_CHECK_MODEL,
     CLAUDE_MODEL,
     MAX_BOOK_PAGES,
     MAX_PAGES_PER_PASS,
@@ -603,7 +604,182 @@ def detect_chapters_cached(pdf_path: str, progress_cb=None) -> list[dict]:
             return cached
     except Exception:
         logger.exception("Chapter cache lookup failed (detecting normally)")
-    chapters = detect_chapters(extract_page_previews(pdf_path, progress_cb=progress_cb))
+    previews = extract_page_previews(pdf_path, progress_cb=progress_cb)
+    chapters = None
+    if len(previews) <= MAX_BOOK_PAGES and not _looks_scanned(previews):
+        try:
+            chapters = chapters_from_bookmarks(pdf_path, previews)
+        except Exception:
+            logger.exception("Bookmark chapters failed for %s (detecting with the AI)", os.path.basename(pdf_path))
+            chapters = None
+    if chapters:
+        logger.info("Chapters from bookmarks for %s: %d", os.path.basename(pdf_path), len(chapters))
+    else:
+        chapters = detect_chapters(previews)
     if digest:
         content_cache.put_chapters(digest, chapters)
     return chapters
+
+
+
+# ---------------------------------------------------------------------
+# Chapters from the PDF's own bookmarks
+# ---------------------------------------------------------------------
+# Most published textbooks carry an outline (bookmarks) naming every chapter
+# and the page it starts on. Reading it costs nothing; a small model then
+# checks each bookmark against the top of its page, drops front matter and
+# part headings, and catches outlines that point at the wrong pages. Only a
+# book without usable bookmarks pays for full AI detection.
+
+_CHAPTERISH_RE = re.compile(r"^\s*(chapter|chap\.?|ch\.)\s*[\dIVXLC]+\b|^\s*\d{1,3}\s*[.:)\-\u2013\u2014]?\s+[A-Za-z]", re.I)
+_CHECK_BATCH = 400          # bookmarks per check call
+_MAX_MISMATCH = 0.2         # more bookmarks than this not matching their page: don't trust the outline
+
+
+def _looks_scanned(previews: list[str]) -> bool:
+    with_text = sum(1 for p in previews if len(p) >= _MIN_TEXT_CHARS_PER_PAGE)
+    return bool(previews) and with_text < max(1, len(previews) * _MIN_TEXT_PAGE_FRACTION)
+
+
+def _outline_entries(pdf_path: str) -> list[tuple[int, str, int]]:
+    """Every bookmark as (depth, title, 1-based page). [] when the PDF has none or they can't be read."""
+    reader = PdfReader(book_store.ensure_local(pdf_path))
+    if reader.is_encrypted:
+        reader.decrypt("")
+    out = []
+
+    def walk(items, depth):
+        for item in items:
+            if isinstance(item, list):
+                walk(item, depth + 1)
+                continue
+            try:
+                page = reader.get_destination_page_number(item)
+            except Exception:
+                continue
+            title = re.sub(r"\s+", " ", str(getattr(item, "title", "") or "")).strip()
+            if title and page is not None and page >= 0:
+                out.append((depth, title[:200], page + 1))
+
+    try:
+        walk(reader.outline or [], 0)
+    except Exception:
+        logger.info("Unreadable outline in %s", os.path.basename(pdf_path))
+        return []
+    return out
+
+
+def bookmark_candidates(pdf_path: str, total_pages: int) -> list[list[dict]]:
+    """
+    Sets of bookmarks that may be the book's chapters, most likely first, each
+    in page order. Chapters are often nested under parts or sections,
+    sometimes at different depths in one book, so entries titled like a
+    chapter ("Chapter 12 ...", "12. ...") are taken from every depth; then the
+    top level, then the next one down (for an outline whose top level is
+    only part headings).
+    """
+    entries = [e for e in _outline_entries(pdf_path) if 1 <= e[2] <= total_pages]
+    options = []
+    chapterish = [e for e in entries if _CHAPTERISH_RE.match(e[1])]
+    if len(chapterish) >= 3:
+        options.append(chapterish)
+    for depth in (0, 1, 2):
+        level = [e for e in entries if e[0] == depth]
+        if len(level) >= 3:
+            options.append(level)
+    out = []
+    for picked in options:
+        seen, chs = set(), []
+        for _, title, page in sorted(picked, key=lambda e: e[2]):
+            if page not in seen:
+                seen.add(page)
+                chs.append({"title": title, "start_page": page})
+        if len(chs) >= 2 and chs not in out:
+            out.append(chs)
+    return out[:3]
+
+
+def _check_batch(batch: list[dict], offset: int, previews: list[str]) -> dict | None:
+    """One CHAPTER_CHECK_MODEL call over bookmarks offset.. -> {"drop", "next_page", "mismatch"} or None."""
+    lines = []
+    for i, ch in enumerate(batch):
+        p = ch["start_page"]
+        nxt = previews[p][:120] if p < len(previews) else ""
+        lines.append(f"[{offset + i}] BOOKMARK: {ch['title']}\n  PAGE {p}: {previews[p - 1][:300]}\n  NEXT PAGE: {nxt}")
+    system = (
+        "You check a medical textbook PDF's bookmarks before they are used as its chapter list. Each entry "
+        "gives a bookmark title, the start of the page it points to, and the start of the following page.\n"
+        "Return ONLY a JSON object, no markdown: "
+        '{"drop": [...], "next_page": [...], "mismatch": [...]} with entry numbers:\n'
+        "- drop: entries that are not chapters: cover, title page, copyright, contents, preface, foreword, "
+        "acknowledgements, contributors, abbreviations, index, appendix lists, answer keys, and part/section/"
+        "unit headings that only group chapters, and sub-sections inside a chapter (e.g. Introduction, Summary, "
+        "References, Case study, '1.2 ...'). Keep real chapters, numbered or not.\n"
+        "- next_page: entries whose heading is not on their page but at the top of the NEXT page.\n"
+        "- mismatch: entries whose heading appears on neither page (the bookmark points somewhere else).\n"
+        "Leave an entry out of all three lists when it is a chapter starting on its page. Page text may be "
+        "empty or garbled for some pages: then judge by the title alone and do not call it a mismatch."
+    )
+    response = client.messages.create(
+        model=pick(CHAPTER_CHECK_MODEL),
+        max_tokens=4000,
+        thinking={"type": "disabled"},
+        system=system,
+        messages=[{"role": "user", "content": "\n".join(lines)}],
+    )
+    try:
+        cost_ledger.record_claude_response("chapter_bookmarks", response)
+    except Exception:
+        pass
+    if response.stop_reason in ("refusal", "max_tokens"):
+        return None
+    raw = "".join(b.text for b in response.content if b.type == "text").strip()
+    raw = re.sub(r"^```json|```$", "", raw, flags=re.MULTILINE).strip()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    clean = lambda key: {i for i in data.get(key) or [] if isinstance(i, int) and not isinstance(i, bool)}
+    return {"drop": clean("drop"), "next_page": clean("next_page"), "mismatch": clean("mismatch")}
+
+
+def chapters_from_bookmarks(pdf_path: str, previews: list[str]) -> list[dict] | None:
+    """
+    The chapter list from the PDF's bookmarks, checked against its pages, or
+    None when there are no usable bookmarks or they don't match the pages
+    (the caller then runs full detection).
+    """
+    for candidates in bookmark_candidates(pdf_path, len(previews)):
+        chapters = _checked(pdf_path, candidates, previews)
+        # Mostly dropped (e.g. the top level was only part headings): try the next set.
+        if chapters and len(chapters) >= max(3, len(candidates) // 3):
+            return chapters
+    return None
+
+
+def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list[dict] | None:
+    drop, nxt, mismatch = set(), set(), set()
+    for off in range(0, len(candidates), _CHECK_BATCH):
+        result = _check_batch(candidates[off:off + _CHECK_BATCH], off, previews)
+        if result is None:
+            logger.info("Bookmark check gave no usable answer for %s", os.path.basename(pdf_path))
+            return None
+        drop |= result["drop"]
+        nxt |= result["next_page"]
+        mismatch |= result["mismatch"]
+    if len(mismatch - drop) > _MAX_MISMATCH * len(candidates):
+        logger.info("Bookmarks of %s don't match their pages (%d of %d); detecting with the AI",
+                    os.path.basename(pdf_path), len(mismatch - drop), len(candidates))
+        return None
+    seen, chapters = set(), []
+    for i, ch in enumerate(candidates):
+        if i in drop or i in mismatch:
+            continue
+        page = ch["start_page"] + (1 if i in nxt and ch["start_page"] < len(previews) else 0)
+        if page not in seen:
+            seen.add(page)
+            chapters.append({"title": ch["title"], "start_page": page})
+    chapters.sort(key=lambda c: c["start_page"])
+    return chapters if len(chapters) >= 2 else None

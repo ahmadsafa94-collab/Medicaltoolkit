@@ -99,6 +99,10 @@ ASK_MODEL = os.environ.get("ASK_MODEL", "claude-haiku-5-5")            # Ask you
 EXPLAIN_MODEL = os.environ.get("EXPLAIN_MODEL", "claude-haiku-5-5")    # reader: explain a passage
 SUMMARY_MODEL = os.environ.get("SUMMARY_MODEL", "claude-haiku-5-5")    # chapter and page-range summaries
 QUIZ_MODEL = os.environ.get("QUIZ_MODEL", "claude-haiku-5-5")          # multiple-choice quizzes
+# Checks a PDF's own chapter bookmarks against its pages (front matter, part
+# headings, bookmarks that point at the wrong page). Books without usable
+# bookmarks still go to CLAUDE_MODEL for full chapter detection.
+CHAPTER_CHECK_MODEL = os.environ.get("CHAPTER_CHECK_MODEL", "claude-haiku-5-5")
 
 # Embedding model for "Ask my book" semantic search. voyage-context-4
 # embeds each passage together with the text around it (pdf_qa sends a book
