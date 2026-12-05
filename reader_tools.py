@@ -23,7 +23,7 @@ import time
 import uuid
 
 import cost_ledger
-from config import CLAUDE_MODEL, STORAGE_DIR
+from config import EXPLAIN_MODEL, STORAGE_DIR
 from model_choice import pick
 
 logger = logging.getLogger(__name__)
@@ -242,9 +242,9 @@ def explain(book_title: str, page: int | None, passage: str, context: str, langu
         + (f"SURROUNDING PAGE TEXT (for context):\n{context}\n" if context else "")
     )
     response = client.messages.create(
-        model=pick(CLAUDE_MODEL),
+        model=pick(EXPLAIN_MODEL),
         thinking={"type": "disabled"},
-        max_tokens=900,
+        max_tokens=1500,
         system=system,
         messages=[{"role": "user", "content": content}],
     )

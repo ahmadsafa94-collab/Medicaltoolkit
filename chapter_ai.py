@@ -22,7 +22,7 @@ import time
 import pdfplumber
 
 import cost_ledger
-from config import CLAUDE_MODEL
+from config import CLAUDE_MODEL, SUMMARY_MODEL
 from model_choice import pick
 from pdf_processor import client, fast_page_texts, heavy_pages, page_text  # the one Anthropic client; heavy-page skipping
 
@@ -142,8 +142,10 @@ def extract_text_for_page_range(
 
 def _call_claude(system_prompt: str, user_content: str, max_tokens: int, feature: str = "chapter_ai") -> str:
     """Synchronous call (the anthropic SDK's default client is sync) -- callers run this via asyncio.to_thread."""
+    # Chapter summaries run on SUMMARY_MODEL (the model trial found Haiku
+    # equal there); the whole-book summary and mnemonics stay on the main model.
     response = client.messages.create(
-        model=pick(CLAUDE_MODEL),
+        model=pick(SUMMARY_MODEL if feature == "chapter_summary" else CLAUDE_MODEL),
         # Sonnet 5 thinks by default when this is omitted, and thinking
         # tokens count against max_tokens -- which is sized for the answer.
         thinking={"type": "disabled"},
@@ -280,7 +282,7 @@ def generate_mnemonics(title: str, text: str, language: str = "English") -> str:
         f"bullets). Respond in {language}."
     )
     try:
-        return _call_claude(system_prompt, f"Chapter title: {title}\n\n{text}", max_tokens=1500, feature="mnemonics")
+        return _call_claude(system_prompt, f"Chapter title: {title}\n\n{text}", max_tokens=2200, feature="mnemonics")
     except Exception as e:
         logger.warning("AI request failed: %s", e)
         raise ChapterAIError("The AI service didn't respond properly. Please try again in a moment.")
