@@ -841,6 +841,8 @@ def _numbering_problem(chapters: list[dict]) -> str | None:
         missing += nums[0] - 1
     # A chapter whose bookmark has no number still fills a gap.
     missing -= len(chapters) - len(nums)
-    if missing > len(nums) // 20:
+    # One gap is forgiven (a chapter whose bookmark the check dropped, e.g. a short
+    # intro); Oxford Handbook, missing 1, 2 and 5, is not.
+    if missing > max(1, len(nums) // 20):
         return f"{missing} chapter numbers missing"
     return None
