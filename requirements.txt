@@ -1,22 +1,26 @@
-aiogram>=3.4.0
-anthropic>=0.34.0
-pypdf>=4.0.0
-pdfplumber>=0.11.0
-pikepdf>=9.0.0  # qpdf: repairs PDFs pdfium refuses
-pypdfium2>=4.0.0  # page rendering for book covers (also a pdfplumber dependency)
-python-dotenv>=1.0.0
-httpx>=0.27.0
-Pillow>=10.0.0
-pillow-heif>=0.16.0
-reportlab>=4.0.0
-arabic-reshaper>=3.0.0  # Persian/Arabic letter joining for PDF export
-python-bidi>=0.5.0      # right-to-left ordering for PDF export
-voyageai>=0.6.0  # contextualized_embed (voyage-context-4) + rerank
-numpy>=1.26.0
-starlette>=0.37.0
-uvicorn[standard]>=0.29.0
-python-multipart>=0.0.9
-genanki>=0.13.1
-playwright>=1.50.0
-cryptography>=42.0.0
-boto3>=1.34.0  # Railway Storage Bucket for book PDFs (book_store.py)
+# Exact versions running in production (Railway build, 2026-12-06).
+# Upgrade on purpose: change a version here, test, then release.
+-c constraints.txt
+
+aiogram==3.34.0
+anthropic==2.17.0
+pypdf==7.2.0
+pdfplumber==0.11.11
+pikepdf==10.18.4  # qpdf: repairs PDFs pdfium refuses
+pypdfium2==5.15.2  # page rendering for book covers (also a pdfplumber dependency)
+python-dotenv==1.2.4
+httpx==0.29.0
+Pillow==13.0.0
+pillow-heif==1.9.0
+reportlab==5.1.3
+arabic-reshaper==3.1.0  # Persian/Arabic letter joining for PDF export
+python-bidi==0.6.12  # right-to-left ordering for PDF export
+voyageai==0.6.0  # contextualized_embed (voyage-context-4) + rerank
+numpy==2.5.5
+starlette==1.10.0
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+genanki==0.13.1
+playwright==1.65.3
+cryptography==51.0.1
+boto3==1.44.19  # Railway Storage Bucket for book PDFs (book_store.py)

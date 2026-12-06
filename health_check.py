@@ -73,6 +73,8 @@ async def run_checks() -> list[tuple[str, bool, str]]:
         import web_sources
         await web_sources.self_test()
 
+    import web_sources as _ws
+    browser_check = [_check("Web browser (web sources)", web_browser)] if _ws.ENABLED else []
     return list(
         await asyncio.gather(
             _check(f"Anthropic ({CLAUDE_MODEL})", anthropic_main),
@@ -80,7 +82,7 @@ async def run_checks() -> list[tuple[str, bool, str]]:
             _check(f"Voyage search ({VOYAGE_MODEL})", voyage_embed),
             _check(f"Voyage rerank ({VOYAGE_RERANK_MODEL})", voyage_rerank),
             _check("openFDA drug labels", openfda),
-            _check("Web browser (web sources)", web_browser),
+            *browser_check,
         )
     )
 
