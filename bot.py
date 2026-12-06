@@ -1404,6 +1404,12 @@ async def handle_pdf_split_only(message: Message, state: FSMContext):
         shutil.rmtree(workdir, ignore_errors=True)
 
 
+@dp.message(F.document, F.chat.type == "private", F.caption.regexp(r"^/restore(@\w+)?\s*$"))
+async def handle_restore_file(message: Message):
+    """A backup file sent with /restore as its caption (admin_flow.cmd_restore). On dp itself, before the upload handler below swallows every document."""
+    await admin_flow.cmd_restore(message)
+
+
 @dp.message(F.document)
 async def handle_pdf_upload(message: Message):
     """
@@ -1797,6 +1803,8 @@ async def main():
 
     asyncio.create_task(_log_plan_costs())
     asyncio.create_task(_return_free_memory_loop())
+    import backups
+    asyncio.create_task(backups.daily_loop(bot))  # encrypted state backups to the bucket (and weekly to the admin)
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
     book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies

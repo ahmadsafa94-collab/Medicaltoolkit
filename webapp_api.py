@@ -2747,7 +2747,7 @@ async def drug_websites(request: Request):
     """The websites Drug LookUp can also search, and whether this user manages them (the admin)."""
     user = require_user(request)
     sites = [{"id": s["book_id"], "title": s["title"]} for s in web_sources.ask_sources()]
-    return JSONResponse({"sites": sites, "is_admin": subscriptions.is_admin(user["id"])})
+    return JSONResponse({"sites": sites, "is_admin": web_sources.ENABLED and subscriptions.is_admin(user["id"])})
 
 
 # ---------------------------------------------------------------------------
@@ -3770,6 +3770,8 @@ async def ask_export(request: Request):
 # ---------------------------------------------------------------------
 
 def _require_web_admin(request: Request) -> dict:
+    if not web_sources.ENABLED:
+        raise ApiError(status_code=404, detail="Not found.")
     user = require_user(request)
     if not subscriptions.is_admin(user["id"]):
         raise ApiError(status_code=403, detail="Only the admin can manage web sources.")

@@ -15,6 +15,7 @@ keyboards.py's admin_menu_kb() for the top-level menu these all hang off of.
 import asyncio
 import math
 import logging
+import os
 import time
 
 from aiogram import Router, F
@@ -914,3 +915,152 @@ async def cmd_bookmark_test(message: Message):
             _bookmark_test_running = False
 
     asyncio.create_task(go())
+
+
+# ---------------------------------------------------------------------
+# 💾 Backups (backups.py): /backup makes one now and sends it here;
+# /restore puts one back (from the bucket, or a backup file sent with
+# /restore as its caption) and restarts the service.
+# ---------------------------------------------------------------------
+
+_backup_busy = False
+
+
+@router.message(Command("backup"))
+async def cmd_backup(message: Message):
+    global _backup_busy
+    if not await _require_admin_message(message):
+        return
+    import backups
+    if not backups.configured():
+        await message.answer("Backups are off: set BACKUP_KEY on Railway first.")
+        return
+    if _backup_busy:
+        await message.answer("A backup or restore is already running.")
+        return
+    _backup_busy = True
+    try:
+        await message.answer("Making a backup…")
+        result = await asyncio.to_thread(backups.run_backup, "manual")
+        await backups.send_to_admins(
+            message.bot, result,
+            f"💾 Backup: {result['files']} files, {result['bytes'] // 1024} KB. Also saved in the bucket. "
+            "Keep this file; restore with /restore.",
+        )
+    except Exception:
+        logger.exception("Manual backup failed")
+        await message.answer("The backup failed; see the server logs.")
+    finally:
+        _backup_busy = False
+
+
+@router.message(Command("restore"))
+async def cmd_restore(message: Message):
+    if not await _require_admin_message(message):
+        return
+    import backups
+    if not backups.configured():
+        await message.answer("Backups are off: set BACKUP_KEY on Railway first.")
+        return
+    if message.document:
+        if (message.document.file_size or 0) > backups.TELEGRAM_DOWNLOAD_LIMIT:
+            await message.answer("Telegram lets bots download files up to 20 MB only. Pick the backup from "
+                                 "the bucket list instead (send /restore with no file).")
+            return
+        buttons = [[InlineKeyboardButton(text="⚠️ Yes, restore this file", callback_data="restore:file")]]
+        _restore_files[message.from_user.id] = message.document.file_id
+        await message.answer(
+            "Restore this backup file? Accounts, plans, credits and user data go back to that moment "
+            "(a safety backup of the current state is made first), then the bot restarts.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        )
+        return
+    try:
+        items = (await asyncio.to_thread(backups.list_bucket))[:10]
+    except Exception:
+        logger.exception("Listing backups failed")
+        await message.answer("Couldn't list the backups in the bucket.")
+        return
+    if not items:
+        await message.answer("No backups in the bucket yet. Send a backup file with /restore as its caption, "
+                             "or make one with /backup.")
+        return
+    buttons = [[InlineKeyboardButton(
+        text=f"{o['key'][len('backups/'):][:30]} · {max(1, o['size'] // 1024)} KB",
+        callback_data=f"restore:b:{i}",
+    )] for i, o in enumerate(items)]
+    _restore_lists[message.from_user.id] = [o["key"] for o in items]
+    await message.answer(
+        "Pick a backup to restore (newest first). You'll be asked to confirm. You can also send a backup "
+        "file with /restore as its caption.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+    )
+
+
+_restore_lists: dict[int, list[str]] = {}
+_restore_files: dict[int, str] = {}
+
+
+@router.callback_query(F.data.startswith("restore:"))
+async def cb_restore(callback: CallbackQuery):
+    global _backup_busy
+    if not await _require_admin_callback(callback):
+        return
+    import backups
+    parts = callback.data.split(":")
+    uid = callback.from_user.id
+    if parts[1] == "b" and len(parts) == 3:
+        keys = _restore_lists.get(uid) or []
+        i = int(parts[2]) if parts[2].isdigit() else -1
+        if not 0 <= i < len(keys):
+            await callback.answer("That list is old; send /restore again.", show_alert=True)
+            return
+        await callback.answer()
+        buttons = [[InlineKeyboardButton(text="⚠️ Yes, restore it", callback_data=f"restore:go:{i}")]]
+        await callback.message.answer(
+            f"Restore {keys[i][len('backups/'):]}? Accounts, plans, credits and user data go back to that "
+            "moment (a safety backup of the current state is made first), then the bot restarts.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        )
+        return
+    if parts[1] not in ("go", "file"):
+        await callback.answer()
+        return
+    if _backup_busy:
+        await callback.answer("A backup or restore is already running.", show_alert=True)
+        return
+    _backup_busy = True
+    await callback.answer()
+    try:
+        if parts[1] == "file":
+            file_id = _restore_files.pop(uid, None)
+            if not file_id:
+                await callback.message.answer("Send the file again with /restore as its caption.")
+                return
+            buf = await callback.bot.download(file_id)
+            blob, what = buf.read(), "the file you sent"
+        else:
+            keys = _restore_lists.get(uid) or []
+            i = int(parts[2]) if len(parts) == 3 and parts[2].isdigit() else -1
+            if not 0 <= i < len(keys):
+                await callback.message.answer("That list is old; send /restore again.")
+                return
+            blob = await asyncio.to_thread(backups.download, keys[i])
+            what = keys[i][len("backups/"):]
+        await callback.message.answer("Saving a safety backup of the current state first…")
+        safety = await asyncio.to_thread(backups.run_backup, "before-restore")
+        count = await asyncio.to_thread(backups.restore_archive, blob)
+        logger.warning("RESTORE: %d files from %s by admin %s (safety copy %s)", count, what, uid, safety["key"])
+        await callback.message.answer(
+            f"✅ Restored {count} files from {what}. The bot restarts now and is back in about a minute.\n"
+            f"Safety copy of the state before: {os.path.basename(safety['key'])}"
+        )
+    except Exception as e:
+        logger.exception("Restore failed")
+        detail = str(e) if isinstance(e, backups.BackupError) else "see the server logs"
+        await callback.message.answer(f"❌ Restore failed ({detail}). Nothing was restarted.")
+        _backup_busy = False
+        return
+    # Every module reloads its state from disk on a fresh start; Railway restarts a process that exits with an error.
+    await asyncio.sleep(2)
+    os._exit(1)

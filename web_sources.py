@@ -54,6 +54,12 @@ from config import STORAGE_DIR, TELEGRAM_BOT_TOKEN
 
 logger = logging.getLogger(__name__)
 
+# Switched off for now: no browser on the server (railpack.json no longer
+# installs Chromium), no sources in Ask / Drug LookUp, and the admin routes
+# answer 404. To bring it back: add "chromium" to railpack.json's
+# aptPackages and set WEB_SOURCES_ENABLED=1. Saved sites stay on disk.
+ENABLED = os.environ.get("WEB_SOURCES_ENABLED") == "1"
+
 _DIR = os.path.join(STORAGE_DIR, "web_sources")
 _SITES_PATH = os.path.join(_DIR, "sites.json")
 
@@ -130,7 +136,7 @@ def valid_id(site_id) -> bool:
 
 
 def get_site(site_id: str) -> dict | None:
-    if not valid_id(site_id):
+    if not ENABLED or not valid_id(site_id):
         return None
     return _load().get(site_id)
 
@@ -178,6 +184,8 @@ def list_sites() -> list[dict]:
 
 def ask_sources() -> list[dict]:
     """Switched-on sources with a search address: what users can tick in Drug LookUp."""
+    if not ENABLED:
+        return []
     return [
         {"book_id": f"web:{s['site_id']}", "title": s["name"], "qa_indexed": True, "web": True}
         for s in list_sites()
