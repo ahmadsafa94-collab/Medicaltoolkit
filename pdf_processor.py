@@ -774,6 +774,12 @@ def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list
             logger.info("Bookmark check gave no usable answer for %s", os.path.basename(pdf_path))
             return None
         drop |= result["drop"]
+    # The check model also dropped real chapters, differently each run
+    # (Synopsis 22-33, Stahl's chapter 13, the first two drugs of a Stahl
+    # guide). It may only drop what isn't plainly a chapter: a numbered title,
+    # or a title found on its own page that isn't front/back matter or a
+    # part heading, is kept whatever it says.
+    drop = {i for i in drop if i < len(candidates) and not _plainly_chapter(candidates[i], previews)}
     seen, chapters = set(), []
     for i, ch in enumerate(candidates):
         if i in drop:
@@ -812,7 +818,23 @@ def _title_on_page(title: str, page: int, previews: list[str]) -> bool | None:
     return sum(w in near for w in words) >= (len(words) + 1) // 2
 
 
-_CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=\S)", re.I)
+# "12 Mood disorders", "Chapter 12: ...", "12. ..." -- not "12.3 Lithium" (a section).
+_CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=[^\d\s])", re.I)
+_NOT_CHAPTER_RE = re.compile(
+    r"^\s*(cover|title page|half title|copyright|dedication|contents|table of contents|preface|foreword|"
+    r"acknowledg|about the (author|editor)|contributors|abbreviations|list of |index|glossary|appendi|"
+    r"references|bibliography|further reading|introduction$|summary$|answers?\b|part\b|section\b|unit\b|volume\b)",
+    re.I,
+)
+
+
+def _plainly_chapter(ch: dict, previews: list[str]) -> bool:
+    title = ch["title"]
+    if _NOT_CHAPTER_RE.match(title) or title.isupper() and len(title) > 12:
+        return False  # all-caps titles are usually part headings ("1 - THE PRACTICE OF MEDICINE")
+    if _chapter_no(title) is not None:
+        return True
+    return _title_on_page(title, ch["start_page"], previews) is True
 
 
 def _chapter_no(title: str) -> int | None:
