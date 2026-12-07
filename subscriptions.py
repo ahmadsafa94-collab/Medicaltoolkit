@@ -371,11 +371,6 @@ def _plan(user_id: int) -> tuple[str | None, tuple | None]:
         payer = acct.get("paid_by")
         if payer and _own_premium(int(payer)):
             return clean_tier(_load(int(payer)).get("premium_tier")), ("account", acct["username"])
-        # Acting as the account's data id with no plan from the account: the
-        # logged-in Telegram account's own Premium still applies.
-        tg = acct.get("telegram_id")
-        if int(user_id) == acct.get("data_id") and tg and _own_premium(int(tg)):
-            return clean_tier(_load(int(tg)).get("premium_tier")), ("sub", int(tg))
     if _own_premium(user_id):
         return clean_tier(_load(user_id).get("premium_tier")), ("sub", int(user_id))
     return None, None

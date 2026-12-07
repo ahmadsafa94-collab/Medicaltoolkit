@@ -130,6 +130,15 @@ def main() -> None:
     assert accounts.shop_credits_claim("dr.di", "Order #8 unit 1")
     subscriptions.add_extra_credits(50, username="dr.di", order="Order #8 unit 1")
     assert post("/credits", {"username": "dr.di", "credits": 50, "note": "Order #8 unit 1"})[1]["changed"] is False
+    # ... and one cut off BEFORE adding: "being applied" (an error), not "added"; after the wait it is added
+    before2 = subscriptions.account_credit_status("dr.di")["extra"]
+    assert accounts.shop_credits_claim("dr.di", "Order #8 unit 4")
+    status, body = post("/credits", {"username": "dr.di", "credits": 20, "note": "Order #8 unit 4"})
+    assert status == 400 and "being applied" in body["detail"], (status, body)
+    notes = accounts._load_shop_notes(); notes["Order #8 unit 4"]["at"] -= 600; accounts._save_shop_notes(notes)
+    status, body = post("/credits", {"username": "dr.di", "credits": 20, "note": "Order #8 unit 4"})
+    assert status == 200 and body["changed"] and body["extra"] == before2 + 20, (status, body)
+    before += 20
     notes = accounts._load_shop_notes(); notes["Order #8 unit 1"]["at"] -= 600; accounts._save_shop_notes(notes)
     status, body = post("/credits", {"username": "dr.di", "credits": 50, "note": "Order #8 unit 1"})
     assert status == 200 and body["extra"] == before + 50, (status, body)

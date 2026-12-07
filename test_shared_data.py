@@ -459,6 +459,7 @@ def main() -> None:
     assert data_migration.offer_for(L3, "old.c")["books"] == 1
     data_migration.decline(L3, "old.c")                                 # "keep them apart": not asked again
     assert data_migration.offer_for(L3, "old.c") is None and set(library.list_books(L3)) == {l3_book}
+    assert data_migration.adopt(L3, "old.c", carry_spend=True) is None     # a later startup merge keeps the "no" too
     # L2 logs in to old.b again and says yes
     assert tg_login(L2, "old.b", "Pw-12345").status_code == 200
     assert data_migration.offer_for(L2, "old.b")["books"] == 3     # + notes, patients, topics
@@ -545,10 +546,6 @@ def main() -> None:
     assert data_migration.adopt(L1, "old.c") is None
     assert library.list_books(accounts.account_data_id("old.c")) == {} and len(library.list_books(L1)) == 1
     assert titles(tg(L1)) == set()
-    # Logged in to an account whose plan ended: the Telegram account's own Premium still applies
-    subscriptions.grant_premium(L1, 10, tier="max")
-    accounts._update("old.c", lambda a: a.__setitem__("expires_at", time.time() - 60))
-    assert subscriptions.tier_of(accounts.data_uid(L1)) == "max"
     # An unreadable file on the account's side is set aside (not lost) and the Telegram side is merged in
     accounts.create_account("old.f", "Pw-12345", tier="basic", days=30)
     d7, t7 = accounts.account_data_id("old.f"), 6010

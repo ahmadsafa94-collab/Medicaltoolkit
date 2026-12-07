@@ -639,8 +639,13 @@ def shop_credits_claim(username, note: str) -> bool:
             raise AccountError("That account is disabled.")
         state = _shop_note_state(note, name)
         stale = state == "pending" and time.time() - (_load_shop_notes()[note].get("at") or 0) > _PENDING_STALE
-        if state and not stale:
+        if state == "done":
             return False
+        if state and note in (a.get("shop_orders") or []):    # added, then cut off before "done" was written
+            _set_shop_note(note, name, "done")
+            return False
+        if state and not stale:
+            raise AccountError("This order is being applied right now. Try again in a few minutes.")
         _set_shop_note(note, name, "pending")
     return True
 

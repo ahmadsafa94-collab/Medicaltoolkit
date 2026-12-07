@@ -9,17 +9,13 @@ merged into its data id here, once per account, at startup (run_startup,
 called from bot.main before anything is served).
 
 Which Telegram folders belong to an account:
-  * the Telegram account logged in to it right now;
-  * a Telegram account that logged in to it earlier (the account's log) and
-    is not logged in anywhere now -- the usual case being the one the plan's
-    device limit signed out when the website was opened -- but only when
-    that Telegram account never logged in to any OTHER account (otherwise
-    whose data it is can't be known: it is left alone and reported).
+  * at startup, only the Telegram account logged in to it right now;
+  * any other Telegram account (one that logged in to it earlier, or a
+    guest logging in now) only when the person says so: after a login the
+    bot asks "bring them in / keep them apart" (offer_for, accept_offer,
+    decline). A "keep them apart" is kept; nothing moves without a yes.
 Never an admin's Telegram id, and never a Telegram id that was moved before
 (each is moved at most once, to one account; _admin/data_moves.json).
-After this migration nothing is ever moved again: a guest's own folder
-stays theirs when they log in later (guests can't upload books; only their
-language is carried over, see seed_on_login).
 
 How it is kept safe:
   * Book PDFs are NOT moved: a book's entry carries its file's full path,
@@ -345,7 +341,7 @@ def _carry_spend(src_id: int, dst_id: int, acct: dict) -> float:
 # Moving one Telegram id's data to an account
 # ---------------------------------------------------------------------
 
-def adopt(telegram_id: int, username: str, carry_spend: bool = False) -> dict | None:
+def adopt(telegram_id: int, username: str, carry_spend: bool = False, consented: bool = False) -> dict | None:
     """
     Merge a Telegram id's data into the account's data id, once ever per
     Telegram id. Returns the counts, or None when nothing was (to be) done:
@@ -360,6 +356,9 @@ def adopt(telegram_id: int, username: str, carry_spend: bool = False) -> dict | 
         if acct is None or dst is None:
             return None
         moves = _load_moves()
+        if str(tg) in moves.get("declined", {}) and not consented:
+            return None             # the person chose to keep them apart
+        moves.get("declined", {}).pop(str(tg), None)
         mark = moves["moved"].get(str(tg))
         if mark and (mark.get("done") or mark.get("username") != username):
             return None
@@ -522,7 +521,7 @@ def accept_offer(telegram_id: int, username: str) -> dict | None:
     acct = accounts.linked_account(int(telegram_id))
     if not acct or acct["username"] != username:
         return None
-    return adopt(int(telegram_id), username, carry_spend=False)
+    return adopt(int(telegram_id), username, carry_spend=False, consented=True)
 
 
 def decline(telegram_id: int, username: str) -> None:
