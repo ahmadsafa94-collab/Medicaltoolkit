@@ -905,8 +905,9 @@ async def cmd_bookmark_test(message: Message):
                 rows.append(f"<tr><td>{_html.escape(b['title'])}<br><small>{_html.escape(verdict)}</small></td>{cols}</tr>")
             report = ("<!doctype html><meta charset=utf-8><title>Bookmark test</title><style>body{font:13px system-ui}"
                       "td{border:1px solid #ccc;vertical-align:top;padding:6px}pre{white-space:pre-wrap;margin:0}</style>"
+                      f"<p>Run {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())}</p>"
                       "<table><tr><th>Book</th><th>Chapters now</th><th>From bookmarks</th></tr>" + "".join(rows) + "</table>")
-            await message.answer_document(BufferedInputFile(report.encode("utf-8"), filename="bookmark_test.html"),
+            await message.answer_document(BufferedInputFile(report.encode("utf-8"), filename=time.strftime("bookmark_test_%Y%m%d_%H%M.html", time.gmtime())),
                                           caption="\n".join(lines)[:1000])
         except Exception:
             logger.exception("Bookmark test failed")
