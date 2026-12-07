@@ -131,6 +131,55 @@ def _append(entry: dict) -> None:
             days[key] = days.get(key, 0.0) + float(entry.get("usd") or 0.0)
 
 
+def record_carried(user_id: int, usd: float, from_user_id: int) -> None:
+    """
+    Spend moved onto an account's data id from the Telegram id it was made
+    under (data_migration, once per id). Counted in that user's totals and
+    credits; left out of the overall totals, where the original entries
+    already are.
+    """
+    _append({"ts": time.time(), "kind": "carried", "feature": "carried_over", "user_id": int(user_id),
+             "carried_from": int(from_user_id), "usd": float(usd)})
+
+
+def spend_since(user_id: int, start_ts: float) -> float:
+    """What one user id cost from this exact moment on (reads the log; spend_between is by whole days)."""
+    total = 0.0
+    with _day_lock:
+        try:
+            with open(_LOG_PATH) as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if e.get("user_id") == int(user_id) and e.get("ts", 0) >= start_ts:
+                        total += float(e.get("usd") or 0.0)
+        except OSError:
+            pass
+    return total
+
+
+def has_carry(user_id: int, from_user_id: int) -> bool:
+    """True when record_carried(user_id, ..., from_user_id) was already written (reads the log)."""
+    with _day_lock:
+        try:
+            with open(_LOG_PATH) as f:
+                for line in f:
+                    if '"carried"' not in line:
+                        continue
+                    try:
+                        e = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if (e.get("kind") == "carried" and e.get("user_id") == int(user_id)
+                            and e.get("carried_from") == int(from_user_id)):
+                        return True
+        except OSError:
+            pass
+    return False
+
+
 def _claude_prices(model) -> tuple[float, float]:
     """(input, output) USD per million tokens for this model name."""
     name = str(model or "")
@@ -230,7 +279,7 @@ def summarize_costs(days: int = 30) -> dict:
                     entry = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if entry.get("ts", 0) < cutoff:
+                if entry.get("ts", 0) < cutoff or entry.get("kind") == "carried":
                     continue
                 usd = entry.get("usd", 0.0)
                 feature = entry.get("feature", "other")

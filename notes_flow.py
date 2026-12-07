@@ -16,6 +16,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+import accounts
 import library
 import notes
 
@@ -49,7 +50,7 @@ def _notes_list_kb(book_id: str, note_ids: list[str]) -> InlineKeyboardMarkup:
 @router.callback_query(F.data == "study:notes")
 async def handle_study_notes(callback: CallbackQuery):
     await callback.answer()
-    books = library.list_books(callback.from_user.id)
+    books = library.list_books(accounts.data_uid(callback.from_user.id))
     if not books:
         await callback.message.answer("Upload a book first, then come back here.")
         return
@@ -60,7 +61,7 @@ async def handle_study_notes(callback: CallbackQuery):
 async def handle_pick_book(callback: CallbackQuery):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
-    user_id = callback.from_user.id
+    user_id = accounts.data_uid(callback.from_user.id)
     book = library.get_book(user_id, book_id)
     if book is None:
         await callback.message.answer("That book isn't available anymore.")
@@ -96,7 +97,7 @@ async def handle_pick_book(callback: CallbackQuery):
 async def handle_add_prompt(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
-    user_id = callback.from_user.id
+    user_id = accounts.data_uid(callback.from_user.id)
     book = library.get_book(user_id, book_id)
     if book is None:
         await callback.message.answer("That book isn't available anymore.")
@@ -142,7 +143,7 @@ async def handle_note_text(message: Message, state: FSMContext):
         await message.answer("Empty note -- not saved.")
         return
 
-    notes.add_note(message.from_user.id, book_id, page, text)
+    notes.add_note(accounts.data_uid(message.from_user.id), book_id, page, text)
     page_label = f"page {page}" if page else "no page"
     # The saved text is echoed, so a misread page prefix can't go unnoticed.
     await message.answer(f"✅ Note saved ({page_label}):\n{text[:300]}")
@@ -156,10 +157,10 @@ async def handle_delete(callback: CallbackQuery):
         await callback.answer()
         return
     # Button data can be forged: only the presser's own book, by a plain id.
-    if not book_id.isalnum() or library.get_book(callback.from_user.id, book_id) is None:
+    if not book_id.isalnum() or library.get_book(accounts.data_uid(callback.from_user.id), book_id) is None:
         await callback.answer("That book isn't available anymore.")
         return
-    deleted = notes.delete_note(callback.from_user.id, book_id, note_id)
+    deleted = notes.delete_note(accounts.data_uid(callback.from_user.id), book_id, note_id)
     await callback.answer("Deleted." if deleted else "Already gone.")
     if deleted:
         await callback.message.answer("Note deleted.")

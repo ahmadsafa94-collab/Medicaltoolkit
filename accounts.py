@@ -22,6 +22,16 @@ Each admin-made account is on a tier (config.TIERS: basic, pro, max) --
 accounts from before tiers are on config.DEFAULT_TIER. The tier also sets
 how many devices may be signed in at once (see _enforce_devices).
 
+One account, one set of data. Everything an account stores (shelf, notes,
+flashcards, patients, history, counters, credit spend) is kept under its
+DATA ID: its "web_id" (WEB_ID_BASE + n), given when the account is made
+and never changed. Whoever acts for the account -- the linked Telegram
+account in the chat or the Mini App, the website, the Android app -- acts
+as that id (data_uid), so signing in somewhere else, or from another
+Telegram account, shows the same data. The Telegram id itself is used only
+for what is about the Telegram person: sending messages, the admin check,
+blocking, login bookkeeping. The admin's Telegram id is never mapped.
+
 Storage: STORAGE_DIR/_admin/accounts.json and
 STORAGE_DIR/_admin/account_logs/{username}.jsonl. Passwords are kept only as
 scrypt hashes.
@@ -45,11 +55,13 @@ _LOG_DIR = os.path.join(_DIR, "account_logs")
 _LOG_MAX_LINES = 5000       # older entries are dropped past this
 _LOG_KEEP_LINES = 4000
 
+WEB_ID_BASE = 9_000_000_000_000     # data ids start here: far above any Telegram user id
+
 USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 MIN_PASSWORD = 6
 
 _lock = threading.RLock()
-_by_telegram: dict[int, dict] | None = None   # telegram id -> {username, access, paid_by} (cache of the file)
+_by_telegram: dict[int, dict] | None = None   # telegram id / data id -> {username, access, paid_by, ...} (cache of the file)
 
 # Wrong passwords: a Telegram account or a username that keeps failing is
 # paused, so a password can't be guessed by trying many.
@@ -81,8 +93,22 @@ def _load() -> dict:
         return {}
 
 
+def _new_web_id(data: dict) -> int:
+    used = {int(a["web_id"]) for a in data.values() if a.get("web_id")}
+    n = WEB_ID_BASE + 1
+    # Never an id whose folder exists: a deleted account's data must not
+    # turn up in a new account.
+    while n in used or os.path.isdir(os.path.join(STORAGE_DIR, str(n))):
+        n += 1
+    return n
+
+
 def _save(data: dict) -> None:
     global _by_telegram
+    # Every account has its data id from the first time it is written.
+    for acct in data.values():
+        if isinstance(acct, dict) and not acct.get("web_id"):
+            acct["web_id"] = _new_web_id(data)
     os.makedirs(_DIR, exist_ok=True)
     tmp = f"{_PATH}.{secrets.token_hex(4)}.tmp"
     with open(tmp, "w") as f:
@@ -145,22 +171,80 @@ def generate_password() -> str:
 # ---------------------------------------------------------------------
 
 def linked_account(telegram_id: int) -> dict | None:
-    """{username, access, paid_by} of the account linked to this Telegram account (not disabled), or None."""
+    """
+    {username, access, paid_by, expires_at, tier, data_id, telegram_id} of
+    the account (not disabled) this id belongs to -- the Telegram account
+    logged in to it, or the account's own data id -- or None.
+    """
     global _by_telegram
     with _lock:
         if _by_telegram is None:
-            _by_telegram = {}
-            for name, a in _load().items():
+            data = _load()
+            if any(not a.get("web_id") for a in data.values()):
+                _save(data)  # accounts from before data ids get theirs now
+            table = {}
+            for name, a in data.items():
                 if a.get("disabled"):
                     continue
                 entry = {"username": name, "access": a.get("access") or "full", "paid_by": a.get("paid_by"),
-                         "expires_at": a.get("expires_at"), "tier": a.get("tier")}
-                # The website identity of an account never used in Telegram
-                # (see web_session) counts as linked too.
+                         "expires_at": a.get("expires_at"), "tier": a.get("tier"),
+                         "data_id": int(a["web_id"]),
+                         "telegram_id": int(a["telegram_id"]) if a.get("telegram_id") else None}
+                # The account's own data id counts as linked too: that is
+                # the id everyone using the account acts as (data_uid).
                 for key in ("web_id", "telegram_id"):
                     if a.get(key):
-                        _by_telegram[int(a[key])] = entry
+                        table[int(a[key])] = entry
+            _by_telegram = table
         return _by_telegram.get(int(telegram_id))
+
+
+def is_data_id(user_id) -> bool:
+    """True for an account's data id (never a Telegram id, never a chat to send to)."""
+    try:
+        return int(user_id) >= WEB_ID_BASE
+    except (TypeError, ValueError):
+        return False
+
+
+def data_uid(user_id: int) -> int:
+    """
+    The id this person's data is stored and counted under: the data id of
+    the account their Telegram account is logged in to, else their own id
+    (guests, Telegram users with their own Premium). The admin's Telegram
+    id is always itself, so admin rights and the admin's own data can never
+    move through an account; a data id is already one.
+    """
+    uid = int(user_id)
+    if uid in ADMIN_USER_IDS or uid >= WEB_ID_BASE:
+        return uid
+    acct = linked_account(uid)
+    return int(acct["data_id"]) if acct else uid
+
+
+def chat_id_for(user_id: int) -> int | None:
+    """
+    The Telegram chat to message for this id: a Telegram id is its own chat;
+    an account's data id is the Telegram account logged in to it, or None
+    (the account is only used on the website). Never returns a data id.
+    """
+    uid = int(user_id)
+    if uid < WEB_ID_BASE:
+        return uid
+    acct = linked_account(uid)
+    return acct["telegram_id"] if acct else None
+
+
+def account_data_id(username) -> int | None:
+    """The data id of an account (disabled or not), or None when there is no such account."""
+    with _lock:
+        data = _load()
+        acct = data.get(str(username or "").strip().lower())
+        if acct is None:
+            return None
+        if not acct.get("web_id"):
+            _save(data)
+        return int(acct["web_id"])
 
 
 def username_for(telegram_id: int) -> str | None:
@@ -207,16 +291,15 @@ def login(telegram_id: int, username, password) -> str:
             if other_name != name and other.get("telegram_id") and int(other["telegram_id"]) == int(telegram_id):
                 other["telegram_id"] = None
         acct["telegram_id"] = int(telegram_id)
-        # Every Telegram account that used this account stays counted for its credits (account_user_ids), so
-        # logging out and in from another one, or on the website, doesn't hand out the month's credits again.
-        seen = acct.setdefault("spend_ids", [])
-        if int(telegram_id) not in seen and int(telegram_id) not in ADMIN_USER_IDS:   # the admin's own spending never
-            seen.append(int(telegram_id))
-            del seen[:-30]
         acct["linked_at"] = now
         acct["last_login"] = now
         _save(data)
     _enforce_devices(name)
+    try:
+        import data_migration  # lazy: it imports this module
+        data_migration.seed_on_login(telegram_id, name)
+    except Exception:
+        pass
     _fails_tg.pop(telegram_id, None)
     _fails_user.pop(name, None)
     log_event(name, {"kind": "login", "telegram_id": telegram_id})
@@ -259,7 +342,7 @@ def list_accounts() -> list[dict]:
             "expires_at": a.get("expires_at"),
             "tier": clean_tier(a.get("tier")),
             "devices": device_limit(name),
-            "user_ids": [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)],
+            "user_ids": [int(a["web_id"])] if a.get("web_id") else [],
         })
     return out
 
@@ -327,6 +410,7 @@ def create_account(username, password: str | None = None, note: str = "", email=
         data[name] = {"password": _hash(password), "created": now, "telegram_id": None,
                       "disabled": False, "note": str(note or "")[:200], "email": email,
                       "access_start": now, "access_days": days, "tier": tier,
+                      "data_merged": now,   # nothing older to merge (data_migration.run_startup)
                       "expires_at": now + days * 86400 if days else None}
         _save(data)
     log_event(name, {"kind": "created", "detail": f"{TIERS[tier]['label']}, " + (f"{days} days" if days else "no end date")})
@@ -588,11 +672,15 @@ def account(username) -> dict | None:
 
 
 def account_user_ids(username) -> list[int]:
-    """Every user id this account has acted as: its Telegram account and its website id."""
-    a = _load().get(str(username or "").strip().lower()) or {}
-    ids = [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)]
-    ids += [int(i) for i in a.get("spend_ids") or [] if int(i) not in ADMIN_USER_IDS]
-    return list(dict.fromkeys(ids))
+    """
+    The id this account's spending is recorded under: its data id, nothing
+    else. A Telegram id is never counted: its spending may belong to another
+    account, to its own Premium, or to the admin. (What a Telegram id spent
+    before its data moved to the account is carried over once, as an entry
+    under the data id -- see data_migration.)
+    """
+    did = account_data_id(username)
+    return [did] if did else []
 
 
 def _update(username: str, fn) -> dict:
@@ -657,13 +745,11 @@ def delete_account(username) -> None:
 # the username and password gives the browser a session token (kept there,
 # sent as "Authorization: Bearer <token>"). Only a hash of each token is
 # stored. A session acts as the account's user id:
-#   * the Telegram account it is linked to, if any -- the same shelf,
-#     Premium and admin rights as in the bot;
-#   * otherwise a website id of its own (WEB_ID_BASE + n), made on the first
-#     website login and counted as linked (linked_account) for the account's
-#     access.
+#   * the account's data id (WEB_ID_BASE + n): the same id the linked
+#     Telegram account acts as (data_uid), so both see the same data;
+#   * the admin's Telegram id, only for an account named in
+#     ADMIN_WEB_USERNAMES while the admin's Telegram account is linked to it.
 
-WEB_ID_BASE = 9_000_000_000_000     # far above any Telegram user id
 _SESSIONS_PATH = os.path.join(_DIR, "web_sessions.json")
 _SESSION_DAYS = 60
 _MAX_SESSIONS_PER_ACCOUNT = 10
@@ -694,7 +780,7 @@ def _save_sessions(data: dict) -> None:
 
 
 def _account_uid(name: str) -> int:
-    """The user id the website acts as for this account (see above). Makes a website id if needed."""
+    """The user id the website acts as for this account (see above)."""
     with _lock:
         data = _load()
         acct = data.get(name)
@@ -703,14 +789,9 @@ def _account_uid(name: str) -> int:
         # A website login never becomes the admin just because the admin's
         # Telegram account once signed into this account (config.ADMIN_WEB_USERNAMES).
         tg = acct.get("telegram_id")
-        if tg and (int(tg) not in ADMIN_USER_IDS or name in ADMIN_WEB_USERNAMES):
+        if tg and int(tg) in ADMIN_USER_IDS and name in ADMIN_WEB_USERNAMES:
             return int(tg)
         if not acct.get("web_id"):
-            used = {int(a["web_id"]) for a in data.values() if a.get("web_id")}
-            n = WEB_ID_BASE + 1
-            while n in used:
-                n += 1
-            acct["web_id"] = n
             _save(data)
         return int(acct["web_id"])
 
@@ -828,7 +909,10 @@ def web_session(token: str) -> dict | None:
     acct = _load().get(s["username"])
     if acct is None or acct.get("disabled"):
         return None
-    return {"username": s["username"], "uid": _account_uid(s["username"])}
+    uid = _account_uid(s["username"])
+    # "tg": the Telegram chat that messages for this session go to, if any.
+    tg = acct.get("telegram_id")
+    return {"username": s["username"], "uid": uid, "tg": int(tg) if tg else None}
 
 
 def web_logout(token: str) -> None:

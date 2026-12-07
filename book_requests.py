@@ -59,10 +59,16 @@ MAX_REQUESTS_PER_DAY = 5
 def count_recent(user_id: int, seconds: int = 86400) -> int:
     """How many requests this user made in the last `seconds` (each one messages every admin)."""
     now = time.time()
-    return sum(1 for r in _load().values() if r.get("user_id") == user_id and now - r.get("created_at", 0) < seconds)
+    return sum(1 for r in _load().values()
+               if user_id in (r.get("user_id"), r.get("data_id")) and now - r.get("created_at", 0) < seconds)
 
 
-def create_request(user_id: int, who: str, url: str, note: str = "") -> dict:
+def create_request(user_id: int, who: str, url: str, note: str = "", data_id: int | None = None) -> dict:
+    """
+    `user_id`: the customer's Telegram chat (the quote and the book are sent
+    there). `data_id`: the id their shelf is stored under when that is an
+    account's data id rather than the Telegram id itself (accounts.data_uid).
+    """
     requests = _load()
     request_id = uuid.uuid4().hex[:8]
     while request_id in requests:  # 8 hex digits can collide; a collision overwrote the older request
@@ -70,6 +76,7 @@ def create_request(user_id: int, who: str, url: str, note: str = "") -> dict:
     record = {
         "request_id": request_id,
         "user_id": user_id,
+        "data_id": data_id if data_id is not None else user_id,
         "who": who,
         "url": url,
         "note": note,

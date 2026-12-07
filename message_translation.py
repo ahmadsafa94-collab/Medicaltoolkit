@@ -55,6 +55,7 @@ from aiogram.methods import (
 from aiogram.types import InlineKeyboardMarkup
 
 import bidi_text
+import accounts
 import subscriptions
 import ui_text
 
@@ -160,7 +161,7 @@ class TranslateOutgoingMiddleware:
         """
         chat_id = getattr(method, "chat_id", None)
         if isinstance(chat_id, int) and chat_id > 0:
-            return subscriptions.get_language(chat_id)
+            return subscriptions.get_language(accounts.data_uid(chat_id))
         if isinstance(method, AnswerCallbackQuery) or chat_id is None:
             return ui_text.current_language()
         return None
@@ -186,7 +187,7 @@ class CurrentUserLanguageMiddleware:
         if user is None:
             return await handler(event, data)
 
-        token = ui_text.set_current_language(subscriptions.get_language(user.id))
+        token = ui_text.set_current_language(subscriptions.get_language(accounts.data_uid(user.id)))
         try:
             return await handler(event, data)
         finally:

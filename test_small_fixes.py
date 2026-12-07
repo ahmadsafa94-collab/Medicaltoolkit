@@ -92,9 +92,10 @@ def long_book_stops():
     accounts.create_account("reader", "Pw-12345", "", "r@mail.com", 30, "basic")
     accounts.login(777, "reader", "Pw-12345")
     calls = []
+    uid = accounts.data_uid(777)          # the account's own id: what the bot charges and counts
     pdf_processor._detect_window = lambda previews, start, end, total: (
-        calls.append(start), cost_ledger.current_user.get() and _spend(777, 5.0))[0] or []
-    token = cost_ledger.current_user.set(777)
+        calls.append(start), cost_ledger.current_user.get() and _spend(uid, 5.0))[0] or []
+    token = cost_ledger.current_user.set(uid)
     try:
         previews = ["some medical text on this page " * 3] * 3500
         try:

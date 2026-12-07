@@ -18,6 +18,7 @@ from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, Inli
 
 import book_check
 import library
+import accounts
 import subscriptions
 from bot_instance import bot
 from config import ADMIN_USER_IDS
@@ -54,7 +55,7 @@ def _admin_kb(rid: str) -> InlineKeyboardMarkup:
 async def notify_admins(record: dict) -> None:
     """Send an appeal to every admin, with the book itself when it is small enough to attach."""
     try:
-        chat = await bot.get_chat(record["user_id"])
+        chat = await bot.get_chat(accounts.chat_id_for(record["user_id"]) or 0)
         who = f"@{chat.username}" if chat.username else (chat.full_name or str(record["user_id"]))
     except Exception:
         who = str(record["user_id"])
@@ -106,7 +107,7 @@ async def _approve(record: dict) -> str:
 async def on_customer_appeal(callback: CallbackQuery):
     rid = callback.data.split(":", 2)[2]
     try:
-        record = book_check.appeal(callback.from_user.id, rid)
+        record = book_check.appeal(accounts.data_uid(callback.from_user.id), rid)
     except book_check.AppealError as e:
         await callback.answer(str(e), show_alert=True)
         return
@@ -157,6 +158,8 @@ async def on_admin_decision(callback: CallbackQuery):
     except Exception:
         pass
     try:
-        await bot.send_message(record["user_id"], customer_text)
+        chat_id = accounts.chat_id_for(record["user_id"])  # the record is kept under the data id
+        if chat_id is not None:
+            await bot.send_message(chat_id, customer_text)
     except Exception:
         logger.exception("Couldn't tell user %s about their appeal", record["user_id"])

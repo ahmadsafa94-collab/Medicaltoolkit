@@ -23,6 +23,7 @@ from aiogram.types import CallbackQuery
 
 import ui_text
 import chapter_ai
+import accounts
 import subscriptions
 from config import STORAGE_DIR
 from keyboards import chapter_ai_kb
@@ -148,7 +149,7 @@ async def handle_chapter_summarize(callback: CallbackQuery):
         return
 
     try:
-        subscriptions.consume(callback.from_user.id, "summaries")
+        subscriptions.consume(accounts.data_uid(callback.from_user.id), "summaries")
     except subscriptions.QuotaExceeded as e:
         await callback.answer()
         await callback.message.answer(str(e))
@@ -164,20 +165,20 @@ async def handle_chapter_summarize(callback: CallbackQuery):
                 title,
                 entry["text"],
                 entry["hard_truncated"],
-                subscriptions.get_language(callback.from_user.id),
+                subscriptions.get_language(accounts.data_uid(callback.from_user.id)),
             ),
             timeout=_GENERATION_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         await callback.message.answer("Generating that summary took too long. Please try again.")
         return
     except chapter_ai.ChapterAIError as e:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         await callback.message.answer(f"Couldn't generate a summary: {e}")
         return
     except Exception:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         logger.exception("Unexpected error summarizing chapter '%s'", title)
         await callback.message.answer("Something went wrong generating that summary. Please try again.")
         return
@@ -198,7 +199,7 @@ async def handle_chapter_quiz(callback: CallbackQuery):
         return
 
     try:
-        subscriptions.consume(callback.from_user.id, "quizzes")
+        subscriptions.consume(accounts.data_uid(callback.from_user.id), "quizzes")
     except subscriptions.QuotaExceeded as e:
         await callback.answer()
         await callback.message.answer(str(e))
@@ -224,20 +225,20 @@ async def handle_chapter_quiz(callback: CallbackQuery):
                 quiz_text,
                 quiz_truncated,
                 5,
-                subscriptions.get_language(callback.from_user.id),
+                subscriptions.get_language(accounts.data_uid(callback.from_user.id)),
             ),
             timeout=_GENERATION_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(callback.from_user.id, "quizzes")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "quizzes")
         await callback.message.answer("Generating that quiz took too long. Please try again.")
         return
     except chapter_ai.ChapterAIError as e:
-        subscriptions.refund(callback.from_user.id, "quizzes")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "quizzes")
         await callback.message.answer(f"Couldn't generate a quiz: {e}")
         return
     except Exception:
-        subscriptions.refund(callback.from_user.id, "quizzes")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "quizzes")
         logger.exception("Unexpected error generating quiz for chapter '%s'", title)
         await callback.message.answer("Something went wrong generating that quiz. Please try again.")
         return
@@ -258,7 +259,7 @@ async def handle_chapter_mnemonics(callback: CallbackQuery):
         return
 
     try:
-        subscriptions.consume(callback.from_user.id, "summaries")
+        subscriptions.consume(accounts.data_uid(callback.from_user.id), "summaries")
     except subscriptions.QuotaExceeded as e:
         await callback.answer()
         await callback.message.answer(str(e))
@@ -266,7 +267,7 @@ async def handle_chapter_mnemonics(callback: CallbackQuery):
 
     await callback.answer("Generating mnemonics...")
     title = entry["title"]
-    language = subscriptions.get_language(callback.from_user.id)
+    language = subscriptions.get_language(accounts.data_uid(callback.from_user.id))
 
     # Trimmed to MAX_CHARS_PER_CHAPTER, same reasoning as "Quiz me" above --
     # a mnemonic list only needs the chapter's key facts, not its full text.
@@ -279,15 +280,15 @@ async def handle_chapter_mnemonics(callback: CallbackQuery):
             timeout=_GENERATION_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         await callback.message.answer("Generating mnemonics took too long. Please try again.")
         return
     except chapter_ai.ChapterAIError as e:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         await callback.message.answer(f"Couldn't generate mnemonics: {e}")
         return
     except Exception:
-        subscriptions.refund(callback.from_user.id, "summaries")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "summaries")
         logger.exception("Unexpected error generating mnemonics for chapter '%s'", title)
         await callback.message.answer("Something went wrong generating mnemonics. Please try again.")
         return

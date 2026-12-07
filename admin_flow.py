@@ -25,6 +25,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+import accounts
 import admin_log
 import book_requests
 import chapter_ai
@@ -422,7 +423,8 @@ async def handle_broadcast_confirm(callback: CallbackQuery, state: FSMContext):
 async def _send_broadcast(message: Message, text: str) -> None:
     from bot_instance import bot as tg_bot  # local import: avoids a circular import with bot.py at module load time
 
-    ids = subscriptions.all_user_ids()
+    # Telegram chats only: an account's data id is in the index too, and is not a chat.
+    ids = [uid for uid in subscriptions.all_user_ids() if not accounts.is_data_id(uid)]
     sent = 0
     for uid in ids:
         try:

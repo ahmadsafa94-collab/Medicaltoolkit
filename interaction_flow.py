@@ -24,6 +24,7 @@ import ui_text
 import interaction_ai
 import interaction_db
 import patients
+import accounts
 import subscriptions
 import drug_lookup
 from drug_lookup import lookup_drug
@@ -127,7 +128,7 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
         return
 
     try:
-        subscriptions.consume(callback.from_user.id, "interactions")
+        subscriptions.consume(accounts.data_uid(callback.from_user.id), "interactions")
     except subscriptions.QuotaExceeded as e:
         await callback.message.answer(str(e))
         return
@@ -139,12 +140,12 @@ async def handle_ix_check(callback: CallbackQuery, state: FSMContext):
             timeout=_ANALYZE_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(callback.from_user.id, "interactions")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "interactions")
         await status.edit_text("That took too long and wasn't counted. Please try again.")
         return
     except Exception:
         logger.exception("Unexpected error checking interactions for %s", [d["name"] for d in drugs])
-        subscriptions.refund(callback.from_user.id, "interactions")
+        subscriptions.refund(accounts.data_uid(callback.from_user.id), "interactions")
         await status.edit_text("Something went wrong checking interactions (not counted). Please try again.")
         return
 

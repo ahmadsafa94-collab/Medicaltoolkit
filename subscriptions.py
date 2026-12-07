@@ -890,7 +890,8 @@ def ai_action(handler):
 
     @functools.wraps(handler)
     async def wrapper(event, *args, **kwargs):
-        user_id = event.from_user.id
+        import accounts  # lazy, like _plan: the account's data id, so the chat and the website share one count
+        user_id = accounts.data_uid(event.from_user.id)
         try:
             begin_action(user_id)
         except TooManyAtOnce as e:

@@ -39,6 +39,7 @@ import ui_text
 import drug_qa
 import name_resolver
 import session_cache
+import accounts
 import subscriptions
 import drug_lookup
 import drug_reference
@@ -284,29 +285,29 @@ async def handle_question(message: Message, state: FSMContext):
         return
 
     try:
-        subscriptions.consume(message.from_user.id, "questions")
+        subscriptions.consume(accounts.data_uid(message.from_user.id), "questions")
     except subscriptions.QuotaExceeded as e:
         await message.answer(str(e))
         return
 
     status = await message.answer("Searching the drug reference..." if sections.get("_reference") else "Searching the label...")
-    language = subscriptions.get_language(message.from_user.id)
+    language = subscriptions.get_language(accounts.data_uid(message.from_user.id))
     try:
         answer = await asyncio.wait_for(
             asyncio.to_thread(drug_qa.answer_question, drug_name, sections, question, history, language),
             timeout=_ANSWER_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status.edit_text("That took too long and wasn't counted. Please try again.")
         return
     except drug_qa.DrugQAError as e:
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status.edit_text(str(e))
         return
     except Exception:
         logger.exception("Drug Q&A failed for %s", drug_name)
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status.edit_text("Something went wrong answering that (not counted). Please try again.")
         return
 
