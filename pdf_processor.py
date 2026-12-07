@@ -785,6 +785,7 @@ def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list
             seen.add(page)
             chapters.append({"title": ch["title"], "start_page": page})
     chapters.sort(key=lambda c: c["start_page"])
+    chapters = _restore_numbered(chapters, [c for i, c in enumerate(candidates) if i in drop or i in mismatch])
     if len(chapters) < 2:
         return None
     problem = _numbering_problem(chapters)
@@ -815,6 +816,44 @@ def _heading_moved(title: str, page_text: str, next_text: str) -> bool:
 _CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=\S)", re.I)
 
 
+def _chapter_no(title: str) -> int | None:
+    m = _CHAPTER_NO_RE.match(title)
+    return int(m.group(1)) if m else None
+
+
+def _restore_numbered(chapters: list[dict], removed: list[dict]) -> list[dict]:
+    """
+    Puts back bookmarks the check dropped that are plainly numbered chapters
+    filling a gap in the numbering, in page order between their neighbours
+    ("Chapter 11" between chapters 10 and 12). The check model sometimes drops
+    a real chapter (Beck lost chapters 1 and 4, Maudsley chapter 11).
+    """
+    by_no = {}
+    for c in chapters:
+        n = _chapter_no(c["title"])
+        if n is not None:
+            by_no.setdefault(n, c["start_page"])
+    if len(by_no) < 3 or len(by_no) < 0.6 * len(chapters):
+        return chapters
+    lo, hi = min(by_no), max(by_no)
+    pages = {c["start_page"] for c in chapters}
+    added = []
+    for c in removed:
+        n = _chapter_no(c["title"])
+        p = c["start_page"]
+        if n is None or n in by_no or not (min(1, lo) <= n <= hi) or p in pages:
+            continue
+        before = max((pg for k, pg in by_no.items() if k < n), default=0)
+        after = min((pg for k, pg in by_no.items() if k > n), default=10**9)
+        if before < p < after:
+            by_no[n] = p
+            pages.add(p)
+            added.append({"title": c["title"], "start_page": p})
+    if not added:
+        return chapters
+    return sorted(chapters + added, key=lambda c: c["start_page"])
+
+
 def _numbering_problem(chapters: list[dict]) -> str | None:
     """
     Why a bookmark chapter list can't be trusted, judged by the chapter
@@ -836,8 +875,8 @@ def _numbering_problem(chapters: list[dict]) -> str | None:
         return "chapter numbers out of order or repeated"
     present = set(nums)
     missing = sum(1 for n in range(nums[0], nums[-1] + 1) if n not in present)
-    # Starting at chapter 3 means 1 and 2 were missed; starting at 40 is a later volume.
-    if 2 < nums[0] <= 10:
+    # Starting at chapter 2 or 3 means the first ones were missed; starting at 40 is a later volume.
+    if 1 < nums[0] <= 10:
         missing += nums[0] - 1
     # A chapter whose bookmark has no number still fills a gap.
     missing -= len(chapters) - len(nums)
