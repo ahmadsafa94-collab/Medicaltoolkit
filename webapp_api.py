@@ -146,6 +146,14 @@ def _bearer_token(request: Request) -> str:
 
 
 def require_user(request: Request) -> dict:
+    """
+    Who is calling. user["id"] is the id their data is stored and counted
+    under: an account's data id whichever way it is used (accounts.data_uid),
+    else the Telegram id (guests, a Telegram user's own Premium, the admin).
+    user["tg_id"] is the real Telegram account, or None: only for what is
+    about the Telegram person -- sending a message (_chat_id), logging in
+    and out. Never send to user["id"].
+    """
     token = _bearer_token(request)
     if token:
         # The website / Android app: a session from logging in with the
@@ -153,21 +161,38 @@ def require_user(request: Request) -> dict:
         session = accounts.web_session(token)
         if session is None:
             raise ApiError(status_code=401, detail="Your sign-in has expired. Please log in again.")
-        user = {"id": session["uid"], "username": session["username"], "web": True}
+        user = {"id": session["uid"], "username": session["username"], "web": True, "tg_id": session.get("tg")}
     else:
         init_data = request.headers.get("x-telegram-init-data", "")
         try:
-            user = validate_init_data(init_data)
+            user = dict(validate_init_data(init_data))
         except AuthError as e:
             raise ApiError(status_code=401, detail=str(e))
+        user["tg_id"] = user["id"]
+        user["id"] = accounts.data_uid(user["tg_id"])
     # Same gate as the bot's _block_gate middleware: a blocked user must not
-    # keep using the mini app (which calls the same paid AI features).
-    if not subscriptions.is_admin(user["id"]) and subscriptions.is_blocked(user["id"]):
+    # keep using the mini app (which calls the same paid AI features). Both
+    # the Telegram person and the account's data id can be blocked.
+    tg_id = user.get("tg_id")
+    if not subscriptions.is_admin(user["id"]) and (
+        subscriptions.is_blocked(user["id"]) or (tg_id and tg_id != user["id"] and subscriptions.is_blocked(tg_id))
+    ):
         raise ApiError(status_code=403, detail="Your access to this bot has been suspended.")
     _request_user_id.set(user["id"])
     cost_ledger.current_user.set(user["id"])  # every AI call made for this request is charged to them
     request.state.user_id = user["id"]  # for the account activity log (AccountLogMiddleware)
     return user
+
+
+def _person_id(user: dict) -> int:
+    """The id the admin is shown for this caller (and can /replyuser to): their Telegram id when there is one."""
+    return _chat_id(user) or user["id"]
+
+
+def _chat_id(user: dict) -> int | None:
+    """The Telegram chat to send this caller a message or file in, or None (website only). Never a data id."""
+    tg_id = user.get("tg_id")
+    return int(tg_id) if tg_id and not accounts.is_data_id(tg_id) else None
 
 
 # ---------------------------------------------------------------------------
@@ -850,9 +875,12 @@ async def send_chapter_files(request: Request):
                 logger.exception("Splitting book %s into chapter files failed", book_id)
                 raise RuntimeError("Couldn't split this book into chapter files. Please try again.")
 
+            chat_id = _chat_id(user)
+            if chat_id is None:
+                raise RuntimeError("Chapter files are sent in Telegram: log in to the bot with this account first.")
             sent, total = await asyncio.wait_for(
                 send_documents_by_chat_id(
-                    tg_bot, user["id"], chapters, output_paths, get_reply_markup=build_chapter_ai_kb
+                    tg_bot, chat_id, chapters, output_paths, get_reply_markup=build_chapter_ai_kb
                 ),
                 timeout=SEND_CHAPTER_FILES_TIMEOUT_SECONDS,
             )
@@ -2022,8 +2050,11 @@ async def request_book_endpoint(request: Request):
             detail=f"You've sent {book_requests.MAX_REQUESTS_PER_DAY} book requests today -- please wait for the admin to answer those.",
         )
     username = user.get("username")
-    who = f"@{username}" if username else f"id {user['id']}"
-    record = book_requests.create_request(user["id"], who, url, note)
+    who = f"@{username}" if username else f"id {_person_id(user)}"
+    # The request is kept under the Telegram chat (the quote and the book are
+    # sent there) together with the data id whose shelf the book goes on.
+    chat_id = _chat_id(user)
+    record = book_requests.create_request(chat_id or user["id"], who, url, note, data_id=user["id"])
 
     note_line = f"\n\nNote from customer: {note}" if note else ""
     sent_to_any = False
@@ -2032,7 +2063,7 @@ async def request_book_endpoint(request: Request):
             await tg_bot.send_message(
                 chat_id=admin_id,
                 text=(
-                    f"📚 Book request from {who} (id {user['id']}):\n\n{url}{note_line}\n\n"
+                    f"📚 Book request from {who} (id {record['user_id']}):\n\n{url}{note_line}\n\n"
                     f"Reply with: /pricebook {record['request_id']} <price in USD, e.g. 12.50>"
                 ),
             )
@@ -2043,13 +2074,14 @@ async def request_book_endpoint(request: Request):
     if not sent_to_any:
         raise ApiError(status_code=502, detail="Couldn't reach the admin right now -- please try again later.")
 
-    try:
-        await tg_bot.send_message(
-            chat_id=user["id"],
-            text="📚 Your book request has been sent to the admin. You'll get a message right here in this chat once they quote a price.",
-        )
-    except TelegramAPIError:
-        logger.warning("Failed to send book-request confirmation to chat_id=%s", user["id"])
+    if chat_id is not None:
+        try:
+            await tg_bot.send_message(
+                chat_id=chat_id,
+                text="📚 Your book request has been sent to the admin. You'll get a message right here in this chat once they quote a price.",
+            )
+        except TelegramAPIError:
+            logger.warning("Failed to send book-request confirmation to chat_id=%s", chat_id)
 
     return JSONResponse({"sent": True, "request_id": record["request_id"]})
 
@@ -2208,10 +2240,16 @@ async def _deliver_file(request: Request, user: dict, data: bytes, filename: str
             "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{urllib.parse.quote(filename)}",
             "Cache-Control": "no-store",
         })
+    chat_id = _chat_id(user)
+    if chat_id is None:
+        raise ApiError(
+            status_code=502,
+            detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
+        )
     try:
-        await tg_bot.send_document(chat_id=user["id"], document=BufferedInputFile(data, filename=filename), caption=caption)
+        await tg_bot.send_document(chat_id=chat_id, document=BufferedInputFile(data, filename=filename), caption=caption)
     except TelegramAPIError:
-        logger.exception("Failed to send %s to chat_id=%s", filename, user["id"])
+        logger.exception("Failed to send %s to chat_id=%s", filename, chat_id)
         raise ApiError(
             status_code=502,
             detail="Couldn't send that to your Telegram chat. Make sure you've started a chat with the bot, then try again.",
@@ -3561,7 +3599,7 @@ async def bug_report(request: Request):
             if data:
                 images.append((data, (f.content_type or "").split(";")[0].strip().lower()))
     username = user.get("username") or accounts.username_for(user["id"])
-    who = f"{username} (account)" if username else f"Telegram user {user['id']}"
+    who = f"{username} (account)" if username else f"Telegram user {_person_id(user)}"
     if subscriptions.is_admin(user["id"]):
         who += " [admin]"
     try:
@@ -3619,7 +3657,7 @@ async def suggest_book(request: Request):
     user = require_user(request)
     body = await _json_body(request)
     username = user.get("username")
-    who = f"@{username}" if username else f"id {user['id']}"
+    who = f"@{username}" if username else f"id {_person_id(user)}"
     specialty = body.get("specialty") if isinstance(body.get("specialty"), str) else None
     try:
         item = shared_library.add_suggestion(user["id"], who, specialty, body.get("title"), body.get("note"))
@@ -3630,7 +3668,7 @@ async def suggest_book(request: Request):
         + (f" for {item['specialty']}" if item["specialty"] else "")
         + f":\n\n📖 {item['title']}"
         + (f"\n📝 {item['note']}" if item["note"] else "")
-        + f"\n\nReply: /replyuser {user['id']} <message>"
+        + f"\n\nReply: /replyuser {_person_id(user)} <message>"
     )
     for admin_id in ADMIN_USER_IDS:
         try:
@@ -3658,14 +3696,14 @@ async def send_feedback(request: Request):
     _feedback_times[user["id"]] = recent + [now]
     kind = body.get("kind") if body.get("kind") in _FEEDBACK_KINDS else "feedback"
     username = user.get("username")
-    who = f"@{username}" if username else f"id {user['id']}"
+    who = f"@{username}" if username else f"id {_person_id(user)}"
     try:
         path = os.path.join(STORAGE_DIR, "_feedback.jsonl")
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"at": now, "user_id": user["id"], "who": who, "kind": kind, "text": text}, ensure_ascii=False) + "\n")
     except OSError:
         logger.exception("Couldn't save feedback from %s", who)
-    message = f"{_FEEDBACK_KINDS[kind]} from {who}:\n\n{text}\n\nReply: /replyuser {user['id']} <message>"
+    message = f"{_FEEDBACK_KINDS[kind]} from {who}:\n\n{text}\n\nReply: /replyuser {_person_id(user)} <message>"
     delivered = False
     for admin_id in ADMIN_USER_IDS:
         try:
@@ -4057,7 +4095,7 @@ async def login_endpoint(request: Request):
         raise ApiError(status_code=400, detail="You're already logged in.")
     body = await _json_body(request)
     try:
-        name = await asyncio.to_thread(accounts.login, user["id"], body.get("username"), body.get("password"))
+        name = await asyncio.to_thread(accounts.login, user["tg_id"], body.get("username"), body.get("password"))
     except accounts.AccountError as e:
         raise ApiError(status_code=400, detail=str(e))
     return JSONResponse({"username": name})
@@ -4070,7 +4108,7 @@ async def logout_endpoint(request: Request):
         # unlink the account from its Telegram account.
         accounts.web_logout(_bearer_token(request))
         return JSONResponse({"ok": True})
-    accounts.logout(user["id"])
+    accounts.logout(user["tg_id"])
     return JSONResponse({"ok": True})
 
 

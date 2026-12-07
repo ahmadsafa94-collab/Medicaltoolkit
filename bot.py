@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 
@@ -112,6 +113,7 @@ import notes_flow
 import ui_text
 import pdf_export
 import session_cache
+import accounts
 import subscriptions
 import cost_ledger
 import user_history
@@ -140,9 +142,15 @@ async def _block_gate(handler, event, data):
     blocked, so an accidental self-block can't lock anyone out of /admin.
     """
     user = data.get("event_from_user")
+    acting = None
     if user is not None:
-        cost_ledger.current_user.set(user.id)  # AI calls while handling this update are charged to them
-    if user is None or subscriptions.is_admin(user.id) or not subscriptions.is_blocked(user.id):
+        # The id this person's data and spending are kept under: their
+        # account's data id when logged in, else their Telegram id.
+        acting = accounts.data_uid(user.id)
+        cost_ledger.current_user.set(acting)  # AI calls while handling this update are charged to them
+    if user is None or subscriptions.is_admin(user.id) or not (
+        subscriptions.is_blocked(user.id) or (acting != user.id and subscriptions.is_blocked(acting))
+    ):
         return await handler(event, data)
     try:
         if event.callback_query is not None:
@@ -448,7 +456,7 @@ async def cmd_help(message: Message):
 
 @dp.message(ButtonText(BTN_MY_PLAN))
 async def btn_my_plan(message: Message):
-    await customer_flow._show_plan(message.answer, message.from_user.id)
+    await customer_flow._show_plan(message.answer, accounts.data_uid(message.from_user.id))
 
 
 @dp.message(ButtonText(BTN_LANGUAGE))
@@ -458,7 +466,7 @@ async def btn_language(message: Message):
 
 @dp.message(ButtonText(BTN_DRUGS_INFO))
 async def btn_drugs_info(message: Message):
-    lang = subscriptions.get_language(message.from_user.id)
+    lang = subscriptions.get_language(accounts.data_uid(message.from_user.id))
     title = ui_text.t(lang, "💊 Drugs Info")
     await message.answer(
         f"*{title}*\n\n{ui_text.t(lang, 'Pick one:')}",
@@ -479,7 +487,7 @@ async def btn_calculators(message: Message):
 
 @dp.message(ButtonText(BTN_STUDY_TOOLS))
 async def btn_study_tools(message: Message):
-    lang = subscriptions.get_language(message.from_user.id)
+    lang = subscriptions.get_language(accounts.data_uid(message.from_user.id))
     title = ui_text.t(lang, "🧠 Study Tools")
     await message.answer(
         f"*{title}*\n\n{ui_text.t(lang, 'Pick one:')}",
@@ -577,13 +585,13 @@ async def handle_study_pdfsplit(callback: CallbackQuery, state: FSMContext):
 @dp.callback_query(F.data == "study:askbooks")
 async def handle_study_askbooks(callback: CallbackQuery):
     await callback.answer()
-    await show_book_picker(callback.message.answer, callback.from_user.id)
+    await show_book_picker(callback.message.answer, accounts.data_uid(callback.from_user.id))
 
 
 @dp.callback_query(F.data == "study:bookmarks")
 async def handle_study_bookmarks(callback: CallbackQuery):
     await callback.answer()
-    await _send_bookmarks(callback.message.answer, callback.from_user.id)
+    await _send_bookmarks(callback.message.answer, accounts.data_uid(callback.from_user.id))
 
 
 @dp.inline_query()
@@ -779,7 +787,7 @@ async def handle_dose_suggestion_picked(callback: CallbackQuery):
         return
     await callback.answer()
     sent = await callback.message.answer("Loading...")
-    await _show_dose_menu(sent.edit_text, sections, sections.get("_name", "this drug"), callback.from_user.id)
+    await _show_dose_menu(sent.edit_text, sections, sections.get("_name", "this drug"), accounts.data_uid(callback.from_user.id))
 
 
 @dp.message(Command("dose"))
@@ -791,7 +799,7 @@ async def cmd_dose(message: Message):
         )
         return
 
-    await _dose_lookup_and_show(message.answer, args[1].strip(), user_id=message.from_user.id)
+    await _dose_lookup_and_show(message.answer, args[1].strip(), user_id=accounts.data_uid(message.from_user.id))
 
 
 @dp.callback_query(F.data.startswith("bm:add:"))
@@ -804,9 +812,9 @@ async def handle_bookmark_add(callback: CallbackQuery):
 
     name = sections.get("_name", "this drug")
     try:
-        result = await user_history.add_bookmark(callback.from_user.id, name)
+        result = await user_history.add_bookmark(accounts.data_uid(callback.from_user.id), name)
     except Exception:
-        logger.exception("Failed to add bookmark for user %s", callback.from_user.id)
+        logger.exception("Failed to add bookmark for user %s", accounts.data_uid(callback.from_user.id))
         await callback.answer("Couldn't save that bookmark right now.", show_alert=True)
         return
 
@@ -858,7 +866,7 @@ async def handle_pdf_export(callback: CallbackQuery):
 
 @dp.message(Command("recent"))
 async def cmd_recent(message: Message):
-    names = await user_history.get_recent(message.from_user.id)
+    names = await user_history.get_recent(accounts.data_uid(message.from_user.id))
     if not names:
         await message.answer("No recent lookups yet -- try /dose <drug name> first.")
         return
@@ -885,7 +893,7 @@ async def _send_bookmarks(answer_fn, user_id: int) -> None:
 
 @dp.message(Command("bookmarks"))
 async def cmd_bookmarks(message: Message):
-    await _send_bookmarks(message.answer, message.from_user.id)
+    await _send_bookmarks(message.answer, accounts.data_uid(message.from_user.id))
 
 
 @dp.message(Command("unbookmark"))
@@ -895,7 +903,7 @@ async def cmd_unbookmark(message: Message):
         await message.answer("Usage: /unbookmark <drug name> (must match a name shown in /bookmarks)")
         return
 
-    removed = await user_history.remove_bookmark(message.from_user.id, args[1].strip())
+    removed = await user_history.remove_bookmark(accounts.data_uid(message.from_user.id), args[1].strip())
     if removed:
         await message.answer(f"Removed {args[1].strip()} from your bookmarks.")
     else:
@@ -917,9 +925,9 @@ async def handle_redo_lookup(callback: CallbackQuery):
         return
 
     names = await (
-        user_history.get_recent(callback.from_user.id)
+        user_history.get_recent(accounts.data_uid(callback.from_user.id))
         if source == "recent"
-        else user_history.get_bookmarks(callback.from_user.id)
+        else user_history.get_bookmarks(accounts.data_uid(callback.from_user.id))
     )
     if idx < 0 or idx >= len(names):
         await callback.answer(
@@ -929,7 +937,7 @@ async def handle_redo_lookup(callback: CallbackQuery):
         return
 
     await callback.answer()
-    await _dose_lookup_and_show(callback.message.answer, names[idx], user_id=callback.from_user.id)
+    await _dose_lookup_and_show(callback.message.answer, names[idx], user_id=accounts.data_uid(callback.from_user.id))
 
 
 @dp.message(Command("glossary"))
@@ -1220,8 +1228,11 @@ async def handle_book_delivery_document(message: Message, state: FSMContext):
         )
         return
 
-    customer_id = record["user_id"]
-    library_dir = os.path.join(user_dir(customer_id), "library")
+    # The shelf the book goes on (the customer's data id: their account's,
+    # when they are logged in to one) and the Telegram chat it is sent to.
+    shelf_id = accounts.data_uid(record.get("data_id") or record["user_id"])
+    customer_id = accounts.chat_id_for(record["user_id"])
+    library_dir = os.path.join(user_dir(shelf_id), "library")
     os.makedirs(library_dir, exist_ok=True)
     dest_path = unique_path(os.path.join(library_dir, safe_pdf_filename(file_name)))
 
@@ -1245,11 +1256,13 @@ async def handle_book_delivery_document(message: Message, state: FSMContext):
         page_count = 0
 
     book_title = os.path.splitext(file_name)[0].strip() or "Requested book"
-    library.add_book(customer_id, book_title, dest_path, page_count, source="request")
+    library.add_book(shelf_id, book_title, dest_path, page_count, source="request")
     book_store.upload_async(dest_path)  # the lasting copy, in the bucket
     book_requests.set_delivered(request_id)
 
     try:
+        if customer_id is None:
+            raise TelegramAPIError(method=None, message="the customer has no Telegram chat")
         with open(dest_path, "rb") as f:
             pdf_bytes = f.read()
         await bot.send_document(
@@ -1260,12 +1273,12 @@ async def handle_book_delivery_document(message: Message, state: FSMContext):
     except TelegramAPIError:
         logger.exception("Failed to send delivered book to customer %s", customer_id)
         await status.edit_text(
-            f"Added to user {customer_id}'s Book Shelf, but couldn't send them the file directly "
+            f"Added to user {record['user_id']}'s Book Shelf, but couldn't send them the file directly "
             "(they may have blocked the bot)."
         )
         return
 
-    await status.edit_text(f"✅ Delivered to user {customer_id} -- added to their Book Shelf and sent as a file.")
+    await status.edit_text(f"✅ Delivered to user {record['user_id']} -- added to their Book Shelf and sent as a file.")
 
 
 def _pdf_failure_text(pdf_path: str) -> str:
@@ -1317,12 +1330,12 @@ async def handle_pdf_split_only(message: Message, state: FSMContext):
     # One private folder per upload: two PDFs sent together used to share
     # "chapters_split_only", so one upload's cleanup deleted the other's
     # chapter files mid-send.
-    workdir = tempfile.mkdtemp(prefix="split-", dir=user_dir(message.from_user.id))
+    workdir = tempfile.mkdtemp(prefix="split-", dir=user_dir(accounts.data_uid(message.from_user.id)))
     local_pdf_path = os.path.join(workdir, safe_pdf_filename(file_name))
     output_dir = os.path.join(workdir, "chapters")
 
     try:
-        subscriptions.consume(message.from_user.id, "books")
+        subscriptions.consume(accounts.data_uid(message.from_user.id), "books")
     except subscriptions.QuotaExceeded as e:
         shutil.rmtree(workdir, ignore_errors=True)
         await status_msg.edit_text(str(e))
@@ -1334,7 +1347,7 @@ async def handle_pdf_split_only(message: Message, state: FSMContext):
         await bot.download_file(file.file_path, destination=local_pdf_path, timeout=120)
     except Exception:
         logger.exception("Failed to download uploaded PDF for split-only")
-        subscriptions.refund(message.from_user.id, "books")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "books")
         shutil.rmtree(workdir, ignore_errors=True)
         await status_msg.edit_text("Couldn't download that file from Telegram. Please send it again.")
         return
@@ -1400,7 +1413,7 @@ async def handle_pdf_split_only(message: Message, state: FSMContext):
             await message.answer("Done. Tap ✂️ PDF Splitter again anytime.")
     finally:
         if not succeeded:
-            subscriptions.refund(message.from_user.id, "books")
+            subscriptions.refund(accounts.data_uid(message.from_user.id), "books")
         shutil.rmtree(workdir, ignore_errors=True)
 
 
@@ -1458,7 +1471,7 @@ async def handle_pdf_upload(message: Message):
     # The slot is RESERVED for the whole run (shelf_slot), not just checked:
     # a bare check let five PDFs sent together all pass a 2-book limit,
     # since none of them was on the shelf yet when the others looked.
-    uid = message.from_user.id
+    uid = accounts.data_uid(message.from_user.id)
     try:
         slot = subscriptions.shelf_slot(uid, library.count_toward_shelf_limit(uid))
         slot.__enter__()
@@ -1480,7 +1493,7 @@ async def handle_pdf_upload(message: Message):
 
 async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
     """The body of handle_pdf_upload, run while it holds a shelf slot and a "books" unit."""
-    uid = message.from_user.id
+    uid = accounts.data_uid(message.from_user.id)
     status_msg = await message.answer("Got it. Downloading...")
     succeeded = False
 
@@ -1695,6 +1708,13 @@ async def _daily_flashcard_reminder_loop():
         try:
             for user_id in subscriptions.all_user_ids():
                 try:
+                    # The cards are kept under the data id; the reminder goes
+                    # to the Telegram chat logged in to that account, if any.
+                    if accounts.data_uid(user_id) != user_id:
+                        continue  # a logged-in Telegram id: reminded through its account's entry
+                    chat_id = accounts.chat_id_for(user_id)
+                    if chat_id is None:
+                        continue  # an account used only on the website
                     if not flashcards.should_send_reminder_today(user_id):
                         continue
                     books = library.list_books(user_id)
@@ -1704,7 +1724,7 @@ async def _daily_flashcard_reminder_loop():
                     if due <= 0:
                         continue
                     await bot.send_message(
-                        chat_id=user_id,
+                        chat_id=chat_id,
                         text=f"🗂 You have {due} flashcard(s) due for review today. "
                         "Tap 🧠 Study Tools -> 🗂 Flashcards to review them.",
                     )
@@ -1757,6 +1777,18 @@ async def main():
     back up, not a retry loop in here.
     """
     os.makedirs(STORAGE_DIR, exist_ok=True)
+    # One account, one set of data: before anything is served, merge what
+    # accounts still have under their Telegram ids into their data ids
+    # (once per account; see data_migration).
+    try:
+        import data_migration
+        await asyncio.to_thread(data_migration.run_startup)
+    except Exception:
+        logger.exception("Shared-data migration failed (the bot starts anyway; it is tried again at the next start)")
+        try:
+            admin_log.record_error(sys.exc_info()[1], "Shared-data migration failed")
+        except Exception:
+            pass
     book_store.start_background_sync()  # books into the Railway bucket; the volume becomes a cache
     if not WEBAPP_URL:
         logger.warning(

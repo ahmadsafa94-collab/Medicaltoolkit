@@ -40,6 +40,7 @@ import ui_text
 import library
 import pdf_qa
 import session_cache
+import accounts
 import subscriptions
 from config import QA_INDEXING_TIMEOUT_SECONDS, WEBAPP_URL, scaled_timeout
 from keyboards import cancel_kb, book_picker_kb
@@ -63,7 +64,7 @@ async def show_book_picker(answer_fn, user_id: int) -> None:
     """
     answer_fn/user_id rather than a Message: a callback_query-triggered
     caller (e.g. bot.py's "study:askbooks" handler) must pass
-    callback.from_user.id, NOT callback.message.from_user.id -- the latter
+    accounts.data_uid(callback.from_user.id), NOT callback.message.from_user.id -- the latter
     is the BOT (sender of the message the inline keyboard is attached to),
     not the tapping user.
     """
@@ -97,7 +98,7 @@ async def show_book_picker(answer_fn, user_id: int) -> None:
 
 @router.message(Command("ask"))
 async def cmd_ask(message: Message):
-    await show_book_picker(message.answer, message.from_user.id)
+    await show_book_picker(message.answer, accounts.data_uid(message.from_user.id))
 
 
 @router.message(Command("cancel"), BookQAStates.awaiting_question)
@@ -109,7 +110,7 @@ async def cmd_cancel_ask(message: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("askbook:"))
 async def handle_book_pick(callback: CallbackQuery, state: FSMContext):
     book_id = callback.data.split(":", 1)[1]
-    book = library.get_book(callback.from_user.id, book_id)
+    book = library.get_book(accounts.data_uid(callback.from_user.id), book_id)
     if book is None:
         await callback.answer("That book isn't available anymore.", show_alert=True)
         return
@@ -138,7 +139,7 @@ async def handle_book_question(message: Message, state: FSMContext):
         return
 
     try:
-        subscriptions.consume(message.from_user.id, "questions")
+        subscriptions.consume(accounts.data_uid(message.from_user.id), "questions")
     except subscriptions.QuotaExceeded as e:
         await message.answer(str(e))
         return
@@ -148,21 +149,21 @@ async def handle_book_question(message: Message, state: FSMContext):
     try:
         result = await asyncio.wait_for(
             pdf_qa.answer_question(
-                book_id, question, language=subscriptions.get_language(message.from_user.id), title=title
+                book_id, question, language=subscriptions.get_language(accounts.data_uid(message.from_user.id)), title=title
             ),
             timeout=_QA_ANSWER_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status_msg.edit_text("That took too long and wasn't counted. Please try again.")
         return
     except pdf_qa.IndexingError as e:
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status_msg.edit_text(f"{e} (Not counted.)")
         return
     except Exception:
         logger.exception("Book Q&A failed for book_id=%s", book_id)
-        subscriptions.refund(message.from_user.id, "questions")
+        subscriptions.refund(accounts.data_uid(message.from_user.id), "questions")
         await status_msg.edit_text("Something went wrong answering that (not counted). Please try again.")
         return
 
@@ -193,7 +194,7 @@ async def handle_index_request(callback: CallbackQuery):
         await callback.answer("This request expired. Open the book from 📚 Book Shelf and try again.", show_alert=True)
         return
 
-    user_id = callback.from_user.id
+    user_id = accounts.data_uid(callback.from_user.id)
     book_id = pending.get("book_id")
     book = library.get_book(user_id, book_id) if book_id else None
     if book is None:

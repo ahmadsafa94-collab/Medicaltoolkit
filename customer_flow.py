@@ -24,6 +24,7 @@ import book_requests
 import language
 import library
 from telegram_helpers import md
+import accounts
 import subscriptions
 import ui_text
 from config import (
@@ -136,7 +137,7 @@ async def _send_to_admin(tg_bot, **kwargs):
 
 @router.message(Command("myplan"))
 async def cmd_my_plan(message: Message):
-    await _show_plan(message.answer, message.from_user.id)
+    await _show_plan(message.answer, accounts.data_uid(message.from_user.id))
 
 
 async def _show_plan(answer_fn, user_id: int):
@@ -412,7 +413,7 @@ async def handle_language_set(callback: CallbackQuery):
     if lang not in language.SUPPORTED_LANGUAGES:
         await callback.answer()
         return
-    subscriptions.set_language(callback.from_user.id, lang)
+    subscriptions.set_language(accounts.data_uid(callback.from_user.id), lang)
     await callback.answer(f"Language set to {lang}.")
 
     # Translate the menu labels now, while the user is watching and a brief
