@@ -854,7 +854,7 @@ def _chapter_lines(chapters: list[dict], previews: list[str] | None = None, raw:
         p = c["start_page"]
         line = f"p{p} {c['title']}"
         if raw is not None and raw.get(c["title"]) not in (None, p):
-            line += f"  (bookmark p{raw[c['title']]}, moved {p - raw[c['title']]:+d})"
+            line += f"  (bookmark p{raw[c["title"]]})"
         if previews and 0 < p <= len(previews):
             line += "\n      page: " + " ".join(previews[p - 1].split())[:70]
         out.append(line)
