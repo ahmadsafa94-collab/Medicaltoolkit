@@ -121,6 +121,31 @@ def main() -> None:
     assert subscriptions.account_credit_status("dr.di")["extra"] == before + 100, answers
     assert sum(1 for st, b in answers if st == 200 and b.get("changed")) == 1, answers
 
+    # Cut off mid-order (a restart between the change and its note): the retry doesn't apply it twice
+    def forget(note):
+        with accounts._lock:
+            accounts._set_shop_note(note, None, None)
+    # credits added, the claim left "pending": a fresh claim waits; a stale one is retried without adding again
+    before = subscriptions.account_credit_status("dr.di")["extra"]
+    assert accounts.shop_credits_claim("dr.di", "Order #8 unit 1")
+    subscriptions.add_extra_credits(50, username="dr.di", order="Order #8 unit 1")
+    assert post("/credits", {"username": "dr.di", "credits": 50, "note": "Order #8 unit 1"})[1]["changed"] is False
+    notes = accounts._load_shop_notes(); notes["Order #8 unit 1"]["at"] -= 600; accounts._save_shop_notes(notes)
+    status, body = post("/credits", {"username": "dr.di", "credits": 50, "note": "Order #8 unit 1"})
+    assert status == 200 and body["extra"] == before + 50, (status, body)
+    assert accounts._load_shop_notes()["Order #8 unit 1"]["state"] == "done"
+    # a renewal applied, its note lost: not applied again
+    end = accounts.account("dr.di")["expires_at"]
+    assert post("/renew", {"username": "dr.di", "tier": "max", "days": 30, "note": "Order #8 unit 2"})[1]["changed"]
+    forget("Order #8 unit 2")
+    status, body = post("/renew", {"username": "dr.di", "tier": "max", "days": 30, "note": "Order #8 unit 2"})
+    assert status == 200 and not body["changed"] and abs(body["expires_at"] - (end + 30 * day)) < 1, (status, body)
+    # a new account made, its note lost: the retry answers as before instead of "username taken"
+    assert post("", {**new, "username": "late.one", "email": "late@mail.com", "note": "Order #8 unit 3"})[0] == 200
+    forget("Order #8 unit 3")
+    status, body = post("", {**new, "username": "late.one", "email": "late@mail.com", "note": "Order #8 unit 3"})
+    assert status == 200 and body["again"], (status, body)
+
     # without the key variable the endpoints don't exist
     os.environ["SHOP_API_KEY"] = ""
     assert post("/check", {"username": "dr.di"})[0] == 404 and post("", new)[0] == 404

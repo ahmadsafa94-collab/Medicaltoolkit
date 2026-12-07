@@ -18,6 +18,14 @@ import language as _language
 import ui_text
 
 
+def data_offer_kb(username: str) -> InlineKeyboardMarkup:
+    """After a Telegram login: bring this Telegram account's earlier books and notes into the account, or keep them apart."""
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📥 Bring them into this account", callback_data=f"dmove:y:{username}")],
+        [InlineKeyboardButton(text="Keep them apart", callback_data=f"dmove:n:{username}")],
+    ])
+
+
 def open_app_kb(webapp_url: str, is_admin: bool = False) -> InlineKeyboardMarkup | None:
     """
     The bot's only menu: one button that opens the mini app (where every

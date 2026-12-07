@@ -371,6 +371,11 @@ def _plan(user_id: int) -> tuple[str | None, tuple | None]:
         payer = acct.get("paid_by")
         if payer and _own_premium(int(payer)):
             return clean_tier(_load(int(payer)).get("premium_tier")), ("account", acct["username"])
+        # Acting as the account's data id with no plan from the account: the
+        # logged-in Telegram account's own Premium still applies.
+        tg = acct.get("telegram_id")
+        if int(user_id) == acct.get("data_id") and tg and _own_premium(int(tg)):
+            return clean_tier(_load(int(tg)).get("premium_tier")), ("sub", int(tg))
     if _own_premium(user_id):
         return clean_tier(_load(user_id).get("premium_tier")), ("sub", int(user_id))
     return None, None
@@ -585,7 +590,8 @@ def credit_bar_text(status: dict) -> list[str]:
     return lines
 
 
-def add_extra_credits(credits: float, user_id: int | None = None, username: str | None = None) -> float:
+def add_extra_credits(credits: float, user_id: int | None = None, username: str | None = None,
+                      order: str = "") -> float:
     """
     Add (or, negative, take back) extra credits -- a pack bought in the sales
     bot -- on an account (`username`) or a Telegram user's own Premium
@@ -603,8 +609,15 @@ def add_extra_credits(credits: float, user_id: int | None = None, username: str 
         else:
             tier = clean_tier(rec.get("premium_tier"))
             status = _status_for(tier, owner)
+        orders = list(rec.get("shop_orders") or [])
+        if order and order in orders:      # this order's credits were added before: not again
+            return status["extra"] if status else 0.0
         new = max(0.0, (status["extra"] if status else 0.0) + float(credits))
-        _owner_update(owner, {"extra_credits": round(new, 2)})
+        fields = {"extra_credits": round(new, 2)}
+        if order and owner[0] == "account":
+            import accounts
+            fields["shop_orders"] = (orders + [order])[-accounts.SHOP_ORDERS_KEPT:]
+        _owner_update(owner, fields)
     return new
 
 

@@ -560,6 +560,9 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
     if clean_days(days) is None:
         raise AccountError("Choose a number of days.")
     with _lock:
+        made = _load().get(name)
+        if note and made is not None and made.get("note") == note and not _shop_note_state(note, name):
+            _set_shop_note(note, name, "done")      # made by this order; the note wasn't written (a crash)
         if _shop_note_state(note, name):
             acct = _load().get(name)
             if acct is None:
@@ -588,8 +591,9 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
     note = str(note or "")[:200]
     name = clean_username(username)
     with _lock:
-        if _shop_note_state(note, name):
-            a = _load().get(name) or {}
+        a = _load().get(name) or {}
+        if _shop_note_state(note, name) or (note and note in (a.get("shop_orders") or [])):
+            _set_shop_note(note, name, "done")
             return {"tier": clean_tier(a.get("tier")), "expires_at": a.get("expires_at"), "changed": False}
         now = time.time()
 
@@ -605,6 +609,8 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
                 a["expires_at"] = now + d * 86400
                 a["access_days"] = d
             a["tier"] = tier
+            if note:
+                a["shop_orders"] = ((a.get("shop_orders") or []) + [note])[-SHOP_ORDERS_KEPT:]
             return {"tier": tier, "expires_at": a["expires_at"], "changed": True}
 
         result = _update(name, apply)
@@ -612,6 +618,12 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
     log_event(name, {"kind": "access_changed", "detail": f"sales bot: {TIERS[tier]['label']}, {d} days ({note})"})
     _enforce_devices(name)
     return result
+
+
+# A credit-pack claim still "pending" after this long was cut off (a restart); it may be claimed again,
+# and subscriptions.add_extra_credits skips it if the credits were in fact added (the account's shop_orders).
+_PENDING_STALE = 120
+SHOP_ORDERS_KEPT = 200
 
 
 def shop_credits_claim(username, note: str) -> bool:
@@ -625,7 +637,9 @@ def shop_credits_claim(username, note: str) -> bool:
             raise AccountError("There is no Medical Toolkit account with that username.")
         if a.get("disabled"):
             raise AccountError("That account is disabled.")
-        if _shop_note_state(note, name):
+        state = _shop_note_state(note, name)
+        stale = state == "pending" and time.time() - (_load_shop_notes()[note].get("at") or 0) > _PENDING_STALE
+        if state and not stale:
             return False
         _set_shop_note(note, name, "pending")
     return True
@@ -695,7 +709,7 @@ def _update(username: str, fn) -> dict:
     return result
 
 
-_CREDIT_FIELDS = ("extra_credits", "credits_cycle_start")
+_CREDIT_FIELDS = ("extra_credits", "credits_cycle_start", "shop_orders")
 
 
 def update_fields(username, fields: dict) -> None:

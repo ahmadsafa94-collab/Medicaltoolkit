@@ -148,6 +148,30 @@ async def _show_plan(answer_fn, user_id: int):
     )
 
 
+@router.callback_query(F.data.startswith("dmove:"))
+async def data_offer_answer(callback: CallbackQuery):
+    """The answer to "bring your earlier books and notes into this account?" (webapp_api._offer_earlier_data)."""
+    import data_migration
+    _, choice, username = (callback.data.split(":", 2) + ["", ""])[:3]
+    tg = callback.from_user.id
+    acct = accounts.linked_account(tg)
+    if not acct or acct["username"] != username:
+        await callback.answer("You're no longer logged in to that account.", show_alert=True)
+        return
+    if choice == "y":
+        stats = await asyncio.to_thread(data_migration.accept_offer, tg, username)
+        text = (f"Done: {stats['books']} book(s) and your notes are now in {username}."
+                if stats is not None else "They were already moved.")
+    else:
+        await asyncio.to_thread(data_migration.decline, tg, username)
+        text = "Kept apart. You'll see them whenever you're logged out."
+    await callback.answer()
+    try:
+        await callback.message.edit_text(text)
+    except TelegramAPIError:
+        pass
+
+
 @router.callback_query(F.data.startswith("plan:buy:"))
 async def handle_buy_plan(callback: CallbackQuery):
     """A "buy" button in an old My Plan message: plans are sold in the sales bot."""

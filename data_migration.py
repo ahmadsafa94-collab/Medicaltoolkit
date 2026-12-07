@@ -156,6 +156,13 @@ def _archive(src_root: str, rel: str) -> None:
     os.replace(src, dest)
 
 
+def _set_aside(path: str) -> None:
+    """An unreadable file is renamed next to itself (".unreadable-<time>"), never deleted."""
+    dest = f"{path}.unreadable-{int(time.time())}-{secrets.token_hex(2)}"
+    os.replace(path, dest)
+    logger.warning("Shared data: %s isn't readable JSON; set aside as %s", path, dest)
+
+
 def _merge_file(src_root: str, dst_root: str, rel: str) -> bool:
     src = os.path.join(src_root, rel)
     dst = os.path.join(dst_root, rel)
@@ -167,11 +174,12 @@ def _merge_file(src_root: str, dst_root: str, rel: str) -> bool:
     if os.path.exists(dst):
         dst_data = _read_json(dst)
         if dst_data is None:
-            logger.warning("Shared data: %s isn't readable JSON; %s left in place", dst, src)
-            return False
-        merged = merge_values(dst_data, src_data)
-        if merged != dst_data:
-            _write_json(dst, merged)
+            _set_aside(dst)
+            _write_json(dst, src_data)
+        else:
+            merged = merge_values(dst_data, src_data)
+            if merged != dst_data:
+                _write_json(dst, merged)
     else:
         _write_json(dst, src_data)
     _archive(src_root, rel)
@@ -193,8 +201,8 @@ def _merge_shelf(src_id: int, dst_id: int) -> int:
     dst_path = os.path.join(_user_path(dst_id), "library.json")
     dst_reg = _read_json(dst_path) if os.path.exists(dst_path) else {}
     if not isinstance(dst_reg, dict):
-        logger.warning("Shared data: %s isn't readable; %s left in place", dst_path, src_path)
-        return 0
+        _set_aside(dst_path)
+        dst_reg = {}
     out = dict(dst_reg)
     added = 0
     for book_id, entry in src_reg.items():
@@ -423,7 +431,8 @@ def run_startup() -> dict:
         former = _former_logins()
         for tg, name in unfinished:      # a move a crash interrupted
             try:
-                if adopt(tg, name, carry_spend=False):
+                linked = (data.get(name) or {}).get("telegram_id")
+                if adopt(tg, name, carry_spend=bool(linked) and int(linked) == tg):
                     report["moved"] += 1
             except Exception:
                 logger.exception("Shared data: finishing the move of %s into %s failed", tg, name)
@@ -436,14 +445,12 @@ def run_startup() -> dict:
                         report["skipped"].append((int(tg), name, "admin"))
                     elif adopt(int(tg), name, carry_spend=True):
                         report["moved"] += 1
+                # Telegram accounts that were logged in to it before and aren't
+                # now are not merged here: one may have logged out on purpose,
+                # or be someone else. Each is asked at its next login instead.
                 for old, names in sorted(former.items()):
-                    if name not in names or old in linked_now or old in ADMIN_USER_IDS:
-                        continue
-                    if len(names) > 1:
-                        report["skipped"].append((old, name, "logged in to several accounts"))
-                        continue
-                    if adopt(old, name, carry_spend=False):
-                        report["moved"] += 1
+                    if name in names and old not in linked_now and old not in ADMIN_USER_IDS:
+                        report["skipped"].append((old, name, "logged in before, not now: asked at its next login"))
                 accounts._update(name, lambda a: a.__setitem__("data_merged", time.time()))
                 report["accounts"] += 1
             except Exception:
@@ -463,6 +470,67 @@ def _safety_backup() -> None:
             logger.warning("SHARED DATA backup before migrating: %s (%d files)", result["key"], result["files"])
     except Exception:
         logger.exception("Shared data: the backup before migrating failed (the migration keeps spare copies itself)")
+
+
+# ---------------------------------------------------------------------
+# Asking at a login: data a Telegram account kept under its own id
+# ---------------------------------------------------------------------
+
+def _unmoved_summary(telegram_id: int) -> dict:
+    """{"books": n, "files": n} still stored under this Telegram id (its subscription file aside)."""
+    root = _user_path(telegram_id)
+    out = {"books": 0, "files": 0}
+    if not os.path.isdir(root):
+        return out
+    reg = _read_json(os.path.join(root, "library.json"))
+    if isinstance(reg, dict):
+        out["books"] = len(reg)
+    for dirpath, dirnames, filenames in os.walk(root):
+        if os.path.relpath(dirpath, root) == ".":
+            dirnames[:] = [d for d in dirnames if d not in _SKIP_TOP and not d.startswith(("upload-", "split-", "."))]
+        for fn in filenames:
+            rel = os.path.relpath(os.path.join(dirpath, fn), root)
+            if fn.endswith(".json") and not fn.startswith(".") and ".tmp" not in fn \
+                    and rel not in _SKIP_FILES and rel not in ("library.json", "subscription.json"):
+                out["files"] += 1
+    return out
+
+
+def offer_for(telegram_id: int, username: str) -> dict | None:
+    """
+    After a Telegram login: what this Telegram account still keeps under its
+    own id (books, notes, ...) that it could bring into the account, or None
+    (nothing there, an admin, already moved, or the person said no before).
+    Nothing moves without the person pressing the button (accept_offer).
+    """
+    try:
+        tg = int(telegram_id)
+        if tg in ADMIN_USER_IDS or accounts.is_data_id(tg) or accounts.account_data_id(username) is None:
+            return None
+        moves = _load_moves()
+        if str(tg) in moves["moved"] or str(tg) in moves.get("declined", {}):
+            return None
+        found = _unmoved_summary(tg)
+        return found if (found["books"] or found["files"]) else None
+    except Exception:
+        logger.exception("Couldn't check %s for data to bring into %s", telegram_id, username)
+        return None
+
+
+def accept_offer(telegram_id: int, username: str) -> dict | None:
+    """The person pressed "bring them in": only while this Telegram account is still logged in to that account."""
+    acct = accounts.linked_account(int(telegram_id))
+    if not acct or acct["username"] != username:
+        return None
+    return adopt(int(telegram_id), username, carry_spend=False)
+
+
+def decline(telegram_id: int, username: str) -> None:
+    """The person chose to keep them apart: not asked again; nothing moves."""
+    with _lock:
+        moves = _load_moves()
+        moves.setdefault("declined", {})[str(int(telegram_id))] = {"username": username, "ts": time.time()}
+        _write_json(_MOVES_PATH, moves)
 
 
 def seed_on_login(telegram_id: int, username: str) -> None:

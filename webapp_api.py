@@ -4141,7 +4141,37 @@ async def login_endpoint(request: Request):
         name = await asyncio.to_thread(accounts.login, user["tg_id"], body.get("username"), body.get("password"))
     except accounts.AccountError as e:
         raise ApiError(status_code=400, detail=str(e))
+    asyncio.create_task(_offer_earlier_data(user["tg_id"], name))
     return JSONResponse({"username": name})
+
+
+async def _offer_earlier_data(telegram_id: int, username: str) -> None:
+    """
+    Books and notes this Telegram account kept under its own id before it
+    logged in: the person is asked in the chat whether to bring them into
+    the account (shared with everyone who uses it) or keep them apart.
+    """
+    import data_migration
+    from keyboards import data_offer_kb
+    found = await asyncio.to_thread(data_migration.offer_for, telegram_id, username)
+    if not found:
+        return
+    what = []
+    if found["books"]:
+        what.append(f"{found['books']} book(s)")
+    if found["files"]:
+        what.append("notes, flashcards, patients or history")
+    try:
+        await tg_bot.send_message(
+            telegram_id,
+            f"You're logged in to {username}. This Telegram account still has its own "
+            f"{' and '.join(what)} from before.\n\nBring them into {username}? Everyone who "
+            f"uses {username} (here and on medicaltoolkit.app) will see them. If you keep them "
+            f"apart, you'll see them again whenever you're logged out.",
+            reply_markup=data_offer_kb(username),
+        )
+    except Exception:
+        logger.warning("Couldn't ask %s about earlier data for %s", telegram_id, username)
 
 
 async def logout_endpoint(request: Request):
@@ -4329,7 +4359,7 @@ async def shop_account_credits(request: Request):
             return name, False
         added = False
         try:
-            subscriptions.add_extra_credits(credits, username=name)
+            subscriptions.add_extra_credits(credits, username=name, order=note)
             added = True
         except ValueError as e:
             raise accounts.AccountError(str(e))
