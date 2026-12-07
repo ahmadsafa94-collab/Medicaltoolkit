@@ -847,8 +847,18 @@ async def cmd_model_trial(message: Message):
 _bookmark_test_running = False
 
 
-def _chapter_lines(chapters: list[dict]) -> str:
-    return "\n".join(f"p{c['start_page']} {c['title']}" for c in chapters)
+def _chapter_lines(chapters: list[dict], previews: list[str] | None = None, raw: dict | None = None) -> str:
+    """One line per chapter; with previews, the start of that page's text, and "(moved +1)" when the check shifted it."""
+    out = []
+    for c in chapters:
+        p = c["start_page"]
+        line = f"p{p} {c['title']}"
+        if raw is not None and raw.get(c["title"]) not in (None, p):
+            line += f"  (bookmark p{raw[c['title']]}, moved {p - raw[c['title']]:+d})"
+        if previews and 0 < p <= len(previews):
+            line += "\n      page: " + " ".join(previews[p - 1].split())[:70]
+        out.append(line)
+    return "\n".join(out)
 
 
 @router.message(Command("bookmarktest"))
@@ -901,7 +911,9 @@ async def cmd_bookmark_test(message: Message):
                     same = len({c['start_page'] for c in got} & {c['start_page'] for c in now})
                     verdict = f"{len(got)} chapters from bookmarks; now {len(now)}; same start page: {same}"
                 lines.append(f"• {b['title'][:60]} ({len(previews)} pages): {verdict}")
-                cols = "".join(f"<td><pre>{_html.escape(_chapter_lines(lst))}</pre></td>" for lst in (now, got or []))
+                raw = {c["title"]: c["start_page"] for opt in options for c in opt}
+                cols = (f"<td><pre>{_html.escape(_chapter_lines(now, previews))}</pre></td>"
+                        f"<td><pre>{_html.escape(_chapter_lines(got or [], previews, raw))}</pre></td>")
                 rows.append(f"<tr><td>{_html.escape(b['title'])}<br><small>{_html.escape(verdict)}</small></td>{cols}</tr>")
             report = ("<!doctype html><meta charset=utf-8><title>Bookmark test</title><style>body{font:13px system-ui}"
                       "td{border:1px solid #ccc;vertical-align:top;padding:6px}pre{white-space:pre-wrap;margin:0}</style>"
