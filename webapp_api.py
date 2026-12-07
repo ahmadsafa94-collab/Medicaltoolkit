@@ -4158,9 +4158,9 @@ async def admin_account_credits(request: Request):
     return JSONResponse({"credits": await asyncio.to_thread(run)})
 
 
-async def shop_account_create(request: Request):
-    """The sales bot (@MedicAccounts_bot) registers an account a customer paid for. Not a user call: it carries the
-    shared key SHOP_API_KEY in X-Shop-Key. Without that variable set the endpoint is off (404)."""
+def _require_shop(request: Request) -> None:
+    """A call from the sales bot (@MedicAccounts_bot): it carries the shared key SHOP_API_KEY in X-Shop-Key. Without
+    that variable set these endpoints are off (404)."""
     import hmac
 
     key = os.environ.get("SHOP_API_KEY", "").strip()
@@ -4168,21 +4168,97 @@ async def shop_account_create(request: Request):
         raise ApiError(status_code=404, detail="Not found.")
     if not hmac.compare_digest(request.headers.get("X-Shop-Key", "").encode(), key.encode()):
         raise ApiError(status_code=403, detail="Wrong key.")
+
+
+def _shop_tier(body: dict) -> str:
+    tier = body.get("tier")
+    if tier not in TIERS:
+        raise ApiError(status_code=400, detail="Choose a plan: basic, pro or max.")
+    return tier
+
+
+async def shop_account_create(request: Request):
+    """The sales bot registers a new account a customer paid for: {username, password, email, tier, days, note}.
+    The same order (note) sent again for the account it made answers 200 again."""
+    _require_shop(request)
     body = await _json_body(request)
     if not body.get("password"):
         raise ApiError(status_code=400, detail="A password is needed.")
+    tier = _shop_tier(body)
+    if accounts.clean_days(body.get("days")) is None:
+        raise ApiError(status_code=400, detail="Choose a number of days.")
     note = _text(body, "note", 200)
     try:
         existing = accounts.account(accounts.clean_username(body.get("username")))
     except accounts.AccountError:
         existing = None
     if existing and note and existing.get("note") == note:   # the same order sent again (a timed-out try): done
-        return JSONResponse({"username": accounts.clean_username(body.get("username")), "again": True})
+        return JSONResponse({"username": accounts.clean_username(body.get("username")), "again": True,
+                             "tier": existing.get("tier"), "expires_at": existing.get("expires_at")})
     name, password = await asyncio.to_thread(
         _account_call, accounts.create_account, body.get("username"), str(body.get("password")),
-        note, body.get("email"), body.get("days"),
+        note, body.get("email"), body.get("days"), tier,
     )
-    return JSONResponse({"username": name})
+    made = accounts.account(name) or {}
+    return JSONResponse({"username": name, "tier": tier, "expires_at": made.get("expires_at")})
+
+
+async def shop_account_check(request: Request):
+    """Does this username exist (for a renewal or a credit pack), or is it free (for a new account)?"""
+    _require_shop(request)
+    body = await _json_body(request)
+    try:
+        name = accounts.clean_username(body.get("username"))
+    except accounts.AccountError as e:
+        return JSONResponse({"valid": False, "exists": False, "detail": str(e)})
+    a = accounts.account(name)
+    renewable = bool(a) and (a.get("access") or "full") == "full" and not a.get("disabled") and a.get("expires_at") is not None
+    return JSONResponse({"valid": True, "exists": bool(a), "renewable": renewable, "username": name,
+                         "tier": accounts.clean_tier(a.get("tier")) if a else None,
+                         "expires_at": a.get("expires_at") if a else None})
+
+
+async def shop_account_renew(request: Request):
+    """The sales bot: a plan bought for an existing account: {username, tier, days, note}. See accounts.shop_renew."""
+    _require_shop(request)
+    body = await _json_body(request)
+    result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), _shop_tier(body),
+                                     body.get("days"), _text(body, "note", 200))
+    return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
+
+
+async def shop_account_credits(request: Request):
+    """The sales bot: a credit pack bought for an existing account: {username, credits, note}. Applied once per note."""
+    _require_shop(request)
+    body = await _json_body(request)
+    try:
+        credits = float(body.get("credits"))
+    except (TypeError, ValueError):
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    if not 0 < credits <= 100000:
+        raise ApiError(status_code=400, detail="Enter a number of credits.")
+    note = _text(body, "note", 200)
+
+    def run():
+        name = accounts.clean_username(body.get("username"))
+        a = accounts.account(name)
+        if not a:
+            raise accounts.AccountError("No such account.")
+        if a.get("disabled"):
+            raise accounts.AccountError("That account is disabled.")
+        if note and note in (a.get("shop_orders") or []):   # this order was applied before
+            return name, False
+        try:
+            subscriptions.add_extra_credits(credits, username=name)
+        except ValueError as e:
+            raise accounts.AccountError(str(e))
+        accounts.shop_note_once(name, note)   # marked only once the credits are on the account
+        accounts.log_event(name, {"kind": "credits", "detail": f"+{credits:g} extra credits (sales bot: {note})"})
+        return name, True
+
+    name, changed = await asyncio.to_thread(_account_call, run)
+    status = await asyncio.to_thread(subscriptions.account_credit_status, name)
+    return JSONResponse({"username": name, "changed": changed, "extra": (status or {}).get("extra")})
 
 
 async def admin_account_access(request: Request):
@@ -4328,6 +4404,9 @@ routes = [
     Route("/api/admin/accounts", admin_accounts_list, methods=["GET"]),
     Route("/api/admin/accounts", admin_account_create, methods=["POST"]),
     Route("/api/shop/account", shop_account_create, methods=["POST"]),
+    Route("/api/shop/account/check", shop_account_check, methods=["POST"]),
+    Route("/api/shop/account/renew", shop_account_renew, methods=["POST"]),
+    Route("/api/shop/account/credits", shop_account_credits, methods=["POST"]),
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),

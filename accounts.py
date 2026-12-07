@@ -202,6 +202,12 @@ def login(telegram_id: int, username, password) -> str:
             if other_name != name and other.get("telegram_id") and int(other["telegram_id"]) == int(telegram_id):
                 other["telegram_id"] = None
         acct["telegram_id"] = int(telegram_id)
+        # Every Telegram account that used this account stays counted for its credits (account_user_ids), so
+        # logging out and in from another one, or on the website, doesn't hand out the month's credits again.
+        seen = acct.setdefault("spend_ids", [])
+        if int(telegram_id) not in seen:
+            seen.append(int(telegram_id))
+            del seen[:-30]
         acct["linked_at"] = now
         acct["last_login"] = now
         _save(data)
@@ -362,6 +368,69 @@ def set_access(username, days=None, mode: str = "extend") -> dict:
     return result
 
 
+def shop_renew(username, tier, days, note: str = "") -> dict:
+    """
+    A plan bought in the sales bot for an account that exists: the same
+    plan adds `days` after its end date (from now if it has ended); another
+    plan starts now and lasts `days` (what was left of the old one isn't
+    carried over). `note` names the order ("Order #12 unit 3"): the same
+    note sent again changes nothing. Returns {tier, expires_at, changed}.
+    """
+    if tier not in TIERS:
+        raise AccountError("Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + ".")
+    d = clean_days(days)
+    if d is None:
+        raise AccountError("Choose a number of days.")
+    now = time.time()
+    note = str(note or "")[:200]
+
+    def apply(a):
+        if (a.get("access") or "full") != "full":
+            raise AccountError("That account can't be renewed here.")
+        if a.get("disabled"):
+            raise AccountError("That account is disabled.")
+        done = a.setdefault("shop_orders", [])
+        if note and note in done:
+            return {"tier": clean_tier(a.get("tier")), "expires_at": a.get("expires_at"), "changed": False}
+        if a.get("expires_at") is None:
+            raise AccountError("That account has no end date, so there is nothing to renew.")
+        same = clean_tier(a.get("tier")) == tier
+        if same and a["expires_at"] > now:
+            a["expires_at"] = a["expires_at"] + d * 86400
+            a["access_days"] = (a.get("access_days") or 0) + d
+        else:
+            a["access_start"] = now
+            a["expires_at"] = now + d * 86400
+            a["access_days"] = d
+        a["tier"] = tier
+        if note:
+            done.append(note)
+            del done[:-50]
+        return {"tier": tier, "expires_at": a["expires_at"], "changed": True}
+
+    name = clean_username(username)
+    result = _update(name, apply)
+    if result["changed"]:
+        log_event(name, {"kind": "access_changed", "detail": f"sales bot: {TIERS[tier]['label']}, {d} days ({note})"})
+        _enforce_devices(name)
+    return result
+
+
+def shop_note_once(username, note: str) -> bool:
+    """Marks a sales-bot order as applied to this account. False when it was applied before."""
+    note = str(note or "")[:200]
+
+    def apply(a):
+        done = a.setdefault("shop_orders", [])
+        if note in done:
+            return {"new": False}
+        done.append(note)
+        del done[:-50]
+        return {"new": True}
+
+    return bool(_update(username, apply)["new"]) if note else True
+
+
 def set_email(username, email) -> None:
     email = clean_email(email)
     name = clean_username(username)
@@ -398,7 +467,8 @@ def account(username) -> dict | None:
 def account_user_ids(username) -> list[int]:
     """Every user id this account has acted as: its Telegram account and its website id."""
     a = _load().get(str(username or "").strip().lower()) or {}
-    return [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)]
+    ids = [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)]
+    return list(dict.fromkeys(ids + [int(i) for i in a.get("spend_ids") or []]))
 
 
 def _update(username: str, fn) -> dict:
