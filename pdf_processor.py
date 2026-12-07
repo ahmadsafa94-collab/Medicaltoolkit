@@ -633,7 +633,6 @@ def detect_chapters_cached(pdf_path: str, progress_cb=None) -> list[dict]:
 
 _CHAPTERISH_RE = re.compile(r"^\s*(chapter|chap\.?|ch\.)\s*[\dIVXLC]+\b|^\s*\d{1,3}\s*[.:)\-\u2013\u2014]?\s+[A-Za-z]", re.I)
 _CHECK_BATCH = 400          # bookmarks per check call
-_MAX_MISMATCH = 0.2         # more bookmarks than this not matching their page: don't trust the outline
 _MAX_CANDIDATES = 1200      # a real book has far fewer chapters; a crafted outline with thousands would buy dozens of AI calls
 
 
@@ -701,7 +700,7 @@ def bookmark_candidates(pdf_path: str, total_pages: int) -> list[list[dict]]:
 
 
 def _check_batch(batch: list[dict], offset: int, previews: list[str]) -> dict | None:
-    """One CHAPTER_CHECK_MODEL call over bookmarks offset.. -> {"drop", "next_page", "mismatch"} or None."""
+    """One CHAPTER_CHECK_MODEL call over bookmarks offset.. -> {"drop": entry numbers that aren't chapters} or None."""
     lines = []
     for i, ch in enumerate(batch):
         p = ch["start_page"]
@@ -710,16 +709,12 @@ def _check_batch(batch: list[dict], offset: int, previews: list[str]) -> dict | 
     system = (
         "You check a medical textbook PDF's bookmarks before they are used as its chapter list. Each entry "
         "gives a bookmark title, the start of the page it points to, and the start of the following page.\n"
-        "Return ONLY a JSON object, no markdown: "
-        '{"drop": [...], "next_page": [...], "mismatch": [...]} with entry numbers:\n'
-        "- drop: entries that are not chapters: cover, title page, copyright, contents, preface, foreword, "
-        "acknowledgements, contributors, abbreviations, index, appendix lists, answer keys, and part/section/"
-        "unit headings that only group chapters, and sub-sections inside a chapter (e.g. Introduction, Summary, "
-        "References, Case study, '1.2 ...'). Keep real chapters, numbered or not.\n"
-        "- next_page: entries whose heading is not on their page but at the top of the NEXT page.\n"
-        "- mismatch: entries whose heading appears on neither page (the bookmark points somewhere else).\n"
-        "Leave an entry out of all three lists when it is a chapter starting on its page. Page text may be "
-        "empty or garbled for some pages: then judge by the title alone and do not call it a mismatch."
+        'Return ONLY a JSON object, no markdown: {"drop": [...]} with the numbers of the entries that are '
+        "not chapters: cover, title page, copyright, contents, preface, foreword, acknowledgements, "
+        "contributors, abbreviations, index, appendix lists, answer keys, part/section/unit headings that "
+        "only group chapters, and sub-sections inside a chapter (e.g. Introduction, Summary, References, "
+        "Case study, '1.2 ...'). Keep every real chapter, numbered or not; when unsure, keep it. Page text "
+        "may be empty, garbled, or not show the heading (a picture page): then judge by the title alone."
     )
     response = client.messages.create(
         model=pick(CHAPTER_CHECK_MODEL),
@@ -743,7 +738,7 @@ def _check_batch(batch: list[dict], offset: int, previews: list[str]) -> dict | 
     if not isinstance(data, dict):
         return None
     clean = lambda key: {i for i in data.get(key) or [] if isinstance(i, int) and not isinstance(i, bool)}
-    return {"drop": clean("drop"), "next_page": clean("next_page"), "mismatch": clean("mismatch")}
+    return {"drop": clean("drop")}
 
 
 def chapters_from_bookmarks(pdf_path: str, previews: list[str]) -> list[dict] | None:
@@ -761,31 +756,34 @@ def chapters_from_bookmarks(pdf_path: str, previews: list[str]) -> list[dict] | 
 
 
 def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list[dict] | None:
-    drop, nxt, mismatch = set(), set(), set()
+    # A bookmark's page is taken as it is. The check model used to be asked
+    # which bookmarks don't match their page or belong one page on, but its
+    # answers changed from run to run (MGH: 0 of 54 one day, 45 of 61 the
+    # next) and its one-page moves were wrong (Beck: the chapter opener has
+    # no title in its text, the next page has it as a running head). The page
+    # text can't settle it either -- openers are often pictures -- so the
+    # match rate is only logged; what rejects an outline is its numbering.
+    judged = [m for m in (_title_on_page(c["title"], c["start_page"], previews) for c in candidates) if m is not None]
+    if judged:
+        logger.info("Bookmarks of %s: %d of %d titles found near their page",
+                    os.path.basename(pdf_path), judged.count(True), len(judged))
+    drop = set()
     for off in range(0, len(candidates), _CHECK_BATCH):
         result = _check_batch(candidates[off:off + _CHECK_BATCH], off, previews)
         if result is None:
             logger.info("Bookmark check gave no usable answer for %s", os.path.basename(pdf_path))
             return None
         drop |= result["drop"]
-        nxt |= result["next_page"]
-        mismatch |= result["mismatch"]
-    if len(mismatch - drop) > _MAX_MISMATCH * len(candidates):
-        logger.info("Bookmarks of %s don't match their pages (%d of %d); detecting with the AI",
-                    os.path.basename(pdf_path), len(mismatch - drop), len(candidates))
-        return None
     seen, chapters = set(), []
     for i, ch in enumerate(candidates):
-        if i in drop or i in mismatch:
+        if i in drop:
             continue
         page = ch["start_page"]
-        if i in nxt and page < len(previews) and _heading_moved(ch["title"], previews[page - 1], previews[page]):
-            page += 1
         if page not in seen:
             seen.add(page)
             chapters.append({"title": ch["title"], "start_page": page})
     chapters.sort(key=lambda c: c["start_page"])
-    chapters = _restore_numbered(chapters, [c for i, c in enumerate(candidates) if i in drop or i in mismatch])
+    chapters = _restore_numbered(chapters, [c for i, c in enumerate(candidates) if i in drop])
     if len(chapters) < 2:
         return None
     problem = _numbering_problem(chapters)
@@ -799,18 +797,19 @@ def _title_words(text: str) -> list[str]:
     return [w for w in re.findall(r"[a-z]{4,}", text.lower()) if w not in ("chapter", "with", "from", "that", "this")]
 
 
-def _heading_moved(title: str, page_text: str, next_text: str) -> bool:
+def _title_on_page(title: str, page: int, previews: list[str]) -> bool | None:
     """
-    Confirms the check model's "heading is on the next page": the title's words
-    are at the top of the next page and not on the bookmarked one. A shift the
-    text doesn't back up is not made, since the bookmark itself is usually exact.
+    Do the bookmark title's words appear at the top of its page, or of the
+    page before or after (a chapter opener is often a picture or drop-cap page
+    whose title isn't in the text, with the title as the next page's running
+    head)? None when there is nothing to judge by: a title without real
+    words, or pages without text.
     """
-    words = _title_words(title)[:4]
-    if not words:
-        return False
-    here = sum(w in page_text[:400].lower() for w in words)
-    there = sum(w in next_text[:400].lower() for w in words)
-    return there > here and there >= max(1, (len(words) + 1) // 2)
+    words = _title_words(title)[:5]
+    near = " ".join(previews[i] for i in (page - 2, page - 1, page) if 0 <= i < len(previews)).lower()
+    if not words or len(near) < 60:
+        return None
+    return sum(w in near for w in words) >= (len(words) + 1) // 2
 
 
 _CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=\S)", re.I)
