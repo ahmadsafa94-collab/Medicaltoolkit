@@ -775,11 +775,15 @@ def _checked(pdf_path: str, candidates: list[dict], previews: list[str]) -> list
             return None
         drop |= result["drop"]
     # The check model also dropped real chapters, differently each run
-    # (Synopsis 22-33, Stahl's chapter 13, the first two drugs of a Stahl
-    # guide). It may only drop what isn't plainly a chapter: a numbered title,
-    # or a title found on its own page that isn't front/back matter or a
-    # part heading, is kept whatever it says.
-    drop = {i for i in drop if i < len(candidates) and not _plainly_chapter(candidates[i], previews)}
+    # (Synopsis 22-33, Stahl's chapter 13). In an outline of numbered
+    # chapters it may only drop what isn't one: a numbered title that isn't
+    # front/back matter or a part heading is kept whatever it says. (Keeping
+    # every title found on its page as well let cover pages, "Contributing
+    # Authors" and "Video Contents" through, so unnumbered outlines -- drug
+    # guides -- stay with the model's answer.)
+    numbered = sum(1 for c in candidates if _chapter_no(c["title"]) is not None)
+    if numbered >= 3 and numbered >= 0.6 * len(candidates):
+        drop = {i for i in drop if i < len(candidates) and not _plainly_chapter(candidates[i])}
     seen, chapters = set(), []
     for i, ch in enumerate(candidates):
         if i in drop:
@@ -820,21 +824,23 @@ def _title_on_page(title: str, page: int, previews: list[str]) -> bool | None:
 
 # "12 Mood disorders", "Chapter 12: ...", "12. ..." -- not "12.3 Lithium" (a section).
 _CHAPTER_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=[^\d\s])", re.I)
+# The leading number of any numbered title, sections included ("21.10.7 ..." -> 21):
+# what the numbering check judges, so an outline of sections reads as repeats.
+_LEAD_NO_RE = re.compile(r"^\s*(?:chapter|chap\.?|ch\.)?\s*(\d{1,3})(?:\s*[.:)\-–—]\s*|\s+)(?=\S)", re.I)
 _NOT_CHAPTER_RE = re.compile(
     r"^\s*(cover|title page|half title|copyright|dedication|contents|table of contents|preface|foreword|"
-    r"acknowledg|about the (author|editor)|contributors|abbreviations|list of |index|glossary|appendi|"
+    r"acknowledg|about the (author|editor)|contribut|abbreviations|list of |index|glossary|appendi|cme |video|"
+    r"inside (front|back) cover|how to (use|make)|suggested reading|"
     r"references|bibliography|further reading|introduction$|summary$|answers?\b|part\b|section\b|unit\b|volume\b)",
     re.I,
 )
 
 
-def _plainly_chapter(ch: dict, previews: list[str]) -> bool:
+def _plainly_chapter(ch: dict) -> bool:
     title = ch["title"]
     if _NOT_CHAPTER_RE.match(title) or title.isupper() and len(title) > 12:
         return False  # all-caps titles are usually part headings ("1 - THE PRACTICE OF MEDICINE")
-    if _chapter_no(title) is not None:
-        return True
-    return _title_on_page(title, ch["start_page"], previews) is True
+    return _chapter_no(title) is not None
 
 
 def _chapter_no(title: str) -> int | None:
@@ -885,7 +891,7 @@ def _numbering_problem(chapters: list[dict]) -> str | None:
     """
     nums = []
     for ch in chapters:
-        m = _CHAPTER_NO_RE.match(ch["title"])
+        m = _LEAD_NO_RE.match(ch["title"])
         if m:
             nums.append(int(m.group(1)))
     if len(nums) < 3 or len(nums) < 0.6 * len(chapters):
@@ -899,8 +905,6 @@ def _numbering_problem(chapters: list[dict]) -> str | None:
     # Starting at chapter 2 or 3 means the first ones were missed; starting at 40 is a later volume.
     if 1 < nums[0] <= 10:
         missing += nums[0] - 1
-    # A chapter whose bookmark has no number still fills a gap.
-    missing -= len(chapters) - len(nums)
     # One gap is forgiven (a chapter whose bookmark the check dropped, e.g. a short
     # intro); Oxford Handbook, missing 1, 2 and 5, is not.
     if missing > max(1, len(nums) // 20):
