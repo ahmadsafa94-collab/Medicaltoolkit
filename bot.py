@@ -1281,6 +1281,7 @@ def _pdf_failure_text(pdf_path: str) -> str:
 
 
 @dp.message(F.document, SplitStates.awaiting_pdf)
+@subscriptions.ai_action
 async def handle_pdf_split_only(message: Message, state: FSMContext):
     """
     The ✂️ PDF Splitter button's document handler -- registered (and so
@@ -1411,6 +1412,7 @@ async def handle_restore_file(message: Message):
 
 
 @dp.message(F.document)
+@subscriptions.ai_action
 async def handle_pdf_upload(message: Message):
     """
     Download a PDF, split it into chapters with AI, register it in the
@@ -1514,6 +1516,14 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
         book_title = os.path.splitext(file_name)[0].strip() or "Untitled book"
         # Already in the specialty library? Then it isn't added (everyone can read that copy).
         dup = await asyncio.to_thread(book_dupes.find, [book_title, file_name], local_pdf_path)
+        if not dup:
+            try:
+                subscriptions.require_credits(uid)   # the check is an AI call: only while credits are left
+            except subscriptions.QuotaExceeded as e:
+                subscriptions.refund(uid, "books")
+                shutil.rmtree(workdir, ignore_errors=True)
+                await status_msg.edit_text(str(e))
+                return
         verdict = None if dup else await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
         if verdict and verdict.get("book_title"):
             dup = await asyncio.to_thread(book_dupes.find, [verdict["book_title"]])

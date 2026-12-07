@@ -66,10 +66,33 @@ def main() -> None:
     assert status == 200 and body["changed"] and abs(body["expires_at"] - (end + 30 * day)) < 1, (status, body)
     status, body = post("/renew", {"username": "dr.di", "tier": "pro", "days": 30, "note": "Order #3 unit 7"})
     assert status == 200 and not body["changed"] and abs(body["expires_at"] - (end + 30 * day)) < 1, (status, body)
-    # another plan: starts now for the days bought
-    status, body = post("/renew", {"username": "dr.di", "tier": "max", "days": 30, "note": "Order #4 unit 8"})
-    assert status == 200 and body["tier"] == "max" and abs(body["expires_at"] - (time.time() + 30 * day)) < 60, (status, body)
+    # a purchase never makes an active plan worse (anyone can type a username): Pro with 120 days left can't become
+    # Basic, nor Max for 30 days (it would end sooner); Max for 180 days (ends later) starts now
+    end = accounts.account("dr.di")["expires_at"]
+    assert post("/renew", {"username": "dr.di", "tier": "basic", "days": 365, "note": "Order #4 unit 1"})[0] == 400
+    status, body = post("/renew", {"username": "dr.di", "tier": "max", "days": 30, "note": "Order #4 unit 2"})
+    assert status == 400 and "end before" in body["detail"], (status, body)
+    assert accounts.account("dr.di")["tier"] == "pro" and accounts.account("dr.di")["expires_at"] == end
+    chk = post("/check", {"username": "dr.di", "tier": "basic", "days": 30})[1]
+    assert "lower plan" in chk["renew_problem"], chk
+    assert post("/check", {"username": "dr.di", "tier": "pro", "days": 30})[1]["renew_problem"] is None
+    status, body = post("/renew", {"username": "dr.di", "tier": "max", "days": 180, "note": "Order #4 unit 8"})
+    assert status == 200 and body["tier"] == "max" and abs(body["expires_at"] - (time.time() + 180 * day)) < 60, (status, body)
     assert accounts.account("dr.di")["tier"] == "max"
+    # an ended plan may be followed by any plan
+    accounts._update("dr.di", lambda x: x.__setitem__("expires_at", time.time() - day))
+    status, body = post("/renew", {"username": "dr.di", "tier": "basic", "days": 30, "note": "Order #4 unit 9"})
+    assert status == 200 and body["tier"] == "basic" and abs(body["expires_at"] - (time.time() + 30 * day)) < 60, (status, body)
+    accounts._update("dr.di", lambda x: x.update(tier="max", expires_at=time.time() + 180 * day))
+    # one order note is applied to one account only
+    post("", {**new, "username": "other.one", "email": "o@mail.com", "note": "Order #9 unit 1"})
+    status, body = post("/renew", {"username": "other.one", "tier": "pro", "days": 30, "note": "Order #3 unit 7"})
+    assert status == 400 and "another account" in body["detail"], (status, body)
+    # the same new-account order sent again with another password: the account gets the password being delivered
+    assert post("", {**new, "username": "other.one", "email": "o@mail.com", "password": "Changed-99", "note": "Order #9 unit 1"})[0] == 200
+    assert accounts._check_account("Changed-99", accounts._load()["other.one"])
+    assert post("/check", {"username": "x.y.z", "email": "o@mail.com"})[1]["email_taken"] is True
+    assert post("", {**new, "days": "abc", "note": "z"})[0] == 400 and post("", {**new, "days": 99999, "note": "z"})[0] == 400
     # refused: unknown account, unknown plan, no days
     assert post("/renew", {"username": "nobody", "tier": "pro", "days": 30, "note": "n"})[0] in (400, 404)
     assert post("/renew", {"username": "dr.di", "tier": "gold", "days": 30, "note": "n"})[0] == 400
@@ -87,6 +110,16 @@ def main() -> None:
     assert post("/credits", {"username": "dr.di", "credits": -5, "note": "y"})[0] == 400
     assert post("/credits", {"username": "dr.di", "credits": "many", "note": "y"})[0] == 400
     assert subscriptions.account_credit_status("dr.di")["extra"] == before + 400
+
+    # four requests for one credit order at once: added once
+    import threading
+    before = subscriptions.account_credit_status("dr.di")["extra"]
+    answers = []
+    threads = [threading.Thread(target=lambda: answers.append(post("/credits", {"username": "dr.di", "credits": 100, "note": "Order #7 unit 1"})))
+               for _ in range(4)]
+    [t.start() for t in threads]; [t.join() for t in threads]
+    assert subscriptions.account_credit_status("dr.di")["extra"] == before + 100, answers
+    assert sum(1 for st, b in answers if st == 200 and b.get("changed")) == 1, answers
 
     # without the key variable the endpoints don't exist
     os.environ["SHOP_API_KEY"] = ""

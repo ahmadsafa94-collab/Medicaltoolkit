@@ -140,6 +140,7 @@ async def _get_chapter_entry(callback: CallbackQuery, cache_id: str) -> dict | N
 
 
 @router.callback_query(F.data.startswith("chai:sum:"))
+@subscriptions.ai_action
 async def handle_chapter_summarize(callback: CallbackQuery):
     cache_id = callback.data.split(":", 2)[2]
     entry = await _get_chapter_entry(callback, cache_id)
@@ -189,6 +190,7 @@ async def handle_chapter_summarize(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("chai:quiz:"))
+@subscriptions.ai_action
 async def handle_chapter_quiz(callback: CallbackQuery):
     cache_id = callback.data.split(":", 2)[2]
     entry = await _get_chapter_entry(callback, cache_id)
@@ -248,6 +250,7 @@ async def handle_chapter_quiz(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith("chai:mnem:"))
+@subscriptions.ai_action
 async def handle_chapter_mnemonics(callback: CallbackQuery):
     cache_id = callback.data.split(":", 2)[2]
     entry = await _get_chapter_entry(callback, cache_id)

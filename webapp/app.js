@@ -6697,9 +6697,13 @@ function creditMeterHtml(c, opts = {}) {
     `<div class="credit-top"><span>${ic("sparkles")} ${opts.title || "AI credits this month"}</span><b>${pct}% used</b></div>` +
     `<div class="credit-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>` +
     `<div class="credit-sub">${out
-      ? `AI is paused until <b>${escapeHtml(fmtCreditDate(c.resets_at))}</b>. Extra credits let you keep going now.`
+      ? (c.refills === false
+        ? `AI is paused: your plan ends before the next refill. Extra credits or a renewal let you keep going.`
+        : `AI is paused until <b>${escapeHtml(fmtCreditDate(c.resets_at))}</b>. Extra credits let you keep going now.`)
       : `<b>${fmtCredits(c.remaining)}</b> of ${fmtCredits(c.total)} left · about ${c.questions_left} questions`}</div>` +
-    `<div class="credit-sub muted">${c.extra ? `Includes ${fmtCredits(c.extra)} extra credits · ` : ""}Refills to ${fmtCredits(c.monthly)} on ${escapeHtml(fmtCreditDate(c.resets_at))}</div>` +
+    `<div class="credit-sub muted">${c.extra ? `Includes ${fmtCredits(c.extra)} extra credits · ` : ""}${c.refills === false
+      ? `No refill before your plan ends on ${escapeHtml(fmtCreditDate(c.plan_ends_at))}`
+      : `Refills to ${fmtCredits(c.monthly)} on ${escapeHtml(fmtCreditDate(c.resets_at))}`}</div>` +
     `</div>`;
 }
 

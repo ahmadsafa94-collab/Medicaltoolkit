@@ -55,7 +55,11 @@ _by_telegram: dict[int, dict] | None = None   # telegram id -> {username, access
 # paused, so a password can't be guessed by trying many.
 _FAIL_WINDOW = 15 * 60
 _MAX_FAILS_PER_TG = 5
-_MAX_FAILS_PER_USER = 10
+# Per account, from everywhere together: only against guessing spread over many Telegram accounts / addresses. Each
+# one is limited on its own (_MAX_FAILS_PER_TG, _MAX_FAILS_PER_CLIENT), so one person typing wrong passwords on
+# purpose can't lock the owner out (it took 10 before, 7 Dec 2026); the owner's own linked Telegram account is never
+# held by it.
+_MAX_FAILS_PER_USER = 100
 _fails_tg: dict[int, list[float]] = defaultdict(list)
 _fails_user: dict[str, list[float]] = defaultdict(list)
 
@@ -180,7 +184,8 @@ def login(telegram_id: int, username, password) -> str:
         tg_fails.append(now)
         raise AccountError("Wrong username or password.")
     user_fails = _fails_user[name] = _recent(_fails_user[name], now)
-    if len(user_fails) >= _MAX_FAILS_PER_USER:
+    own = (_load().get(name) or {}).get("telegram_id")
+    if len(user_fails) >= _MAX_FAILS_PER_USER and not (own and int(own) == int(telegram_id)):
         raise AccountError("Too many wrong attempts on this account. Try again in 15 minutes.")
     with _lock:
         data = _load()
@@ -205,7 +210,7 @@ def login(telegram_id: int, username, password) -> str:
         # Every Telegram account that used this account stays counted for its credits (account_user_ids), so
         # logging out and in from another one, or on the website, doesn't hand out the month's credits again.
         seen = acct.setdefault("spend_ids", [])
-        if int(telegram_id) not in seen:
+        if int(telegram_id) not in seen and int(telegram_id) not in ADMIN_USER_IDS:   # the admin's own spending never
             seen.append(int(telegram_id))
             del seen[:-30]
         acct["linked_at"] = now
@@ -368,67 +373,185 @@ def set_access(username, days=None, mode: str = "extend") -> dict:
     return result
 
 
+# ---------------------------------------------------------------------
+# The sales bot (@MedicAccounts_bot): orders applied to accounts
+# ---------------------------------------------------------------------
+# Each order unit carries a note ("Order #12 unit 3"). A note is applied to
+# one account only, once: _admin/shop_notes.json maps it to the account and
+# its state ("pending" while a credit pack is being added, then "done"), so
+# the same order sent again (a timed-out try, two taps) changes nothing, and
+# the same order sent for another username is refused.
+
+_SHOP_NOTES_PATH = os.path.join(_DIR, "shop_notes.json")
+_MAX_SHOP_NOTES = 20000
+
+
+def _load_shop_notes() -> dict:
+    try:
+        with open(_SHOP_NOTES_PATH) as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_shop_notes(notes: dict) -> None:
+    os.makedirs(_DIR, exist_ok=True)
+    if len(notes) > _MAX_SHOP_NOTES:
+        for key in sorted(notes, key=lambda k: notes[k].get("at", 0))[:len(notes) - _MAX_SHOP_NOTES]:
+            notes.pop(key, None)
+    tmp = f"{_SHOP_NOTES_PATH}.{secrets.token_hex(4)}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(notes, f)
+    os.replace(tmp, _SHOP_NOTES_PATH)
+
+
+def _shop_note_state(note: str, name: str) -> str | None:
+    """None: a new order. "done" / "pending": this order for this account. Raises for another account. Hold _lock."""
+    entry = _load_shop_notes().get(note) if note else None
+    if not entry:
+        return None
+    if entry.get("username") != name:
+        raise AccountError(f"This order was already applied to another account ({entry.get('username')}).")
+    return entry.get("state") or "done"
+
+
+def _set_shop_note(note: str, name: str, state: str | None) -> None:
+    """Record (state "pending"/"done") or forget (None) an order. Hold _lock."""
+    if not note:
+        return
+    notes = _load_shop_notes()
+    if state is None:
+        notes.pop(note, None)
+    else:
+        notes[note] = {"username": name, "state": state, "at": time.time()}
+    _save_shop_notes(notes)
+
+
+_TIER_ORDER = list(TIERS)
+
+
+def shop_renew_problem(acct: dict | None, tier: str, days, now: float | None = None) -> str | None:
+    """Why this plan can't be bought for this existing account, or None. A purchase for an account never makes it
+    worse, whoever buys it: the same plan is added after its end date; another plan while the current one is active
+    must be a higher one AND last past the current end date; an ended plan may be followed by any plan."""
+    now = time.time() if now is None else now
+    if not acct:
+        return "There is no Medical Toolkit account with that username."
+    if (acct.get("access") or "full") != "full":
+        return "That account can't be renewed here."
+    if acct.get("disabled"):
+        return "That account is disabled."
+    if acct.get("expires_at") is None:
+        return "That account has no end date, so there is nothing to renew."
+    if tier not in TIERS:
+        return "Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + "."
+    current = clean_tier(acct.get("tier"))
+    end = acct["expires_at"]
+    if end <= now or current == tier:
+        return None
+    until = time.strftime("%d %b %Y", time.gmtime(end))
+    if _TIER_ORDER.index(tier) < _TIER_ORDER.index(current):
+        return (f"That account has the {TIERS[current]['label']} plan until {until}. It can't be moved to a lower plan "
+                f"while that runs: choose {TIERS[current]['label']} (added after {until}) or a higher plan.")
+    d = clean_days(days) or 0
+    if now + d * 86400 < end:
+        return (f"That account's {TIERS[current]['label']} plan runs until {until}. A {TIERS[tier]['label']} plan "
+                "starts now and would end before that: choose a longer one.")
+    return None
+
+
+def email_in_use(email) -> bool:
+    email = clean_email(email)
+    return bool(email) and any(a.get("email") == email for a in _load().values())
+
+
+def shop_create(username, password: str, email, tier, days, note: str = "") -> dict:
+    """A new account a customer bought in the sales bot. The same order sent again answers as before (the password
+    becomes the one sent: it's what the customer is given). Returns {username, tier, expires_at, again}."""
+    note = str(note or "")[:200]
+    name = clean_username(username)
+    if tier not in TIERS:
+        raise AccountError("Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + ".")
+    if clean_days(days) is None:
+        raise AccountError("Choose a number of days.")
+    with _lock:
+        if _shop_note_state(note, name):
+            acct = _load().get(name)
+            if acct is None:
+                raise AccountError("That account was deleted.")
+            if not _check_account(str(password or ""), acct):
+                reset_password(name, str(password or ""))
+            return {"username": name, "tier": clean_tier(acct.get("tier")), "expires_at": acct.get("expires_at"),
+                    "again": True}
+        create_account(name, password, note, email, days, tier)
+        _set_shop_note(note, name, "done")
+        acct = _load().get(name) or {}
+    return {"username": name, "tier": tier, "expires_at": acct.get("expires_at"), "again": False}
+
+
 def shop_renew(username, tier, days, note: str = "") -> dict:
     """
-    A plan bought in the sales bot for an account that exists: the same
-    plan adds `days` after its end date (from now if it has ended); another
-    plan starts now and lasts `days` (what was left of the old one isn't
-    carried over). `note` names the order ("Order #12 unit 3"): the same
-    note sent again changes nothing. Returns {tier, expires_at, changed}.
+    A plan bought in the sales bot for an account that exists (shop_renew_problem says which are allowed): the same
+    plan adds `days` after its end date; a higher plan (or any plan once the old one has ended) starts now and lasts
+    `days`. `note` names the order: the same note again changes nothing. Returns {tier, expires_at, changed}.
     """
     if tier not in TIERS:
         raise AccountError("Choose a plan: " + ", ".join(t["label"] for t in TIERS.values()) + ".")
     d = clean_days(days)
     if d is None:
         raise AccountError("Choose a number of days.")
-    now = time.time()
     note = str(note or "")[:200]
-
-    def apply(a):
-        if (a.get("access") or "full") != "full":
-            raise AccountError("That account can't be renewed here.")
-        if a.get("disabled"):
-            raise AccountError("That account is disabled.")
-        done = a.setdefault("shop_orders", [])
-        if note and note in done:
-            return {"tier": clean_tier(a.get("tier")), "expires_at": a.get("expires_at"), "changed": False}
-        if a.get("expires_at") is None:
-            raise AccountError("That account has no end date, so there is nothing to renew.")
-        same = clean_tier(a.get("tier")) == tier
-        if same and a["expires_at"] > now:
-            a["expires_at"] = a["expires_at"] + d * 86400
-            a["access_days"] = (a.get("access_days") or 0) + d
-        else:
-            a["access_start"] = now
-            a["expires_at"] = now + d * 86400
-            a["access_days"] = d
-        a["tier"] = tier
-        if note:
-            done.append(note)
-            del done[:-50]
-        return {"tier": tier, "expires_at": a["expires_at"], "changed": True}
-
     name = clean_username(username)
-    result = _update(name, apply)
-    if result["changed"]:
-        log_event(name, {"kind": "access_changed", "detail": f"sales bot: {TIERS[tier]['label']}, {d} days ({note})"})
-        _enforce_devices(name)
+    with _lock:
+        if _shop_note_state(note, name):
+            a = _load().get(name) or {}
+            return {"tier": clean_tier(a.get("tier")), "expires_at": a.get("expires_at"), "changed": False}
+        now = time.time()
+
+        def apply(a):
+            problem = shop_renew_problem(a, tier, d, now)
+            if problem:
+                raise AccountError(problem)
+            if clean_tier(a.get("tier")) == tier and a["expires_at"] > now:
+                a["expires_at"] = a["expires_at"] + d * 86400
+                a["access_days"] = (a.get("access_days") or 0) + d
+            else:
+                a["access_start"] = now
+                a["expires_at"] = now + d * 86400
+                a["access_days"] = d
+            a["tier"] = tier
+            return {"tier": tier, "expires_at": a["expires_at"], "changed": True}
+
+        result = _update(name, apply)
+        _set_shop_note(note, name, "done")
+    log_event(name, {"kind": "access_changed", "detail": f"sales bot: {TIERS[tier]['label']}, {d} days ({note})"})
+    _enforce_devices(name)
     return result
 
 
-def shop_note_once(username, note: str) -> bool:
-    """Marks a sales-bot order as applied to this account. False when it was applied before."""
+def shop_credits_claim(username, note: str) -> bool:
+    """Before a credit pack is added: claims the order for this account. False: it was added before (or is being
+    added now). Raises for an unknown or disabled account, or an order applied to another account."""
     note = str(note or "")[:200]
+    name = clean_username(username)
+    with _lock:
+        a = _load().get(name)
+        if a is None:
+            raise AccountError("There is no Medical Toolkit account with that username.")
+        if a.get("disabled"):
+            raise AccountError("That account is disabled.")
+        if _shop_note_state(note, name):
+            return False
+        _set_shop_note(note, name, "pending")
+    return True
 
-    def apply(a):
-        done = a.setdefault("shop_orders", [])
-        if note in done:
-            return {"new": False}
-        done.append(note)
-        del done[:-50]
-        return {"new": True}
 
-    return bool(_update(username, apply)["new"]) if note else True
+def shop_credits_done(username, note: str, added: bool) -> None:
+    """After a claimed credit pack: marks it done, or frees the claim when adding failed."""
+    note = str(note or "")[:200]
+    with _lock:
+        _set_shop_note(note, clean_username(username), "done" if added else None)
 
 
 def set_email(username, email) -> None:
@@ -468,7 +591,8 @@ def account_user_ids(username) -> list[int]:
     """Every user id this account has acted as: its Telegram account and its website id."""
     a = _load().get(str(username or "").strip().lower()) or {}
     ids = [int(a[k]) for k in ("telegram_id", "web_id") if a.get(k)]
-    return list(dict.fromkeys(ids + [int(i) for i in a.get("spend_ids") or []]))
+    ids += [int(i) for i in a.get("spend_ids") or [] if int(i) not in ADMIN_USER_IDS]
+    return list(dict.fromkeys(ids))
 
 
 def _update(username: str, fn) -> dict:

@@ -123,6 +123,7 @@ async def handle_book_pick(callback: CallbackQuery, state: FSMContext):
 
 
 @router.message(BookQAStates.awaiting_question, _NOT_A_COMMAND)
+@subscriptions.ai_action
 async def handle_book_question(message: Message, state: FSMContext):
     data = await state.get_data()
     book_id = data.get("book_id")

@@ -222,6 +222,19 @@ async def handle_count_preset(callback: CallbackQuery, state: FSMContext):
 
 
 async def _generate(answer_fn, user_id: int, book_id: str, chapter_indices: list[int], num_cards: int):
+    """One running AI action for the user (subscriptions.ai_action), then _generate_cards."""
+    try:
+        subscriptions.begin_action(user_id)
+    except subscriptions.QuotaExceeded as e:
+        await answer_fn(str(e))
+        return
+    try:
+        await _generate_cards(answer_fn, user_id, book_id, chapter_indices, num_cards)
+    finally:
+        subscriptions.end_action(user_id)
+
+
+async def _generate_cards(answer_fn, user_id: int, book_id: str, chapter_indices: list[int], num_cards: int):
     book = library.get_book(user_id, book_id)
     if book is None:
         await answer_fn("That book isn't available anymore.")

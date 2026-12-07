@@ -267,6 +267,7 @@ async def handle_ask_from_dose_lookup(callback: CallbackQuery, state: FSMContext
 
 
 @router.message(DrugQAStates.awaiting_question, _NOT_A_COMMAND)
+@subscriptions.ai_action
 async def handle_question(message: Message, state: FSMContext):
     data = await state.get_data()
     drug_name = data.get("drug_name")

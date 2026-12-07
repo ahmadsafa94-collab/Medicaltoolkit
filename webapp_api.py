@@ -673,6 +673,9 @@ async def get_book_file(request: Request):
     """
     user = require_user(request)
     book_id = request.path_params["book_id"]
+    if shared_library.is_shared_id(book_id) and not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
+        # the specialty library's books are the admin's: a guest can't download them
+        raise ApiError(status_code=402, detail="Reading the specialty library's books needs a plan.")
     book = _book_or_404(user["id"], book_id)
     path = book["pdf_path"]
     await asyncio.to_thread(book_store.ensure_local, path)  # back from the bucket if it was evicted
@@ -1064,6 +1067,8 @@ async def index_book(request: Request):
             return JSONResponse({"started": True})
         if (get_job(book_id, "index") or {}).get("status") == "running":
             return JSONResponse({"started": True})
+        if not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
+            raise ApiError(status_code=402, detail="This book is still being prepared. Please try again later.")
         shared = shared_library.get_book(book_id) or {}
         if shared.get("index_error") and not subscriptions.is_admin(user["id"]):
             # A failed full-book indexing run is the admin's to retry; any
@@ -1071,10 +1076,27 @@ async def index_book(request: Request):
             raise ApiError(status_code=409, detail="This book is still being prepared by the admin. Please try again later.")
         return JSONResponse({"started": _start_shared_index(book_id)})
 
+    # Indexing one's own book costs embeddings: a plan with credits left (or the admin), one running action
+    if not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
+        raise ApiError(status_code=402, detail="Preparing a book for questions needs a plan.")
+    try:
+        subscriptions.require_credits(user["id"])
+        subscriptions.begin_action(user["id"])
+    except subscriptions.TooManyAtOnce as e:
+        raise ApiError(status_code=429, detail=str(e))
+    except subscriptions.QuotaExceeded as e:
+        raise ApiError(status_code=402, detail=str(e))
+
     async def job():
         def progress(text):
             set_job_progress(book_id, "index", text)
 
+        try:
+            return await _index_job(progress)
+        finally:
+            subscriptions.end_action(user["id"])
+
+    async def _index_job(progress):
         try:
             num_chunks = await asyncio.wait_for(
                 pdf_qa.build_index(book["pdf_path"], book_id, book["title"], progress_cb=_async_progress(progress)),
@@ -1085,7 +1107,16 @@ async def index_book(request: Request):
         library.mark_indexed(user["id"], book_id, num_chunks)
         return {"num_chunks": num_chunks}
 
-    started = start_job(book_id, "index", job())
+    coro = job()
+    try:
+        started = start_job(book_id, "index", coro)
+    except BaseException:
+        coro.close()
+        subscriptions.end_action(user["id"])
+        raise
+    if not started:
+        coro.close()
+        subscriptions.end_action(user["id"])
     return JSONResponse({"started": started})
 
 
@@ -1381,6 +1412,13 @@ async def _case_call(user_id: int, case_id: str, fn, *args):
         subscriptions.require_credits(user_id)  # a case already started still stops when the credits run out
     except subscriptions.QuotaExceeded as e:
         raise ApiError(status_code=402, detail=str(e))
+    if not (has_full_access(user_id) or subscriptions.is_admin(user_id)):
+        # Without a plan (a guest, or a plan that ended): only today's free cases go on, not the ones started while a
+        # plan ran (each up to MAX_TURNS AI turns)
+        case = case_practice.load(user_id, case_id) or {}
+        if time.strftime("%Y-%m-%d", time.gmtime(case.get("created_at") or 0)) != time.strftime("%Y-%m-%d", time.gmtime()):
+            raise ApiError(status_code=402, detail="Continuing this case needs a plan. Renew it in the sales bot, "
+                                                   "or start one of today's free cases.")
     _case_busy.add(key)
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn, user_id, *args), timeout=CASE_AI_TIMEOUT_SECONDS)
@@ -3382,6 +3420,11 @@ async def _accept_upload(user: dict, up: dict):
         # Already in the specialty library (same file, or same title)? Then it
         # isn't added: everyone can already read that copy.
         await _refuse_if_in_library(up, [up["title"], up["filename"]], with_file=True)
+        try:
+            subscriptions.require_credits(user["id"])   # the check is an AI call: only while credits are left
+        except subscriptions.QuotaExceeded as e:
+            _safe_remove(up["path"])
+            raise ApiError(status_code=402, detail=str(e))
         verdict = await asyncio.to_thread(book_check.check, up["path"], up["filename"], up["title"])
         if verdict.get("book_title"):
             await _refuse_if_in_library(up, [verdict["book_title"]], with_file=False)
@@ -4179,32 +4222,22 @@ def _shop_tier(body: dict) -> str:
 
 async def shop_account_create(request: Request):
     """The sales bot registers a new account a customer paid for: {username, password, email, tier, days, note}.
-    The same order (note) sent again for the account it made answers 200 again."""
+    The same order (note) sent again answers 200 again (accounts.shop_create)."""
     _require_shop(request)
     body = await _json_body(request)
     if not body.get("password"):
         raise ApiError(status_code=400, detail="A password is needed.")
     tier = _shop_tier(body)
-    if accounts.clean_days(body.get("days")) is None:
-        raise ApiError(status_code=400, detail="Choose a number of days.")
-    note = _text(body, "note", 200)
-    try:
-        existing = accounts.account(accounts.clean_username(body.get("username")))
-    except accounts.AccountError:
-        existing = None
-    if existing and note and existing.get("note") == note:   # the same order sent again (a timed-out try): done
-        return JSONResponse({"username": accounts.clean_username(body.get("username")), "again": True,
-                             "tier": existing.get("tier"), "expires_at": existing.get("expires_at")})
-    name, password = await asyncio.to_thread(
-        _account_call, accounts.create_account, body.get("username"), str(body.get("password")),
-        note, body.get("email"), body.get("days"), tier,
+    result = await asyncio.to_thread(
+        _account_call, accounts.shop_create, body.get("username"), str(body.get("password")), body.get("email"),
+        tier, body.get("days"), _text(body, "note", 200),
     )
-    made = accounts.account(name) or {}
-    return JSONResponse({"username": name, "tier": tier, "expires_at": made.get("expires_at")})
+    return JSONResponse(result)
 
 
 async def shop_account_check(request: Request):
-    """Does this username exist (for a renewal or a credit pack), or is it free (for a new account)?"""
+    """Before payment: {username, email?, tier?, days?} → is the username valid, does it exist, may this plan be
+    bought for it (renew_problem), is the email free."""
     _require_shop(request)
     body = await _json_body(request)
     try:
@@ -4212,23 +4245,36 @@ async def shop_account_check(request: Request):
     except accounts.AccountError as e:
         return JSONResponse({"valid": False, "exists": False, "detail": str(e)})
     a = accounts.account(name)
-    renewable = bool(a) and (a.get("access") or "full") == "full" and not a.get("disabled") and a.get("expires_at") is not None
-    return JSONResponse({"valid": True, "exists": bool(a), "renewable": renewable, "username": name,
-                         "tier": accounts.clean_tier(a.get("tier")) if a else None,
-                         "expires_at": a.get("expires_at") if a else None})
+    renewable = bool(a) and (a.get("access") or "full") == "full" and not a.get("disabled")         and a.get("expires_at") is not None
+    out = {"valid": True, "exists": bool(a), "renewable": renewable, "username": name, "tier": accounts.clean_tier(a.get("tier")) if a else None,
+           "expires_at": a.get("expires_at") if a else None}
+    if body.get("tier"):
+        try:
+            out["renew_problem"] = accounts.shop_renew_problem(a, str(body.get("tier")), body.get("days"))
+        except accounts.AccountError as e:
+            out["renew_problem"] = str(e)
+    if body.get("email"):
+        try:
+            email = accounts.clean_email(body.get("email"))
+            out["email_taken"] = accounts.email_in_use(email)
+        except accounts.AccountError as e:
+            out["email_problem"] = str(e)
+    return JSONResponse(out)
 
 
 async def shop_account_renew(request: Request):
     """The sales bot: a plan bought for an existing account: {username, tier, days, note}. See accounts.shop_renew."""
     _require_shop(request)
     body = await _json_body(request)
-    result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), _shop_tier(body),
+    tier = _shop_tier(body)
+    result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), tier,
                                      body.get("days"), _text(body, "note", 200))
     return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
 
 
 async def shop_account_credits(request: Request):
-    """The sales bot: a credit pack bought for an existing account: {username, credits, note}. Applied once per note."""
+    """The sales bot: a credit pack bought for an existing account: {username, credits, note}. Applied once per
+    order: the order is claimed first (accounts.shop_credits_claim), so two requests at once can't both add."""
     _require_shop(request)
     body = await _json_body(request)
     try:
@@ -4241,18 +4287,16 @@ async def shop_account_credits(request: Request):
 
     def run():
         name = accounts.clean_username(body.get("username"))
-        a = accounts.account(name)
-        if not a:
-            raise accounts.AccountError("No such account.")
-        if a.get("disabled"):
-            raise accounts.AccountError("That account is disabled.")
-        if note and note in (a.get("shop_orders") or []):   # this order was applied before
+        if not accounts.shop_credits_claim(name, note):
             return name, False
+        added = False
         try:
             subscriptions.add_extra_credits(credits, username=name)
+            added = True
         except ValueError as e:
             raise accounts.AccountError(str(e))
-        accounts.shop_note_once(name, note)   # marked only once the credits are on the account
+        finally:
+            accounts.shop_credits_done(name, note, added)
         accounts.log_event(name, {"kind": "credits", "detail": f"+{credits:g} extra credits (sales bot: {note})"})
         return name, True
 

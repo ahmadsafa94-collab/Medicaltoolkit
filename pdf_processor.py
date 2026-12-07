@@ -442,6 +442,19 @@ def _detect_window(previews: list[str], start: int, end: int, total: int) -> lis
     raise ChapterDetectionError("The AI's chapter list came back unreadable. Please send the PDF again.")
 
 
+def _credits_left_or_stop() -> None:
+    """Between the windows of a long book: stop once the uploader's plan has no credits left (each window is an AI
+    call of up to MAX_PAGES_PER_PASS pages; a very long book must not run on far past an empty balance)."""
+    import subscriptions  # lazy: subscriptions doesn't import this module, but keep the graph flat
+    user_id = cost_ledger.current_user.get()
+    if user_id is None:
+        return
+    try:
+        subscriptions.require_credits(user_id)
+    except subscriptions.CreditsExhausted as e:
+        raise ChapterDetectionError(str(e))
+
+
 def detect_chapters(previews: list[str]) -> list[dict]:
     """
     Ask Claude to find chapter boundaries from page previews.
@@ -476,6 +489,8 @@ def detect_chapters(previews: list[str]) -> list[dict]:
     total = len(previews)
     chapters = []
     for start in range(0, total, MAX_PAGES_PER_PASS):
+        if start:
+            _credits_left_or_stop()
         chapters.extend(_detect_window(previews, start, min(start + MAX_PAGES_PER_PASS, total), total))
     if not chapters:
         chapters = [{"title": "Full document", "start_page": 1}]

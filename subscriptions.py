@@ -181,14 +181,16 @@ def _date_text(ts: float) -> str:
 class CreditsExhausted(QuotaExceeded):
     """A paid plan's credits for this credit month (and any extra credits) are used up: AI pauses until the refill."""
 
-    def __init__(self, tier: str, resets_at: float):
+    def __init__(self, tier: str, resets_at: float, refills: bool = True):
         self.feature = "credits"
         self.tier = tier
         self.resets_at = resets_at
+        when = (f"They refill on {_date_text(resets_at)}." if refills else
+                "Your plan ends before they would refill.")
         Exception.__init__(
             self,
-            f"You've used all the credits in your {tier_label(tier)} plan for this month. They refill on "
-            f"{_date_text(resets_at)}. To keep going now, buy an extra credit pack or a bigger plan in {SALES_BOT}. "
+            f"You've used all the credits in your {tier_label(tier)} plan for this month. {when} To keep going now, "
+            f"buy an extra credit pack or a plan in {SALES_BOT}. "
             "Calculators, dose lookup and your books still work in the meantime.",
         )
 
@@ -431,6 +433,32 @@ def credit_month(anchor_ts: float, now: float | None = None) -> tuple[float, flo
     return start, _day_in_month(ny, nm, day)
 
 
+# A plan's last credit month: one that would begin this close to the plan's end
+# date doesn't (a 30-day plan bought on the 7th would otherwise refill in its
+# last hours on the next 7th); the month before runs on to the end instead.
+_LAST_STRETCH = 5 * 86400
+
+
+def _owner_end(owner: tuple, rec: dict) -> float | None:
+    """When this owner's plan ends (None: no end date known)."""
+    if owner[0] == "account":
+        if (rec.get("access") or "full") == "full":
+            return rec.get("expires_at")
+        payer = rec.get("paid_by")
+        return _load(int(payer)).get("premium_until") if payer else None
+    return rec.get("premium_until")
+
+
+def _plan_month(anchor: float, plan_end: float | None, now: float | None = None) -> tuple[float, float, bool]:
+    """(start, end, refills) of the credit month containing `now`, with the plan's end applied: no month begins
+    within _LAST_STRETCH of the end, and refills is False when the plan ends before the next month would begin."""
+    start, end = credit_month(anchor, now)
+    if plan_end and start > anchor and plan_end - start < _LAST_STRETCH:
+        start, end = credit_month(anchor, start - 1)[0], plan_end
+    refills = not plan_end or plan_end - end >= _LAST_STRETCH
+    return start, end, refills
+
+
 def _owner_record(owner: tuple) -> dict:
     import accounts
     kind, key = owner
@@ -472,7 +500,8 @@ def _status_for(tier: str, owner: tuple) -> dict:
     ids = _owner_ids(owner)
     monthly = int(TIERS[tier]["monthly_credits"])
     anchor = _owner_anchor(owner, rec)
-    start, end = credit_month(anchor)
+    plan_end = _owner_end(owner, rec)
+    start, end, refills = _plan_month(anchor, plan_end)
     extra = float(rec.get("extra_credits") or 0.0)
     settled = rec.get("credits_cycle_start")
     if settled is None or settled > start:
@@ -482,7 +511,7 @@ def _status_for(tier: str, owner: tuple) -> dict:
         # its monthly credits came out of the extra credits.
         c_start, guard = settled, 0
         while c_start < start and guard < 36:
-            c_end = credit_month(anchor, c_start)[1]
+            c_end = min(credit_month(anchor, c_start)[1], start)
             over = cost_ledger.spend_between(ids, c_start, c_end) / CREDIT_USD - monthly
             if over > 0:
                 extra = max(0.0, extra - over)
@@ -501,6 +530,8 @@ def _status_for(tier: str, owner: tuple) -> dict:
         "percent": 100 if total <= 0 else min(100, round(used / total * 100)),
         "starts_at": start,
         "resets_at": end,
+        "refills": refills,          # False: the plan ends before this month's end, so no refill comes
+        "plan_ends_at": plan_end,
         "questions_left": int(remaining // CREDIT_ESTIMATES["question"]),
         "summaries_left": int(remaining // CREDIT_ESTIMATES["summary"]),
     }
@@ -545,9 +576,12 @@ def credit_bar_text(status: dict) -> list[str]:
              f"  {status['remaining']:g} of {status['total']:g} left"
              + (f" (incl. {status['extra']:g} extra)" if status["extra"] else "")
              + f" -- about {status['questions_left']} questions",
-             f"  Refills to {status['monthly']} on {_date_text(status['resets_at'])}"]
+             (f"  Refills to {status['monthly']} on {_date_text(status['resets_at'])}" if status.get("refills", True)
+              else f"  No refill before your plan ends on {_date_text(status['plan_ends_at'])}")]
     if status["remaining"] <= 0:
-        lines.append("  AI is paused until then -- or buy extra credits from the sales bot.")
+        lines.append("  AI is paused until then -- or buy extra credits from the sales bot."
+                     if status.get("refills", True) else
+                     "  AI is paused -- buy extra credits or renew your plan from the sales bot.")
     return lines
 
 
@@ -791,7 +825,7 @@ def consume(user_id: int, feature: str, units: int = 1) -> None:
         if owner is not None and feature not in UNMETERED_ON_PLANS:
             status = _status_for(tier, owner)
             if status["remaining"] <= 0:
-                raise CreditsExhausted(tier, status["resets_at"])
+                raise CreditsExhausted(tier, status["resets_at"], status["refills"])
         feature = _bucket(tier, feature)
         sub = _load(user_id)  # after tier_of(), which may have auto-downgraded and saved
         counters = _counters(sub, feature)
@@ -843,6 +877,36 @@ def begin_action(user_id: int) -> None:
         _running[user_id] = _running.get(user_id, 0) + 1
 
 
+def ai_action(handler):
+    """
+    For a bot handler that spends credits (an upload, a summary, a question):
+    counts it as a running AI action for the sender, like the mini app's
+    start_metered_job, so the chat can't start more than MAX_PARALLEL_ACTIONS
+    at once either (a plan's credits are checked before and charged after,
+    so parallel starts could run past them). The first argument is the
+    Message or CallbackQuery.
+    """
+    import functools
+
+    @functools.wraps(handler)
+    async def wrapper(event, *args, **kwargs):
+        user_id = event.from_user.id
+        try:
+            begin_action(user_id)
+        except TooManyAtOnce as e:
+            if hasattr(event, "message") and hasattr(event, "answer") and not hasattr(event, "text"):
+                await event.answer(str(e), show_alert=True)   # a button tap
+            else:
+                await event.answer(str(e))
+            return None
+        try:
+            return await handler(event, *args, **kwargs)
+        finally:
+            end_action(user_id)
+
+    return wrapper
+
+
 def end_action(user_id: int) -> None:
     with _usage_lock:
         left = _running.get(user_id, 0) - 1
@@ -866,7 +930,7 @@ def require_credits(user_id: int) -> None:
         if owner is not None:
             status = _status_for(tier, owner)
             if status["remaining"] <= 0:
-                raise CreditsExhausted(tier, status["resets_at"])
+                raise CreditsExhausted(tier, status["resets_at"], status["refills"])
 
 
 class metered:
