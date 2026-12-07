@@ -223,6 +223,12 @@ import book_dupes  # noqa: E402
 
 dp.include_router(appeal_flow.router)
 
+# 🔐 The owner's admin panel's 🔒 Lock Telegram admin (panel_link.py): the admin panel and the appeal decisions refuse
+# the admin while it is on.
+import panel_link  # noqa: E402
+
+panel_link.install_aiogram(admin_flow.router, appeal_flow.router)
+
 # Last of all: a button nothing above recognises -- typically one whose
 # conversation state was lost in a restart -- is answered instead of
 # leaving Telegram's spinner going with no reply.
@@ -1845,6 +1851,7 @@ async def main():
 
     asyncio.create_task(_log_plan_costs())
     asyncio.create_task(_return_free_memory_loop())
+    asyncio.create_task(panel_link.refresh_loop())   # the admin panel's lock switch (idle without PANEL_TOOLKIT_KEY)
     import backups
     asyncio.create_task(backups.daily_loop(bot))  # encrypted state backups to the bucket (and weekly to the admin)
     # Specialty books uploaded before chapter division became automatic.

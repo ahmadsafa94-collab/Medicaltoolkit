@@ -76,6 +76,7 @@ import pdf_qa
 import quiz_ai
 import shared_library
 import subscriptions
+import panel_link  # 🔐 the owner's admin panel: dashboard numbers and the Telegram-admin lock
 import drug_lookup
 import drug_qa
 import interaction_ai
@@ -2841,7 +2842,15 @@ def _require_admin(request: Request) -> dict:
     user = require_user(request)
     if not subscriptions.is_admin(user["id"]):
         raise ApiError(status_code=403, detail="Only the admin can change the specialty libraries.")
+    _panel_lock_check(user)
     return user
+
+
+def _panel_lock_check(user: dict) -> None:
+    """🔐 The admin panel's 🔒 Lock Telegram admin (panel_link.py): admin calls from the Mini App opened in Telegram are
+    refused while it is on (a website sign-in with the account's password is not a Telegram admin action)."""
+    if not user.get("web") and panel_link.locked_now():
+        raise ApiError(status_code=423, detail=panel_link.LOCK_TEXT)
 
 
 def _shared_catalog() -> list[dict]:
@@ -3856,6 +3865,7 @@ def _require_web_admin(request: Request) -> dict:
     user = require_user(request)
     if not subscriptions.is_admin(user["id"]):
         raise ApiError(status_code=403, detail="Only the admin can manage web sources.")
+    _panel_lock_check(user)
     return user
 
 
@@ -4519,6 +4529,7 @@ routes = [
     Route("/api/shop/account/check", shop_account_check, methods=["POST"]),
     Route("/api/shop/account/renew", shop_account_renew, methods=["POST"]),
     Route("/api/shop/account/credits", shop_account_credits, methods=["POST"]),
+    Route("/api/panel/stats", panel_link.http_panel_stats, methods=["GET"]),   # 🔐 the owner's admin panel (read-only)
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
