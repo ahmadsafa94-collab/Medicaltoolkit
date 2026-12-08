@@ -159,11 +159,16 @@ def install_aiogram(*routers, dp=None, dp_handlers=()) -> None:
         dp.callback_query.middleware(dp_gate)
 
 
-def stats(days: int) -> dict:
+def stats(days) -> dict:
+    """days: 1 / 7 / 30, or "all" (everything since the statistics' start)."""
     import cost_ledger
     import subscriptions
+    import visits
     now = datetime.now(timezone.utc)
-    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+    if days == "all":
+        start = datetime.fromtimestamp(subscriptions.stats_start(), timezone.utc)
+    else:
+        start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
     since = max(start.timestamp(), subscriptions.stats_start())   # never before the statistics' start (8 Dec 2026)
     start = datetime.fromtimestamp(since, timezone.utc)
     base = subscriptions.get_bot_stats()
@@ -175,7 +180,8 @@ def stats(days: int) -> dict:
             "users_total": base["total_users"],
             "premium_users": base["premium_users"], "active_7d": base["active_7d"], "active_30d": base["active_30d"],
             "new_users": new_users, "ai_cost_usd": round(costs.get("total_usd") or 0.0, 2),
-            "ai_calls": costs.get("calls") or 0, "cost_by_feature": [list(r) for r in by_feature[:8]]}
+            "ai_calls": costs.get("calls") or 0, "cost_by_feature": [list(r) for r in by_feature[:8]],
+            "visits": visits.summary(start.date().isoformat())}
 
 
 def _client_ip(request) -> str:
@@ -204,9 +210,9 @@ async def http_panel_stats(request):
             return JSONResponse({"detail": "Too many attempts."}, status_code=429)
         return JSONResponse({"detail": "Unauthorized."}, status_code=401)
     days = request.query_params.get("days", "1")
-    if days not in ("1", "7", "30"):
-        return JSONResponse({"detail": "days must be 1, 7 or 30."}, status_code=400)
-    data = await asyncio.to_thread(stats, int(days))
+    if days not in ("1", "7", "30", "all"):
+        return JSONResponse({"detail": "days must be 1, 7, 30 or all."}, status_code=400)
+    data = await asyncio.to_thread(stats, days if days == "all" else int(days))
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 

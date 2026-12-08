@@ -236,6 +236,8 @@ def install_panel_lock_on_dp() -> None:
     panel_link.install_aiogram(dp=dp, dp_handlers=(btn_admin, handle_shared_pdf_document, handle_book_delivery_document,
                                                    handle_restore_file))
     panel_link.install_inbox(bot, dp)
+    import visits
+    visits.install_bot(dp)   # 📊 which bot features people use (the admin panel's Toolkit card)
 
 # Last of all: a button nothing above recognises -- typically one whose
 # conversation state was lost in a restart -- is answered instead of

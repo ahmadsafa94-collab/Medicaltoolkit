@@ -146,6 +146,47 @@ def _bearer_token(request: Request) -> str:
     return auth[7:].strip() if auth[:7].lower() == "bearer " else ""
 
 
+_VISIT_RATE: dict = {}
+
+
+async def visit_endpoint(request: Request):
+    """POST /api/visit {view, ch}: 📊 one open of the page or one screen shown (visits.py). No sign-in needed; the
+    person is counted by their Telegram id or account when the usual header is there, else by address and browser
+    (hashed with a daily salt, never stored). Admins aren't counted. Always 204."""
+    import visits
+    ip = panel_link._client_ip(request)
+    now = time.monotonic()
+    hits = [t for t in _VISIT_RATE.get(ip, []) if now - t < 60]
+    if len(hits) >= 60:
+        return Response(status_code=204)
+    _VISIT_RATE[ip] = hits + [now]
+    if len(_VISIT_RATE) > 5000:
+        _VISIT_RATE.clear()
+    try:
+        body = await request.json()
+    except Exception:
+        return Response(status_code=204)
+    if not isinstance(body, dict):
+        return Response(status_code=204)
+    view = "open" if body.get("view") == "open" else visits.view_name(body.get("view"))
+    if not view:
+        return Response(status_code=204)
+    who, channel = None, "website"
+    try:
+        if request.headers.get("x-telegram-init-data"):
+            tg = validate_init_data(request.headers.get("x-telegram-init-data", ""))
+            who, channel = tg.get("id"), "miniapp"
+        elif _bearer_token(request):
+            session = accounts.web_session(_bearer_token(request))
+            who = session["uid"] if session else None
+    except Exception:
+        who = None
+    if who is not None and subscriptions.is_admin(who):
+        return Response(status_code=204)
+    visits.record(channel, view, who if who is not None else ip + "|" + (request.headers.get("user-agent") or "")[:200])
+    return Response(status_code=204)
+
+
 def require_user(request: Request) -> dict:
     """
     Who is calling. user["id"] is the id their data is stored and counted
@@ -4524,6 +4565,7 @@ routes = [
     Route("/api/drugs/ask", drug_ask, methods=["POST"]),
     Route("/api/drugs/websites", drug_websites, methods=["GET"]),
     Route("/api/me", me_endpoint, methods=["GET"]),
+    Route("/api/visit", visit_endpoint, methods=["POST"]),   # 📊 visits for the owner's admin panel (visits.py)
     Route("/api/shared/books/{book_id}/library", shared_book_library_toggle, methods=["POST"]),
     Route("/api/account/login", login_endpoint, methods=["POST"]),
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),

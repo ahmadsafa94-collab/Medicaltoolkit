@@ -258,7 +258,20 @@ let viewStack = ["view-shelf"];
 // tab (and finally the shelf) instead of doing nothing.
 let tabHistory = [];
 
+// 📊 Visits for the owner's admin panel (visits.py): one "open" per start of the page and one view per screen shown.
+// Fire and forget; nothing about the person is sent beyond the usual sign-in header.
+let _lastVisitView = "";
+function recordVisit(view) {
+  if (view !== "open" && view === _lastVisitView) return;
+  if (view !== "open") _lastVisitView = view;
+  try {
+    fetch("/api/visit", { method: "POST", keepalive: true, headers: Object.assign({ "Content-Type": "application/json" }, authHeaders()),
+      body: JSON.stringify({ view: view, ch: INIT_DATA ? "miniapp" : "website" }) }).catch(() => {});
+  } catch (_) {}
+}
+
 function showView(id, { pushHistory = true, fromBack = false } = {}) {
+  recordVisit(id);
   if (id !== "view-reader" && typeof readerFullscreen !== "undefined" && readerFullscreen) setReaderFullscreen(false);
   const current = document.querySelector("section.view:not([hidden])");
   if (pushHistory && !fromBack && ROOT_VIEWS.includes(id) && current && current.id !== id) {
@@ -7537,6 +7550,7 @@ document.getElementById("acc-log-back").addEventListener("click", () => {
 });
 
 loadMe({ prompt: true });
+setTimeout(() => recordVisit("open"), 800);   // 📊 after Telegram's sign-in data had a moment to arrive
 
 // ---------------------------------------------------------------------
 // Report a problem: the bug button on every screen
