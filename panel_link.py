@@ -222,6 +222,7 @@ import hashlib  # noqa: E402
 
 OUTBOX_MAX = 500
 INBOX_FLUSH_SECONDS = 5
+INBOX_BATCH_BYTES = 200 * 1024   # under the shop's 256 KB
 _OUTBOX: collections.deque = collections.deque(maxlen=OUTBOX_MAX)
 _OWNER_TASK = contextvars.ContextVar("panel_owner_task", default=None)
 _INBOX_METHODS = {"SendMessage": None, "SendPhoto": "photo", "SendDocument": "document", "SendVideo": "video",
@@ -317,13 +318,27 @@ async def inbox_flush() -> int:
     import httpx
     status = 0
     while _OUTBOX:
-        batch = list(_OUTBOX)[:50]
+        batch, size = [], 0
+        for it in list(_OUTBOX)[:50]:
+            n = len(json.dumps(it, ensure_ascii=False).encode())
+            if batch and size + n > INBOX_BATCH_BYTES:
+                break
+            batch.append(it); size += n
         async with httpx.AsyncClient(timeout=10) as http:
             r = await http.post(shop_url() + "/api/panel/inbox", json={"items": batch}, headers={"X-Api-Key": panel_key()})
         status = r.status_code
-        if status not in (200, 503):   # 401, 404 (an old shop build), 5xx …: kept and retried later
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if status in (400, 413):   # the first item can never be stored: dropped
+            _OUTBOX.popleft()
+            continue
+        # stored (200 + ok), or the shop's panel is off (503 + "panel": "off"): done with these; anything else (401,
+        # 404, 429, a 503 from Railway's edge, 5xx): kept and retried
+        if not ((status == 200 and body.get("ok") is True) or (status == 503 and body.get("panel") == "off")):
             break
-        sent = {it["id"] for it in batch}   # stored, or the panel is off (nothing would store them)
+        sent = {it["id"] for it in batch}
         while _OUTBOX and _OUTBOX[0]["id"] in sent:
             _OUTBOX.popleft()
     return status
@@ -341,4 +356,6 @@ async def inbox_loop() -> None:
             if state != said:
                 logger.info("panel: inbox push %s", state)
                 said = state
+            if state != "ok":
+                await asyncio.sleep(60)   # back off while the shop can\'t take them
         await asyncio.sleep(INBOX_FLUSH_SECONDS)
