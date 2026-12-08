@@ -1078,10 +1078,45 @@ def tier_catalog() -> list[dict]:
 # Admin stats
 # ---------------------------------------------------------------------------
 
+# The statistics count from this moment (owner, 8 Dec 2026: "reset the statistics, start them from now"). Users, activity
+# and AI cost before it are left out of 📊 Bot-wide stats, 💰 the cost dashboard and the owner's admin panel; nothing is
+# deleted. A later reset: write {"since": <unix time>} to STORAGE_DIR/_admin/stats_start.json (or call
+# set_stats_start()); that file wins over this default.
+STATS_START_DEFAULT = 1796736262.0   # 8 Dec 2026 13:24 UTC
+
+
+def _stats_start_path() -> str:
+    return os.path.join(STORAGE_DIR, "_admin", "stats_start.json")
+
+
+def stats_start() -> float:
+    """Unix time the statistics count from."""
+    try:
+        with open(_stats_start_path()) as f:
+            value = float(json.load(f).get("since"))
+        if value > 0:
+            return value
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return STATS_START_DEFAULT
+
+
+def set_stats_start(when: float | None = None) -> float:
+    """Restarts the statistics from `when` (default now)."""
+    when = float(when if when is not None else time.time())
+    path = _stats_start_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"since": when}, f)
+    return when
+
+
 def get_bot_stats() -> dict:
-    """Rolled-up numbers for the admin panel's 📊 Bot-wide stats view."""
+    """Rolled-up numbers for the admin panel's 📊 Bot-wide stats view, counted from stats_start(): users first seen
+    since then, and activity since then. Premium users is who has premium now (a state, not a count since)."""
     ids = all_user_ids()
     now = time.time()
+    start = stats_start()
     premium_count = 0
     for uid in ids:
         sub = _load(uid)
@@ -1089,11 +1124,14 @@ def get_bot_stats() -> dict:
             premium_count += 1
 
     idx = _load_index()
-    active_7d = sum(1 for e in idx.values() if now - e.get("last_seen", 0) <= 7 * 86400)
-    active_30d = sum(1 for e in idx.values() if now - e.get("last_seen", 0) <= 30 * 86400)
+    since_7d, since_30d = max(start, now - 7 * 86400), max(start, now - 30 * 86400)
+    active_7d = sum(1 for e in idx.values() if isinstance(e, dict) and (e.get("last_seen") or 0) >= since_7d)
+    active_30d = sum(1 for e in idx.values() if isinstance(e, dict) and (e.get("last_seen") or 0) >= since_30d)
+    new_since = sum(1 for e in idx.values() if isinstance(e, dict) and (e.get("first_seen") or 0) >= start)
 
     return {
-        "total_users": len(ids),
+        "total_users": new_since,
+        "stats_since": start,
         "premium_users": premium_count,
         "active_7d": active_7d,
         "active_30d": active_30d,

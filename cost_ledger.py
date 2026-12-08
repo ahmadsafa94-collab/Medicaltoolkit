@@ -253,7 +253,7 @@ def record_voyage_tokens(feature: str, total_tokens: int, user_id: int | None = 
     return usd
 
 
-def summarize_costs(days: int = 30) -> dict:
+def summarize_costs(days: int = 30, since: float | None = None) -> dict:
     """
     Returns {"total_usd": float, "calls": int, "by_feature": {feature: usd}}
     for entries logged in the last `days` days. Used by the admin panel's
@@ -262,6 +262,8 @@ def summarize_costs(days: int = 30) -> dict:
     the log itself dead simple (no rotation/compaction logic needed yet).
     """
     cutoff = time.time() - days * 86400
+    if since is not None:
+        cutoff = max(cutoff, since)   # the statistics' start (subscriptions.stats_start); model_trial passes none
     total = 0.0
     calls = 0
     by_feature: dict[str, float] = {}

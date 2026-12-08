@@ -99,6 +99,11 @@ async def open_admin_panel(callback: CallbackQuery, state: FSMContext):
     await callback.message.answer("🛠 *Admin Panel*", parse_mode="Markdown", reply_markup=admin_menu_kb())
 
 
+def _stats_since_text() -> str:
+    import datetime as _dt
+    return _dt.datetime.fromtimestamp(subscriptions.stats_start(), _dt.timezone.utc).strftime("%d %b %Y %H:%M UTC")
+
+
 @router.callback_query(F.data == "admin:stats")
 async def handle_stats(callback: CallbackQuery):
     if not await _require_admin_callback(callback):
@@ -108,8 +113,9 @@ async def handle_stats(callback: CallbackQuery):
     total = stats["total_users"]
 
     text = (
-        "📊 *Bot-wide stats*\n\n"
-        f"Total users: {total}\n"
+        "📊 *Bot-wide stats*\n"
+        f"_Since {_stats_since_text()}_\n\n"
+        f"Users (new since then): {total}\n"
         f"Premium users: {stats['premium_users']}\n"
         f"Active (7d): {stats['active_7d']}\n"
         f"Active (30d): {stats['active_30d']}"
@@ -122,7 +128,7 @@ async def handle_cost(callback: CallbackQuery):
     if not await _require_admin_callback(callback):
         return
     await callback.answer()
-    summary = cost_ledger.summarize_costs(days=30)
+    summary = cost_ledger.summarize_costs(days=30, since=subscriptions.stats_start())
     # Deliberately PLAIN text, no parse_mode -- feature names below are
     # internal code identifiers (e.g. "interaction_name_resolve",
     # "ecg_interpretation_verify") containing underscores, which Telegram's
@@ -135,7 +141,7 @@ async def handle_cost(callback: CallbackQuery):
     # confirmed as the actual cause of "Cost dashboard doesn't work": it
     # only broke once enough multi-underscore feature names existed to tip
     # the parity, so it looked fine for a long time before it didn't.
-    lines = ["💰 API cost dashboard (last 30 days)", "", f"Total: ${summary['total_usd']:.2f} across {summary['calls']} call(s)", ""]
+    lines = ["💰 API cost dashboard (last 30 days, counted from " + _stats_since_text() + ")", "", f"Total: ${summary['total_usd']:.2f} across {summary['calls']} call(s)", ""]
     if summary["by_feature"]:
         lines.append("By feature:")
         for feature, usd in sorted(summary["by_feature"].items(), key=lambda kv: -kv[1]):

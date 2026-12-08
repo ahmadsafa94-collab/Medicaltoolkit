@@ -158,13 +158,15 @@ def stats(days: int) -> dict:
     import subscriptions
     now = datetime.now(timezone.utc)
     start = now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
-    since = start.timestamp()
+    since = max(start.timestamp(), subscriptions.stats_start())   # never before the statistics' start (8 Dec 2026)
+    start = datetime.fromtimestamp(since, timezone.utc)
     base = subscriptions.get_bot_stats()
     idx = subscriptions._load_index()
     new_users = sum(1 for e in idx.values() if isinstance(e, dict) and (e.get("first_seen") or 0) >= since)
-    costs = cost_ledger.summarize_costs(days=(time.time() - since) / 86400)
+    costs = cost_ledger.summarize_costs(days=(time.time() - since) / 86400, since=since)
     by_feature = sorted(((f, round(u, 2)) for f, u in (costs.get("by_feature") or {}).items()), key=lambda r: -r[1])
-    return {"basis": "UTC days", "since": start.isoformat(), "users_total": base["total_users"],
+    return {"basis": "UTC days", "since": start.isoformat(), "stats_since": base["stats_since"],
+            "users_total": base["total_users"],
             "premium_users": base["premium_users"], "active_7d": base["active_7d"], "active_30d": base["active_30d"],
             "new_users": new_users, "ai_cost_usd": round(costs.get("total_usd") or 0.0, 2),
             "ai_calls": costs.get("calls") or 0, "cost_by_feature": [list(r) for r in by_feature[:8]]}
