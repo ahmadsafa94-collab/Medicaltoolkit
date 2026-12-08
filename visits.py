@@ -122,6 +122,37 @@ def summary(since_day: str) -> dict:
     return out
 
 
+def daily(first_day: str, last_day: str) -> dict:
+    """📊 Statistics (panel G10): per UTC day first_day..last_day (inclusive) and channel, [visits, people] (visits as in
+    summary: the bot's actions, the Mini App's and the website's opens), and each channel's top items over the range.
+    {"days": {day: {channel: [visits, people]}}, "top": {channel: [[item, n], ...]}}."""
+    out = {"days": {}, "top": {ch: [] for ch in CHANNELS}}
+    try:
+        with _LOCK:
+            conn = _db()
+            try:
+                for day, ch, n in conn.execute(
+                        "SELECT day, channel, SUM(CASE WHEN channel = 'bot' OR item = 'open' THEN n ELSE 0 END) FROM hits "
+                        "WHERE day BETWEEN ? AND ? GROUP BY day, channel", (first_day, last_day)):
+                    if ch in CHANNELS:
+                        out["days"].setdefault(day, {}).setdefault(ch, [0, 0])[0] = int(n or 0)
+                for day, ch, n in conn.execute("SELECT day, channel, COUNT(*) FROM people WHERE day BETWEEN ? AND ? "
+                                               "GROUP BY day, channel", (first_day, last_day)):
+                    if ch in CHANNELS:
+                        out["days"].setdefault(day, {}).setdefault(ch, [0, 0])[1] = int(n or 0)
+                for ch in CHANNELS:
+                    rows = conn.execute("SELECT item, SUM(n) FROM hits WHERE day BETWEEN ? AND ? AND channel = ? "
+                                        "AND (channel = 'bot' OR item != 'open') GROUP BY item ORDER BY SUM(n) DESC LIMIT 8",
+                                        (first_day, last_day, ch)).fetchall()
+                    out["top"][ch] = [[k, int(n or 0)] for k, n in rows]
+            finally:
+                conn.close()
+    except Exception:
+        logger.exception("visits: daily failed")
+        out = {"days": {}, "top": {ch: [] for ch in CHANNELS}}
+    return out
+
+
 def install_bot(dp) -> None:
     """An inner middleware on the dispatcher's messages and button presses: the handler that answered is the feature."""
     import subscriptions

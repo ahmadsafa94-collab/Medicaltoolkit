@@ -5,7 +5,8 @@ Two links, both with PANEL_TOOLKIT_KEY (the same value is set on the shop bot; a
 unset nothing here does anything and GET /api/panel/stats answers 404):
 
   * GET /api/panel/stats?days=1|7|30 -- the panel's dashboard card (users, premium, active, new users, AI cost).
-    Read-only. Days are counted in UTC (1 = since 00:00 UTC today).
+    Read-only. Days are counted in UTC (1 = since 00:00 UTC today). ?from=YYYY-MM-DD&to=YYYY-MM-DD instead: the
+    panel's 📊 Statistics (G10), per UTC day (stats_range; at most 400 days, from the statistics' start).
   * the panel's 🔒 Lock Telegram admin switch, read from the shop (GET <PANEL_SHOP_URL>/api/panel/lock) and cached
     LOCK_CACHE_SECONDS. While it is on, the admin's Telegram admin panel (admin_flow), the appeal decisions and the
     admin endpoints of the Mini App and the website are refused with LOCK_TEXT; using the bot as a reader is not.
@@ -184,6 +185,126 @@ def stats(days) -> dict:
             "visits": visits.summary(start.date().isoformat())}
 
 
+STATS_MAX_DAYS = 400
+STATS_CACHE_SECONDS = 60
+_RANGE_CACHE: dict = {}
+
+
+def _range_args(params) -> tuple:
+    """(first, last) dates of ?from=&to= (UTC days; the shop's tz is ignored here), or raises ValueError(why)."""
+    import re
+    from datetime import date
+    out = []
+    for name in ("from", "to"):
+        v = params.get(name) or ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            raise ValueError(f"{name} must be YYYY-MM-DD.")
+        try:
+            out.append(date.fromisoformat(v))
+        except ValueError:
+            raise ValueError(f"{name} is not a real day.")
+    first, last = out
+    if first > last:
+        raise ValueError("from is after to.")
+    if first < date(2020, 1, 1):
+        raise ValueError("from is too early.")
+    if (last - first).days + 1 > STATS_MAX_DAYS:
+        raise ValueError(f"Pick at most {STATS_MAX_DAYS} days.")
+    return first, last
+
+
+def _range_counts(first, last, since: float) -> dict:
+    """Per UTC day first..last: new users, visits and people per channel, AI cost and calls (nothing before `since`)."""
+    import cost_ledger
+    import subscriptions
+    import visits
+    n = (last - first).days + 1
+    days = [(first + timedelta(days=i)).isoformat() for i in range(n)]
+    index = {d: i for i, d in enumerate(days)}
+    start = max(datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp(), since)
+    end = datetime(last.year, last.month, last.day, tzinfo=timezone.utc).timestamp() + 86400
+    keys = ("new_users", "visits_bot", "visits_miniapp", "visits_website", "people_bot", "people_miniapp",
+            "people_website", "ai_cost_usd", "ai_calls")
+    series = {k: [0] * n for k in keys}
+    for e in subscriptions._load_index().values():
+        try:
+            t = float(e.get("first_seen") or 0) if isinstance(e, dict) else 0
+        except (TypeError, ValueError):
+            continue
+        if start <= t < end:
+            i = index.get(cost_ledger.day_key(t))
+            if i is not None:
+                series["new_users"][i] += 1
+    v = visits.daily(days[0], days[-1])
+    for day, chans in v["days"].items():
+        i = index.get(day)
+        if i is None:
+            continue
+        for ch, (vis, ppl) in chans.items():
+            series["visits_" + ch][i] += vis
+            series["people_" + ch][i] += ppl
+    c = cost_ledger.daily(start, end)
+    for day, (usd, calls) in c["days"].items():
+        i = index.get(day)
+        if i is not None:
+            series["ai_cost_usd"][i] = round(usd, 4)
+            series["ai_calls"][i] = calls
+    totals = {k: (round(sum(vals), 2) if k == "ai_cost_usd" else sum(vals)) for k, vals in series.items()}
+    return {"days": days, "series": series, "totals": totals, "visits": v, "costs": c}
+
+
+def stats_range(first, last) -> dict:
+    """📊 Statistics (panel G10): the Toolkit's numbers per UTC day for first..last (dates), clamped to the statistics'
+    start (subscriptions.stats_start). Cached STATS_CACHE_SECONDS."""
+    import subscriptions
+    since = subscriptions.stats_start()
+    key = (first, last, since)
+    hit = _RANGE_CACHE.get(key)
+    if hit and time.monotonic() - hit[0] < STATS_CACHE_SECONDS:
+        return hit[1]
+    start_day = datetime.fromtimestamp(since, timezone.utc).date()
+    clamped = first < start_day
+    if clamped:
+        first = min(start_day, last)
+    r = _range_counts(first, last, since)
+    c, v = r["costs"], r["visits"]
+    features = sorted(c["by_feature"].items(), key=lambda kv: (-kv[1][0], kv[0]))
+    top6 = [f for f, _ in features[:6]]
+    by_feature = {f: [round(c["by_feature_day"].get(f, {}).get(d, 0.0), 4) for d in r["days"]] for f in top6}
+    names = {"bot": "🤖 Telegram bot", "miniapp": "📱 Mini App", "website": "🌐 Website"}
+    t = r["totals"]
+    breakdowns = {
+        "features": {"cols": ["Feature", "AI cost", "Calls"],
+                     "rows": [[f, round(u, 2), k] for f, (u, k) in features[:20]]},
+        "channels": {"cols": ["Place", "Visits", "People"],
+                     "rows": [[names[ch], t["visits_" + ch], t["people_" + ch]] for ch in ("bot", "miniapp", "website")]},
+        "top_bot": {"cols": ["Bot feature", "Actions"], "rows": v["top"].get("bot", [])},
+        "top_miniapp": {"cols": ["Mini App screen", "Views"], "rows": v["top"].get("miniapp", [])},
+        "top_website": {"cols": ["Website screen", "Views"], "rows": v["top"].get("website", [])},
+    }
+    prev = None
+    n = (last - first).days + 1
+    p_last = first - timedelta(days=1)
+    if p_last >= start_day:
+        prev = _range_counts(max(p_last - timedelta(days=n - 1), start_day), p_last, since)["totals"]
+    base = subscriptions.get_bot_stats()
+    out = {"ok": True, "basis": "UTC days", "from": first.isoformat(), "to": last.isoformat(), "clamped": clamped,
+           "days": r["days"], "series": r["series"], "totals": t, "prev": prev, "unique": [],
+           "breakdowns": breakdowns, "by_feature": by_feature,
+           "now": {"users_total": base["total_users"], "premium_users": base["premium_users"],
+                   "active_7d": base["active_7d"], "active_30d": base["active_30d"], "stats_since": base["stats_since"]},
+           "notes": ["Toolkit days are UTC days.",
+                     "People are counted once a day per place; a range adds the days.",
+                     "Daily active users and premium over time aren't kept: active and premium are today's numbers."]}
+    if clamped:
+        out["notes"].insert(0, "Counted from " + datetime.fromtimestamp(since, timezone.utc).strftime("%d %b %Y %H:%M")
+                            + " UTC, the Toolkit's statistics start.")
+    if len(_RANGE_CACHE) >= 32:
+        _RANGE_CACHE.clear()
+    _RANGE_CACHE[key] = (time.monotonic(), out)
+    return out
+
+
 def _client_ip(request) -> str:
     for name in ("x-real-ip", "x-forwarded-for"):
         vals = [p.strip() for p in (request.headers.get(name) or "").split(",") if p.strip()]
@@ -209,6 +330,16 @@ async def http_panel_stats(request):
         if len(hits) > 20:
             return JSONResponse({"detail": "Too many attempts."}, status_code=429)
         return JSONResponse({"detail": "Unauthorized."}, status_code=401)
+    q = request.query_params
+    if "from" in q or "to" in q:   # 📊 Statistics (panel G10): a date range in UTC days
+        if "days" in q:
+            return JSONResponse({"detail": "Use days or from/to, not both."}, status_code=400)
+        try:
+            first, last = _range_args(q)
+        except ValueError as e:
+            return JSONResponse({"detail": str(e)}, status_code=400)
+        data = await asyncio.to_thread(stats_range, first, last)
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
     days = request.query_params.get("days", "1")
     if days not in ("1", "7", "30", "all"):
         return JSONResponse({"detail": "days must be 1, 7, 30 or all."}, status_code=400)

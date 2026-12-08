@@ -294,6 +294,45 @@ def summarize_costs(days: int = 30, since: float | None = None) -> dict:
     return {"total_usd": total, "calls": calls, "by_feature": by_feature}
 
 
+def daily(start_ts: float, end_ts: float) -> dict:
+    """📊 Statistics (panel G10): one pass over the log for start_ts <= ts < end_ts (carried credit left out, as in
+    summarize_costs): {"days": {UTC day: [usd, calls]}, "by_feature": {feature: [usd, calls]},
+    "by_feature_day": {feature: {UTC day: usd}}}."""
+    out = {"days": {}, "by_feature": {}, "by_feature_day": {}}
+    if not os.path.exists(_LOG_PATH):
+        return out
+    try:
+        with open(_LOG_PATH) as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                    ts = float(entry.get("ts", 0))
+                except (json.JSONDecodeError, TypeError, ValueError, AttributeError):
+                    continue
+                if not start_ts <= ts < end_ts or entry.get("kind") == "carried":
+                    continue
+                try:
+                    usd = float(entry.get("usd", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    usd = 0.0
+                feature = str(entry.get("feature", "other"))
+                day = day_key(ts)
+                d = out["days"].setdefault(day, [0.0, 0])
+                d[0] += usd
+                d[1] += 1
+                fe = out["by_feature"].setdefault(feature, [0.0, 0])
+                fe[0] += usd
+                fe[1] += 1
+                fd = out["by_feature_day"].setdefault(feature, {})
+                fd[day] = fd.get(day, 0.0) + usd
+    except OSError:
+        logger.exception("Failed to read cost ledger")
+    return out
+
+
 def user_costs(user_ids, days: int | None = None) -> dict:
     """
     What these user ids (an account's Telegram id and website id) have cost:
