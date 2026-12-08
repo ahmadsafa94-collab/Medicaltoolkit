@@ -11,8 +11,8 @@ unset nothing here does anything and GET /api/panel/stats answers 404):
     admin endpoints of the Mini App and the website are refused with LOCK_TEXT; using the bot as a reader is not.
     (The website is included: a website admin session can be made from Telegram alone, by setting an admin account's
     password from the Telegram admin panel before the lock.) The last clear answer is kept in
-    STORAGE_DIR/_admin/panel_lock.json: once "locked" was read it stays locked until the shop answers "unlocked" (or 404:
-    the panel is off). Only when it was never read, or was last "unlocked", does a shop that can't be reached count as
+    STORAGE_DIR/_admin/panel_lock.json: once "locked" was read it stays locked until the shop answers "unlocked" (also
+    when its panel is switched off: 200 "panel": "off"; a 404 is no answer). Only when it was never read, or was last "unlocked", does a shop that can't be reached count as
     unlocked (security review M1, 8 Dec 2026).
 """
 
@@ -80,8 +80,7 @@ async def refresh_lock() -> bool:
                 r = await http.get(shop_url() + "/api/panel/lock", headers={"X-Api-Key": key})
             if r.status_code == 200 and isinstance(r.json().get("locked"), bool):
                 answer = r.json()["locked"]
-            elif r.status_code == 404:   # the panel is switched off: so is its lock
-                answer = False
+            # anything else (a 404 from Railway\'s edge, an old shop build, 401, 5xx) is no answer: the last one stands
         except Exception as e:
             logger.info("panel: lock state not read (%s)", type(e).__name__)
         if answer is None:
