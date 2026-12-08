@@ -210,7 +210,10 @@ def _range_args(params) -> tuple:
         raise ValueError("from is too early.")
     if (last - first).days + 1 > STATS_MAX_DAYS:
         raise ValueError(f"Pick at most {STATS_MAX_DAYS} days.")
-    return first, last
+    today = datetime.now(timezone.utc).date()   # review M2: nothing after today in UTC (the shop's day can be ahead)
+    clamped = last > today
+    last = min(last, today)
+    return min(first, last), last, clamped
 
 
 def _range_counts(first, last, since: float) -> dict:
@@ -253,50 +256,61 @@ def _range_counts(first, last, since: float) -> dict:
     return {"days": days, "series": series, "totals": totals, "visits": v, "costs": c}
 
 
-def stats_range(first, last) -> dict:
+def stats_range(first, last, clamped: bool = False) -> dict:
     """📊 Statistics (panel G10): the Toolkit's numbers per UTC day for first..last (dates), clamped to the statistics'
-    start (subscriptions.stats_start). Cached STATS_CACHE_SECONDS."""
+    start (subscriptions.stats_start). The previous range of the same length is read in the same pass (one ledger and
+    index read); it is None when it would start before the statistics' start. Cached STATS_CACHE_SECONDS."""
     import subscriptions
+    import visits
     since = subscriptions.stats_start()
-    key = (first, last, since)
+    key = (first, last, since, clamped)
     hit = _RANGE_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < STATS_CACHE_SECONDS:
         return hit[1]
     start_day = datetime.fromtimestamp(since, timezone.utc).date()
-    clamped = first < start_day
-    if clamped:
-        first = min(start_day, last)
-    r = _range_counts(first, last, since)
-    c, v = r["costs"], r["visits"]
-    features = sorted(c["by_feature"].items(), key=lambda kv: (-kv[1][0], kv[0]))
-    top6 = [f for f, _ in features[:6]]
-    by_feature = {f: [round(c["by_feature_day"].get(f, {}).get(d, 0.0), 4) for d in r["days"]] for f in top6}
+    if first < start_day:
+        clamped, first = True, min(start_day, last)
+    n = (last - first).days + 1
+    p_first = first - timedelta(days=n)
+    with_prev = p_first >= start_day   # review M3: the whole previous range must be counted
+    span = _range_counts(p_first if with_prev else first, last, since)
+    cut = n if with_prev else 0
+    days = span["days"][cut:]
+    series = {k: v[cut:] for k, v in span["series"].items()}
+    tot = lambda part: {k: (round(sum(v), 2) if k == "ai_cost_usd" else sum(v)) for k, v in part.items()}
+    t = tot(series)
+    prev = tot({k: v[:cut] for k, v in span["series"].items()}) if with_prev else None
+    c = span["costs"]
+    in_range = set(days)
+    feats = {}
+    for f, per_day in c["by_feature_day"].items():
+        u = sum(x[0] for d, x in per_day.items() if d in in_range)
+        k = sum(x[1] for d, x in per_day.items() if d in in_range)
+        if k:
+            feats[f] = (u, k)
+    features = sorted(feats.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    by_feature = {f: [round((c["by_feature_day"][f].get(d) or [0.0])[0], 4) for d in days] for f, _ in features[:6]}
+    top = visits.daily(days[0], days[-1])["top"] if with_prev else span["visits"]["top"]
     names = {"bot": "🤖 Telegram bot", "miniapp": "📱 Mini App", "website": "🌐 Website"}
-    t = r["totals"]
     breakdowns = {
         "features": {"cols": ["Feature", "AI cost", "Calls"],
                      "rows": [[f, round(u, 2), k] for f, (u, k) in features[:20]]},
         "channels": {"cols": ["Place", "Visits", "People"],
                      "rows": [[names[ch], t["visits_" + ch], t["people_" + ch]] for ch in ("bot", "miniapp", "website")]},
-        "top_bot": {"cols": ["Bot feature", "Actions"], "rows": v["top"].get("bot", [])},
-        "top_miniapp": {"cols": ["Mini App screen", "Views"], "rows": v["top"].get("miniapp", [])},
-        "top_website": {"cols": ["Website screen", "Views"], "rows": v["top"].get("website", [])},
+        "top_bot": {"cols": ["Bot feature", "Actions"], "rows": top.get("bot", [])},
+        "top_miniapp": {"cols": ["Mini App screen", "Views"], "rows": top.get("miniapp", [])},
+        "top_website": {"cols": ["Website screen", "Views"], "rows": top.get("website", [])},
     }
-    prev = None
-    n = (last - first).days + 1
-    p_last = first - timedelta(days=1)
-    if p_last >= start_day:
-        prev = _range_counts(max(p_last - timedelta(days=n - 1), start_day), p_last, since)["totals"]
     base = subscriptions.get_bot_stats()
     out = {"ok": True, "basis": "UTC days", "from": first.isoformat(), "to": last.isoformat(), "clamped": clamped,
-           "days": r["days"], "series": r["series"], "totals": t, "prev": prev, "unique": [],
+           "days": days, "series": series, "totals": t, "prev": prev, "unique": [],
            "breakdowns": breakdowns, "by_feature": by_feature,
            "now": {"users_total": base["total_users"], "premium_users": base["premium_users"],
                    "active_7d": base["active_7d"], "active_30d": base["active_30d"], "stats_since": base["stats_since"]},
            "notes": ["Toolkit days are UTC days.",
                      "People are counted once a day per place; a range adds the days.",
                      "Daily active users and premium over time aren't kept: active and premium are today's numbers."]}
-    if clamped:
+    if clamped and first == start_day or first == start_day and since > datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp():
         out["notes"].insert(0, "Counted from " + datetime.fromtimestamp(since, timezone.utc).strftime("%d %b %Y %H:%M")
                             + " UTC, the Toolkit's statistics start.")
     if len(_RANGE_CACHE) >= 32:
@@ -335,10 +349,10 @@ async def http_panel_stats(request):
         if "days" in q:
             return JSONResponse({"detail": "Use days or from/to, not both."}, status_code=400)
         try:
-            first, last = _range_args(q)
+            first, last, clamped = _range_args(q)
         except ValueError as e:
             return JSONResponse({"detail": str(e)}, status_code=400)
-        data = await asyncio.to_thread(stats_range, first, last)
+        data = await asyncio.to_thread(stats_range, first, last, clamped)
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
     days = request.query_params.get("days", "1")
     if days not in ("1", "7", "30", "all"):

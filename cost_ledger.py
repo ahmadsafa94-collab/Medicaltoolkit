@@ -297,7 +297,7 @@ def summarize_costs(days: int = 30, since: float | None = None) -> dict:
 def daily(start_ts: float, end_ts: float) -> dict:
     """📊 Statistics (panel G10): one pass over the log for start_ts <= ts < end_ts (carried credit left out, as in
     summarize_costs): {"days": {UTC day: [usd, calls]}, "by_feature": {feature: [usd, calls]},
-    "by_feature_day": {feature: {UTC day: usd}}}."""
+    "by_feature_day": {feature: {UTC day: [usd, calls]}}}."""
     out = {"days": {}, "by_feature": {}, "by_feature_day": {}}
     if not os.path.exists(_LOG_PATH):
         return out
@@ -326,8 +326,9 @@ def daily(start_ts: float, end_ts: float) -> dict:
                 fe = out["by_feature"].setdefault(feature, [0.0, 0])
                 fe[0] += usd
                 fe[1] += 1
-                fd = out["by_feature_day"].setdefault(feature, {})
-                fd[day] = fd.get(day, 0.0) + usd
+                fd = out["by_feature_day"].setdefault(feature, {}).setdefault(day, [0.0, 0])
+                fd[0] += usd
+                fd[1] += 1
     except OSError:
         logger.exception("Failed to read cost ledger")
     return out
