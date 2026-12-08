@@ -14,6 +14,12 @@ unset nothing here does anything and GET /api/panel/stats answers 404):
     STORAGE_DIR/_admin/panel_lock.json: once "locked" was read it stays locked until the shop answers "unlocked" (also
     when its panel is switched off: 200 "panel": "off"; a 404 is no answer). Only when it was never read, or was last "unlocked", does a shop that can't be reached count as
     unlocked (security review M1, 8 Dec 2026).
+  * 📥 the panel's Inbox (MAP G6): every message this bot sends an admin (the shared Bot's request middleware) is
+    queued and posted to <PANEL_SHOP_URL>/api/panel/inbox within seconds (50 a call; the shop stores an id once, so a
+    failed post is retried; one message sent to several admins is one item). A message sent by the very task handling
+    an admin's own update or Mini App call is an answer, not a notification, and isn't kept; work it starts on its own
+    is. The queue is in memory (OUTBOX_MAX): items queued in the seconds before a restart can be missing from the
+    panel, never from Telegram.
 """
 
 import asyncio
@@ -202,3 +208,131 @@ async def http_panel_stats(request):
         return JSONResponse({"detail": "days must be 1, 7 or 30."}, status_code=400)
     data = await asyncio.to_thread(stats, int(days))
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+# --- 📥 the panel's Inbox (MAP G6) ------------------------------------------------------------------------------------
+import contextvars  # noqa: E402
+import hashlib  # noqa: E402
+
+OUTBOX_MAX = 500
+INBOX_FLUSH_SECONDS = 5
+_OUTBOX: collections.deque = collections.deque(maxlen=OUTBOX_MAX)
+_OWNER_TASK = contextvars.ContextVar("panel_owner_task", default=None)
+_INBOX_METHODS = {"SendMessage": None, "SendPhoto": "photo", "SendDocument": "document", "SendVideo": "video",
+                  "SendAnimation": "video", "SendVoice": "voice", "SendAudio": "audio", "SendMediaGroup": "album"}
+
+
+def _current_task():
+    try:
+        return asyncio.current_task()
+    except RuntimeError:
+        return None
+
+
+def mark_owner(is_admin: bool = True) -> None:
+    """The task running now answers an admin himself: its own messages to him aren't inbox items."""
+    _OWNER_TASK.set(_current_task() if is_admin else None)
+
+
+def _from_owner() -> bool:
+    task = _OWNER_TASK.get()
+    return task is not None and task is _current_task()
+
+
+async def mark_update(handler, event, data):
+    """Outer middleware on dp.update: remembers the task handling an admin's own update."""
+    import subscriptions
+    user = data.get("event_from_user")
+    mark_owner(bool(user is not None and subscriptions.is_admin(user.id)))
+    return await handler(event, data)
+
+
+def _labels(markup) -> list:
+    try:
+        rows = getattr(markup, "inline_keyboard", None) or []
+        return [str(getattr(b, "text", ""))[:60] for row in rows for b in row][:12]
+    except Exception:
+        return []
+
+
+def inbox_capture(method) -> None:
+    """Queues a message just sent to an admin (unless it answers that admin's own update). Never raises."""
+    import subscriptions
+    name = type(method).__name__
+    if name not in _INBOX_METHODS or not panel_key() or _from_owner():
+        return
+    try:
+        chat_id = int(getattr(method, "chat_id", 0))
+    except (TypeError, ValueError):
+        return
+    if not subscriptions.is_admin(chat_id):
+        return
+    if name == "SendMediaGroup":
+        media = getattr(method, "media", None) or []
+        text = (getattr(media[0], "caption", None) if media else None) or ""
+    else:
+        text = getattr(method, "text", None) if name == "SendMessage" else getattr(method, "caption", None)
+    text = str(text or "")[:4000]
+    kind = _INBOX_METHODS[name]
+    if not text.strip() and not kind:
+        return
+    # the same message to several admins is one item (same text within the same minute)
+    digest = hashlib.sha256(f"{name}|{text}|{int(time.time() // 60)}".encode()).hexdigest()[:32]
+    if any(it["id"] == "tk-" + digest for it in _OUTBOX):
+        return
+    item = {"id": "tk-" + digest, "text": text, "buttons": _labels(getattr(method, "reply_markup", None)),
+            "at": time.time()}
+    if kind:
+        item["media"] = kind
+    _OUTBOX.append(item)
+
+
+def install_inbox(bot, dp=None) -> None:
+    """The request middleware on the shared Bot (every send), and the marker on the dispatcher's updates."""
+    from aiogram.client.session.middlewares.base import BaseRequestMiddleware
+
+    class _Inbox(BaseRequestMiddleware):
+        async def __call__(self, make_request, bot, method):
+            response = await make_request(bot, method)
+            try:
+                inbox_capture(method)
+            except Exception:
+                logger.exception("panel: inbox capture failed")
+            return response
+
+    if not any(type(m).__name__ == "_Inbox" for m in bot.session.middleware):
+        bot.session.middleware(_Inbox())
+    if dp is not None:
+        dp.update.outer_middleware(mark_update)
+
+
+async def inbox_flush() -> int:
+    """Posts what is queued, 50 at a time. Returns the last HTTP status (0: nothing was queued)."""
+    import httpx
+    status = 0
+    while _OUTBOX:
+        batch = list(_OUTBOX)[:50]
+        async with httpx.AsyncClient(timeout=10) as http:
+            r = await http.post(shop_url() + "/api/panel/inbox", json={"items": batch}, headers={"X-Api-Key": panel_key()})
+        status = r.status_code
+        if status not in (200, 503):   # 401, 404 (an old shop build), 5xx …: kept and retried later
+            break
+        sent = {it["id"] for it in batch}   # stored, or the panel is off (nothing would store them)
+        while _OUTBOX and _OUTBOX[0]["id"] in sent:
+            _OUTBOX.popleft()
+    return status
+
+
+async def inbox_loop() -> None:
+    said = ""
+    while panel_key():
+        if _OUTBOX:
+            try:
+                status = await inbox_flush()
+                state = "ok" if status in (0, 200) else ("panel off" if status == 503 else f"HTTP {status}")
+            except Exception as e:
+                state = f"failed ({type(e).__name__})"
+            if state != said:
+                logger.info("panel: inbox push %s", state)
+                said = state
+        await asyncio.sleep(INBOX_FLUSH_SECONDS)

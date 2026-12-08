@@ -180,6 +180,8 @@ def require_user(request: Request) -> dict:
     ):
         raise ApiError(status_code=403, detail="Your access to this bot has been suspended.")
     _request_user_id.set(user["id"])
+    # 📥 an admin's own call: what it sends him is an answer, not a panel Inbox item
+    panel_link.mark_owner(subscriptions.is_admin(user["id"]) or bool(tg_id and subscriptions.is_admin(tg_id)))
     cost_ledger.current_user.set(user["id"])  # every AI call made for this request is charged to them
     request.state.user_id = user["id"]  # for the account activity log (AccountLogMiddleware)
     return user
