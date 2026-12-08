@@ -2847,9 +2847,10 @@ def _require_admin(request: Request) -> dict:
 
 
 def _panel_lock_check(user: dict) -> None:
-    """🔐 The admin panel's 🔒 Lock Telegram admin (panel_link.py): admin calls from the Mini App opened in Telegram are
-    refused while it is on (a website sign-in with the account's password is not a Telegram admin action)."""
-    if not user.get("web") and panel_link.locked_now():
+    """🔐 The admin panel's 🔒 Lock Telegram admin (panel_link.py): admin calls are refused while it is on, from the
+    Mini App AND the website (security review M2: an admin website session can be made from Telegram alone, by setting an
+    admin account's password from the Telegram admin panel before the lock)."""
+    if panel_link.locked_now():
         raise ApiError(status_code=423, detail=panel_link.LOCK_TEXT)
 
 
@@ -3239,6 +3240,7 @@ async def upload_start(request: Request):
     if target == "shared":
         if not subscriptions.is_admin(user["id"]):
             raise ApiError(status_code=403, detail="Only the admin can change the specialty libraries.")
+        _panel_lock_check(user)
         try:
             specialty = shared_library.clean_specialty_name(body.get("specialty"))
         except shared_library.SharedLibraryError as e:
@@ -3505,6 +3507,11 @@ async def _accept_upload(user: dict, up: dict):
     up["path"] = final_path
 
     if up["target"] == "shared":
+        try:
+            _panel_lock_check(user)   # the lock went on while the file was uploading
+        except ApiError:
+            _safe_remove(up["path"])
+            raise
         try:
             book_id = shared_library.add_book(
                 up["specialty"], up["title"], up["path"], page_count, added_by=user["id"],

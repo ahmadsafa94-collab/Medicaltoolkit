@@ -8,14 +8,18 @@ unset nothing here does anything and GET /api/panel/stats answers 404):
     Read-only. Days are counted in UTC (1 = since 00:00 UTC today).
   * the panel's 🔒 Lock Telegram admin switch, read from the shop (GET <PANEL_SHOP_URL>/api/panel/lock) and cached
     LOCK_CACHE_SECONDS. While it is on, the admin's Telegram admin panel (admin_flow), the appeal decisions and the
-    admin endpoints of the Mini App opened from Telegram are refused with LOCK_TEXT; using the bot as a reader is not.
-    A shop that can't be reached counts as NOT locked, so an outage never locks the owner out (the trade-off: during
-    such an outage the lock isn't enforced here).
+    admin endpoints of the Mini App and the website are refused with LOCK_TEXT; using the bot as a reader is not.
+    (The website is included: a website admin session can be made from Telegram alone, by setting an admin account's
+    password from the Telegram admin panel before the lock.) The last clear answer is kept in
+    STORAGE_DIR/_admin/panel_lock.json: once "locked" was read it stays locked until the shop answers "unlocked" (or 404:
+    the panel is off). Only when it was never read, or was last "unlocked", does a shop that can't be reached count as
+    unlocked (security review M1, 8 Dec 2026).
 """
 
 import asyncio
 import collections
 import hmac
+import json
 import logging
 import os
 import time
@@ -38,18 +42,53 @@ def shop_url() -> str:
     return (os.environ.get("PANEL_SHOP_URL") or "https://medicaccounts.app").strip().rstrip("/")
 
 
+def _state_path() -> str:
+    from config import STORAGE_DIR
+    return os.path.join(STORAGE_DIR, "_admin", "panel_lock.json")
+
+
+def _last_known() -> bool:
+    try:
+        with open(_state_path()) as f:
+            return json.load(f).get("locked") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _remember(value: bool) -> None:
+    if _last_known() == value and os.path.exists(_state_path()):
+        return
+    try:
+        os.makedirs(os.path.dirname(_state_path()), exist_ok=True)
+        tmp = _state_path() + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"locked": value, "at": time.time()}, f)
+        os.replace(tmp, _state_path())
+    except OSError:
+        logger.exception("panel: lock state not saved")
+
+
 async def refresh_lock() -> bool:
-    """Reads the switch from the shop (3 s); anything but a clear "locked": true is unlocked."""
+    """Reads the switch from the shop (3 s). A clear answer is kept; without one, the last clear answer stands."""
     value = False
     key = panel_key()
     if key:
         import httpx
+        answer = None
         try:
             async with httpx.AsyncClient(timeout=3) as http:
                 r = await http.get(shop_url() + "/api/panel/lock", headers={"X-Api-Key": key})
-            value = r.status_code == 200 and r.json().get("locked") is True
+            if r.status_code == 200 and isinstance(r.json().get("locked"), bool):
+                answer = r.json()["locked"]
+            elif r.status_code == 404:   # the panel is switched off: so is its lock
+                answer = False
         except Exception as e:
-            logger.info("panel: lock state not read (%s); treated as unlocked", type(e).__name__)
+            logger.info("panel: lock state not read (%s)", type(e).__name__)
+        if answer is None:
+            value = _last_known()
+        else:
+            value = answer
+            _remember(value)
     _LOCK.update(at=time.monotonic(), v=value)
     return value
 
@@ -61,8 +100,10 @@ async def locked() -> bool:
 
 
 def locked_now() -> bool:
-    """The last value read (for synchronous checks; refresh_loop keeps it at most a few seconds old)."""
-    return _LOCK["v"] and time.monotonic() - _LOCK["at"] < 60
+    """For synchronous checks: the value refresh_loop keeps fresh; before its first read, the saved last answer."""
+    if _LOCK["at"] < 0:
+        return bool(panel_key()) and _last_known()
+    return _LOCK["v"]
 
 
 async def refresh_loop() -> None:
@@ -74,15 +115,27 @@ async def refresh_loop() -> None:
         await asyncio.sleep(LOCK_CACHE_SECONDS)
 
 
-def install_aiogram(*routers) -> None:
+def install_aiogram(*routers, dp=None, dp_handlers=()) -> None:
     """An inner middleware on each router: it runs only when one of that router's handlers matched, so only admin
-    actions are refused (and only for an admin; customers using the same router, e.g. Appeal, are untouched)."""
+    actions are refused (and only for an admin; customers using the same router, e.g. Appeal, are untouched). On the
+    dispatcher itself only the admin handlers registered there (dp_handlers: the ⚙️ Admin button, specialty-library
+    and book-delivery uploads, /restore) are gated (security review M2)."""
     import subscriptions
+    admin_callbacks = set(dp_handlers)
 
     async def gate(handler, event, data):
         user = getattr(event, "from_user", None)
         if user is None or not subscriptions.is_admin(user.id) or not await locked():
             return await handler(event, data)
+        return await _refuse(event)
+
+    async def dp_gate(handler, event, data):
+        h = data.get("handler")
+        if getattr(h, "callback", None) not in admin_callbacks:
+            return await handler(event, data)
+        return await gate(handler, event, data)
+
+    async def _refuse(event):
         try:
             from aiogram.types import CallbackQuery
             if isinstance(event, CallbackQuery):
@@ -96,6 +149,9 @@ def install_aiogram(*routers) -> None:
     for r in routers:
         r.message.middleware(gate)
         r.callback_query.middleware(gate)
+    if dp is not None:
+        dp.message.middleware(dp_gate)
+        dp.callback_query.middleware(dp_gate)
 
 
 def stats(days: int) -> dict:
