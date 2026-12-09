@@ -4805,6 +4805,14 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
         return response
 
 
+def _panel_frame_origin() -> str:
+    """The owner's admin panel (Medic Accounts, MAP G11): its Shop tab shows this site in a frame (the login screen;
+    everything else stays behind the login). PANEL_FRAME_ORIGIN, default https://admin.medicaccounts.app; "off" (or
+    anything that isn't a plain https origin) adds nothing."""
+    raw = (os.environ.get("PANEL_FRAME_ORIGIN") or "https://admin.medicaccounts.app").strip().rstrip("/")
+    return raw if re.fullmatch(r"https://[a-z0-9.-]+(?::\d{1,5})?", raw.lower()) else ""
+
+
 _WEBAPP_CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self' https://telegram.org",
@@ -4821,7 +4829,8 @@ _WEBAPP_CSP = "; ".join([
     # Only this site and Telegram's web clients may show the app in a frame
     # (Telegram's phone and desktop apps don't use one): another site can't
     # frame the login form and trick taps onto it.
-    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
+    "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    + (" " + _panel_frame_origin() if _panel_frame_origin() else ""),
 ])
 
 
