@@ -76,6 +76,7 @@ import pdf_qa
 import quiz_ai
 import shared_library
 import subscriptions
+import web_guest
 import panel_link  # 🔐 the owner's admin panel: dashboard numbers and the Telegram-admin lock
 import drug_lookup
 import drug_qa
@@ -123,12 +124,55 @@ logger = logging.getLogger(__name__)
 
 
 class ApiError(HTTPException):
-    """Same as Starlette's HTTPException, just spelled locally for readability at call sites."""
+    """
+    Same as Starlette's HTTPException, spelled locally for readability at call
+    sites. `limit`: a plan limit the caller hit (see _limit_info), answered as
+    {"detail", "limit", "limit_feature"} so the app shows its plans sheet.
+    """
+
+    def __init__(self, status_code: int, detail=None, headers=None, limit: str | None = None):
+        super().__init__(status_code=status_code, detail=detail, headers=headers)
+        self.limit = limit
+
+
+def _limit_info(exc: BaseException) -> dict:
+    """
+    {"limit": code, "limit_feature": feature} for an error that is a plan limit
+    (else {}). Codes: quota (a guest's daily/weekly cap), network (a website
+    guest's network used today's guest allowance), credits (a plan's credits),
+    feature (not in the plan: multi-book, export), shelf, guest_mode (saving,
+    uploads, exports: not for guests), plan (needs a plan), guest_sessions
+    (too many guest starts). Most come from the subscriptions exception the
+    ApiError was raised while handling (its __context__), so no call site has
+    to say it twice.
+    """
+    explicit = getattr(exc, "limit", None)
+    if explicit:
+        return {"limit": explicit}
+    seen, cur = 0, exc.__cause__ or exc.__context__
+    while cur is not None and seen < 5:
+        if isinstance(cur, subscriptions.TooManyAtOnce):
+            return {}
+        if isinstance(cur, subscriptions.GuestNetworkLimit):
+            return {"limit": "network", "limit_feature": cur.feature}
+        if isinstance(cur, subscriptions.CreditsExhausted):
+            return {"limit": "credits"}
+        if isinstance(cur, subscriptions.QuotaExceeded):
+            return {"limit": "quota", "limit_feature": getattr(cur, "feature", None)}
+        if isinstance(cur, subscriptions.FeatureNotInPlan):
+            return {"limit": "feature", "limit_feature": cur.feature}
+        if isinstance(cur, subscriptions.ShelfLimitReached):
+            return {"limit": "shelf"}
+        cur, seen = cur.__cause__ or cur.__context__, seen + 1
+    return {}
 
 
 async def _api_error_handler(request: Request, exc: HTTPException):
     request.state.error_detail = exc.detail  # for the account activity log
-    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    body = {"detail": exc.detail}
+    if exc.status_code in (402, 403, 429):
+        body.update(_limit_info(exc))
+    return JSONResponse(body, status_code=exc.status_code)
 
 
 # ---------------------------------------------------------------------------
@@ -204,6 +248,13 @@ def require_user(request: Request) -> dict:
         if session is None:
             raise ApiError(status_code=401, detail="Your sign-in has expired. Please log in again.")
         user = {"id": session["uid"], "username": session["username"], "web": True, "tg_id": session.get("tg")}
+    elif not request.headers.get("x-telegram-init-data") and request.headers.get(web_guest.HEADER) == "1":
+        # The website in guest mode (web_guest.py): an anonymous guest id from a signed cookie, guest tier only.
+        gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
+        if gid is None:
+            raise ApiError(status_code=401, detail="Your guest visit has ended. Continue as a guest again, or log in.")
+        user = {"id": gid, "username": None, "web": True, "guest": True, "tg_id": None}
+        web_guest.current_ip.set(_client_ip(request))
     else:
         init_data = request.headers.get("x-telegram-init-data", "")
         try:
@@ -744,7 +795,7 @@ async def get_book_file(request: Request):
     book_id = request.path_params["book_id"]
     if shared_library.is_shared_id(book_id) and not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
         # the specialty library's books are the admin's: a guest can't download them
-        raise ApiError(status_code=402, detail="Reading the specialty library's books needs a plan.")
+        raise ApiError(status_code=402, detail="Reading the specialty library's books needs a plan.", limit="plan")
     book = _book_or_404(user["id"], book_id)
     path = book["pdf_path"]
     await asyncio.to_thread(book_store.ensure_local, path)  # back from the bucket if it was evicted
@@ -1150,7 +1201,7 @@ async def index_book(request: Request):
 
     # Indexing one's own book costs embeddings: a plan with credits left (or the admin), one running action
     if not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
-        raise ApiError(status_code=402, detail="Preparing a book for questions needs a plan.")
+        raise ApiError(status_code=402, detail="Preparing a book for questions needs a plan.", limit="plan")
     try:
         subscriptions.require_credits(user["id"])
         subscriptions.begin_action(user["id"])
@@ -1490,7 +1541,7 @@ async def _case_call(user_id: int, case_id: str, fn, *args):
         case = case_practice.load(user_id, case_id) or {}
         if time.strftime("%Y-%m-%d", time.gmtime(case.get("created_at") or 0)) != time.strftime("%Y-%m-%d", time.gmtime()):
             raise ApiError(status_code=402, detail="Continuing this case needs a plan. Renew it in the sales bot, "
-                                                   "or start one of today's free cases.")
+                                                   "or start one of today's free cases.", limit="plan")
     _case_busy.add(key)
     try:
         return await asyncio.wait_for(asyncio.to_thread(fn, user_id, *args), timeout=CASE_AI_TIMEOUT_SECONDS)
@@ -2356,7 +2407,8 @@ def _full_only(endpoint, what: str):
     async def guarded(request: Request):
         user = require_user(request)
         if not has_full_access(user["id"]):
-            raise ApiError(status_code=403, detail=f"{what} isn't available in guest mode. Log in (Shelf > Log in) for full access.")
+            raise ApiError(status_code=403, detail=f"{what} isn't available in guest mode. Log in (Shelf > Log in) for full access.",
+                           limit="guest_mode")
         return await endpoint(request)
     guarded.__name__ = endpoint.__name__
     return guarded
@@ -4144,7 +4196,8 @@ async def me_endpoint(request: Request):
     else:
         tier = "premium" if full else "guest"
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
-           "web": bool(user.get("web")),
+           "web": bool(user.get("web")), "web_guest": bool(user.get("guest")),
+           "shop_url": panel_link.shop_url(),
            "access": _access_details(uid, admin, username),
            "specialty": _current_specialty(uid), "specialties": shared_library.list_specialties(),
            "language": subscriptions.get_language(uid), "languages": list(language_mod.SUPPORTED_LANGUAGES),
@@ -4184,16 +4237,48 @@ async def web_login_endpoint(request: Request):
         )
     except accounts.AccountError as e:
         raise ApiError(status_code=400, detail=str(e))
-    return JSONResponse({"token": token, "username": name})
+    response = JSONResponse({"token": token, "username": name})
+    response.delete_cookie(**web_guest.cookie_settings())  # logged in: the guest visit (if any) is over
+    return response
+
+
+async def web_guest_endpoint(request: Request):
+    """
+    The website's "Continue as guest" (web_guest.py): a signed cookie with an anonymous guest id, guest limits only.
+    A still-valid guest cookie is kept (no new id). New ids are capped per client address and day.
+    """
+    if _bearer_token(request) or request.headers.get("x-telegram-init-data"):
+        raise ApiError(status_code=400, detail="You're already signed in.")
+    gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
+    if gid is None:
+        try:
+            gid = await asyncio.to_thread(web_guest.new_guest, _client_ip(request))
+        except web_guest.TooManyGuests as e:
+            raise ApiError(status_code=429, detail=str(e), limit="guest_sessions")
+    response = JSONResponse({"guest": True})
+    response.set_cookie(value=web_guest.make_cookie(gid), max_age=web_guest.COOKIE_MAX_AGE, **web_guest.cookie_settings())
+    return response
+
+
+async def plans_endpoint(request: Request):
+    """GET /api/plans: the plans with prices and where to buy them, for the plans sheet before anyone is signed in
+    (public: the same as the shop shows)."""
+    return JSONResponse({"plans": subscriptions.tier_catalog(), "credit_packs": CREDIT_PACKS,
+                         "sales_bot": {"username": SALES_BOT_USERNAME, "name": SALES_BOT_NAME},
+                         "shop_url": panel_link.shop_url()})
 
 
 async def web_logout_endpoint(request: Request):
     accounts.web_logout(_bearer_token(request))
-    return JSONResponse({"ok": True})
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(**web_guest.cookie_settings())
+    return response
 
 
 async def login_endpoint(request: Request):
     user = require_user(request)
+    if user.get("guest"):
+        raise ApiError(status_code=400, detail="Log in with your username and password on the login screen.")
     if user.get("web"):
         raise ApiError(status_code=400, detail="You're already logged in.")
     body = await _json_body(request)
@@ -4238,9 +4323,11 @@ async def logout_endpoint(request: Request):
     user = require_user(request)
     if user.get("web"):
         # On the website, logging out ends this device's session; it doesn't
-        # unlink the account from its Telegram account.
+        # unlink the account from its Telegram account. A guest's cookie goes too.
         accounts.web_logout(_bearer_token(request))
-        return JSONResponse({"ok": True})
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(**web_guest.cookie_settings())
+        return response
     accounts.logout(user["tg_id"])
     return JSONResponse({"ok": True})
 
@@ -4569,6 +4656,8 @@ routes = [
     Route("/api/shared/books/{book_id}/library", shared_book_library_toggle, methods=["POST"]),
     Route("/api/account/login", login_endpoint, methods=["POST"]),
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),
+    Route("/api/web/guest", web_guest_endpoint, methods=["POST"]),
+    Route("/api/plans", plans_endpoint, methods=["GET"]),
     Route("/api/me/specialty", set_my_specialty, methods=["POST"]),
     Route("/api/me/language", set_my_language, methods=["POST"]),
     Route("/api/admin/accounts/find-password", admin_accounts_find_password, methods=["POST"]),

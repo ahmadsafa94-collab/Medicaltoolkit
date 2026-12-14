@@ -990,9 +990,7 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 #vol-sheet .btn { width: 100%; margin-top: 8px; }
 #refused-note { resize: vertical; font: inherit; min-height: 56px; }
 
-/* The website / Android app: login is required, so no guest option and no close button. */
-#login-sheet.is-web-login #login-guest,
-#login-sheet.is-web-login .guest-limits,
+/* The website / Android app's start screen: log in or continue as a guest (web_guest.py); no close button. */
 #login-sheet.is-web-login #login-close { display: none; }
 #login-sheet.is-web-login { background: var(--bg); align-items: center; }
 #web-login-logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin: 0 0 12px; box-shadow: 0 6px 18px rgba(28,116,210,0.25); }
@@ -1555,3 +1553,10 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .app-dialog-msg{margin:0 0 16px;line-height:1.45;white-space:pre-wrap;}
 .app-dialog-actions{display:flex;justify-content:flex-end;gap:8px;}
 .app-dialog .mini-btn.primary{background:var(--button);color:var(--button-text);}
+
+/* ---- Upgrade to keep going: the plans sheet shown when a plan limit is hit ---- */
+#plans-sheet { z-index: 950; }  /* above the login sheet (the website's start screen can hit the guest-start cap) */
+#plans-sheet .btn { width: 100%; margin-top: 8px; }
+.plans-reason { margin: 8px 0 0; padding: 10px 12px; border-radius: 12px; font-size: 14px;
+  background: rgba(240, 160, 40, 0.12); border: 1px solid rgba(240, 160, 40, 0.35); color: var(--text); }
+.plans-reason:empty { display: none; }

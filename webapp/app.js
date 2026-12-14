@@ -54,6 +54,18 @@ const WEB_TOKEN_KEY = "mtk_web_token";
 let WEB_TOKEN = "";
 try { WEB_TOKEN = localStorage.getItem(WEB_TOKEN_KEY) || ""; } catch (_) { /* storage blocked */ }
 let IS_WEB = false;   // set at start-up once it's clear there's no Telegram
+// The website in guest mode (web_guest.py): the guest id is in an HttpOnly cookie the server set; this flag only
+// says to send it (X-Web-Guest), and is dropped when the server says the guest visit has ended.
+const WEB_GUEST_KEY = "mtk_web_guest";
+let WEB_GUEST = false;
+try { WEB_GUEST = localStorage.getItem(WEB_GUEST_KEY) === "1"; } catch (_) { /* storage blocked */ }
+
+let plansPublic = null;  // GET /api/plans, for the plans sheet before anyone is signed in
+
+function setWebGuest(on) {
+  WEB_GUEST = !!on;
+  try { WEB_GUEST ? localStorage.setItem(WEB_GUEST_KEY, "1") : localStorage.removeItem(WEB_GUEST_KEY); } catch (_) {}
+}
 
 function setWebToken(token) {
   WEB_TOKEN = token || "";
@@ -67,6 +79,7 @@ function setWebToken(token) {
 function authHeaders() {
   if (INIT_DATA) return { "X-Telegram-Init-Data": INIT_DATA };
   if (WEB_TOKEN) return { Authorization: `Bearer ${WEB_TOKEN}` };
+  if (WEB_GUEST) return { "X-Web-Guest": "1" };
   return {};
 }
 
@@ -101,10 +114,12 @@ async function apiExport(path, opts = {}) {
   const headers = Object.assign(authHeaders(), opts.headers || {}, { "X-Deliver": "download" });
   const res = await fetch(path, Object.assign({}, opts, { headers }));
   if (!res.ok) {
-    let detail = null;
-    try { detail = (await res.json()).detail; } catch (_) {}
+    let body = null;
+    try { body = await res.json(); } catch (_) {}
+    const detail = body && body.detail;
     const err = new Error((typeof detail === "string" && detail) || (detail && detail.message) || `Request failed (${res.status})`);
     err.status = res.status;
+    if (body && body.limit) { err.limit = body.limit; showPlansSheet(err.message, body.limit); }
     throw err;
   }
   // A generic type, so phones save the .pdf as a file in Downloads instead
@@ -180,12 +195,17 @@ async function api(path, opts = {}) {
     err.status = res.status;
     if (res.status >= 500 || res.status === 0) try { noteError(`${res.status} ${path}: ${message}`); } catch (_) {}
     err.detail = detail;
+    // A plan limit (guest caps, credits, not in the plan, guest mode): the server names it, and the plans sheet
+    // shows what to buy (the message stays on the error for the caller too).
+    if (data && data.limit) { err.limit = data.limit; showPlansSheet(message, data.limit); }
     if (res.status === 401 && IS_WEB) {
       // The website session ended (expired, password changed, account
-      // disabled): back to the login screen. Without a session at all it
-      // just means "not logged in yet" -- no error to show for that.
-      const hadSession = !!WEB_TOKEN;
+      // disabled, or the guest visit ended): back to the login screen.
+      // Without a session at all it just means "not logged in yet" -- no
+      // error to show for that.
+      const hadSession = !!WEB_TOKEN || WEB_GUEST;
       setWebToken("");
+      setWebGuest(false);
       showWebLogin(hadSession ? message : "");
     } else if (res.status === 401 && INIT_DATA && !sessionExpiredShown) {
       sessionExpiredShown = true;
@@ -197,6 +217,8 @@ async function api(path, opts = {}) {
 }
 
 function alertMsg(msg) {
+  // Already on screen in the plans sheet: no second box with the same words.
+  if (plansSheetShowing(msg)) return;
   const m = String(msg || "Something went wrong.").slice(0, 250);
   try {
     if (tg && tg.showAlert) return tg.showAlert(m);
@@ -5417,7 +5439,7 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
     }
-    if (!WEB_TOKEN) {
+    if (!WEB_TOKEN && !WEB_GUEST) {
       showWebLogin();
       return;
     }
@@ -6644,9 +6666,15 @@ function openTelegramUser(username) {
 
 // Every plan is bought in the sales bot -- no payments are taken in the app.
 function renderBuyButtons() {
-  const sb = (me && me.sales_bot) || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
-  const html = `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
+  const sb = (me && me.sales_bot) || (plansPublic && plansPublic.sales_bot) || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
+  let html = `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
     `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>`;
+  if (IS_WEB) {
+    // The website: the shop's own site first (no Telegram needed), the sales bot as well.
+    const shop = (me && me.shop_url) || (plansPublic && plansPublic.shop_url) || "https://medicaccounts.app";
+    html = `<button class="btn buy-btn" data-buy-url="${escapeHtml(shop)}">${ic("globe")}` +
+      `<span><b>Buy a plan</b><small>${escapeHtml(shop.replace(/^https?:\/\//, ""))}</small></span></button>` + html;
+  }
   document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
   const table = planTableHtml();
   document.querySelectorAll("[data-plan-table]").forEach((box) => (box.innerHTML = table));
@@ -6663,14 +6691,14 @@ function capText(n) {
 
 // The three plans with prices and limits (me.plans, from config.TIERS).
 function planTableHtml() {
-  const plans = (me && me.plans) || [];
+  const plans = (me && me.plans) || (plansPublic && plansPublic.plans) || [];
   if (!plans.length) return "";
   const current = me && me.plan && me.plan.tier;
   const priceText = (prices) => Object.entries(prices)
     .sort((a, b) => Number(a[0]) - Number(b[0]))
     .map(([days, usd]) => `<span><b>$${escapeHtml(String(usd))}</b> ${Number(days) >= 365 ? "1 year" : ((m) => `${m} month${m === 1 ? "" : "s"}`)(Math.round(Number(days) / 30))}</span>`)
     .join("");
-  const packs = (me && me.credit_packs) || [];
+  const packs = (me && me.credit_packs) || (plansPublic && plansPublic.credit_packs) || [];
   return plans.map((p) => {
     const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
     const lines = [
@@ -6761,6 +6789,61 @@ function renderLanguageChoice() {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-buy]");
   if (b) openTelegramUser(b.dataset.buy);
+  const u = e.target.closest("[data-buy-url]");
+  if (u) openExternal(u.dataset.buyUrl);
+});
+
+// ---------------------------------------------------------------------
+// Upgrade to keep going: whenever a plan limit is hit (a guest's daily
+// questions or weekly interaction checks, saving/uploads/exports in guest
+// mode, a feature not in the plan, used-up credits, an ended plan), the
+// server's error carries a "limit" code and this sheet lists the plans
+// with where to buy them.
+// ---------------------------------------------------------------------
+
+let plansSheetMessage = "";
+
+function plansSheetShowing(msg) {
+  const sheet = document.getElementById("plans-sheet");
+  return !!(sheet && !sheet.hidden && msg && String(msg) === plansSheetMessage);
+}
+
+function showPlansSheet(reason, code) {
+  const sheet = document.getElementById("plans-sheet");
+  if (!sheet || (me && me.is_admin)) return;
+  plansSheetMessage = String(reason || "");
+  document.getElementById("plans-reason").textContent = plansSheetMessage ||
+    "This needs a plan. Choose one below to keep going.";
+  renderBuyButtons();
+  // Not signed in to an account (a guest, Telegram or website): logging in may be all it takes.
+  const guest = (IS_WEB && !WEB_TOKEN) || !me || me.tier === "guest";
+  document.getElementById("plans-login").hidden = !guest || code === "credits";
+  sheet.dataset.limit = code || "";
+  sheet.hidden = false;
+  if (!me) {
+    // Not signed in yet (the website's start screen): the plans come from the public list.
+    fetch("/api/plans").then((r) => (r.ok ? r.json() : null)).then((p) => {
+      if (!p || me) return;
+      plansPublic = p;
+      renderBuyButtons();
+    }).catch(() => {});
+  }
+}
+
+function closePlansSheet() {
+  document.getElementById("plans-sheet").hidden = true;
+  plansSheetMessage = "";
+}
+
+document.getElementById("plans-ok").addEventListener("click", closePlansSheet);
+document.getElementById("plans-close").addEventListener("click", closePlansSheet);
+document.getElementById("plans-sheet").addEventListener("click", (e) => {
+  if (e.target.id === "plans-sheet") closePlansSheet();
+});
+document.getElementById("plans-login").addEventListener("click", () => {
+  closePlansSheet();
+  if (IS_WEB && !WEB_TOKEN && !WEB_GUEST) return;  // already on the login screen
+  openLoginSheet();
 });
 
 document.querySelectorAll(".lang-select").forEach((sel) => sel.addEventListener("change", async (e) => {
@@ -6876,6 +6959,11 @@ function openLoginSheet(note) {
   const err = document.getElementById("login-error");
   err.hidden = !note;
   err.textContent = note || "";
+  document.getElementById("login-leave-guest").hidden = !(IS_WEB && WEB_GUEST && !WEB_TOKEN);
+  if (IS_WEB) {
+    document.getElementById("guest-login-note").textContent =
+      "Logging in with your account's username and password unlocks everything.";
+  }
   if (loggedIn) {
     document.getElementById("account-title").textContent =
       me.is_admin ? "Admin" : me.username ? `Logged in as ${me.username}` : "Premium";
@@ -6907,8 +6995,8 @@ function closeLoginSheet() {
   document.getElementById("login-sheet").hidden = true;
 }
 
-// The website's login screen: the login sheet without guest mode, which
-// can't be closed until the person is signed in.
+// The website's login screen: log in, or continue as a guest (web_guest.py);
+// it can't be closed until the person has chosen one.
 function showWebLogin(note) {
   const sheet = document.getElementById("login-sheet");
   sheet.classList.add("is-web-login");
@@ -6921,7 +7009,10 @@ function showWebLogin(note) {
     document.getElementById("login-pane").prepend(logo);
   }
   document.querySelector("#login-pane > p.muted").textContent =
-    "Log in with your Medical Toolkit username and password.";
+    "Log in with your Medical Toolkit username and password, or continue as a guest.";
+  document.getElementById("guest-login-note").textContent =
+    "Logging in with your account's username and password unlocks everything.";
+  document.getElementById("login-leave-guest").hidden = true;
   renderBuyButtons();
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;
@@ -6938,6 +7029,7 @@ async function doWebLogin(user, pass) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username: user, password: pass }),
   });
+  setWebGuest(false);  // the server dropped the guest cookie: the account replaces the guest visit
   setWebToken(data.token);
   window.location.reload();  // start the app signed in
 }
@@ -6982,9 +7074,36 @@ document.getElementById("login-pass").addEventListener("keydown", (e) => { if (e
 document.getElementById("login-user").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); document.getElementById("login-pass").focus(); }
 });
-document.getElementById("login-guest").addEventListener("click", () => { setGuestChosen(true); closeLoginSheet(); });
+document.getElementById("login-guest").addEventListener("click", async () => {
+  if (IS_WEB && !WEB_TOKEN && !WEB_GUEST) {
+    // The website: the server gives this browser an anonymous guest id (a cookie), then the app starts as a guest.
+    const btn = document.getElementById("login-guest");
+    const err = document.getElementById("login-error");
+    btn.disabled = true;
+    err.hidden = true;
+    try {
+      await api("/api/web/guest", { method: "POST" });
+      setWebGuest(true);
+      setGuestChosen(true);
+      window.location.reload();
+    } catch (e) {
+      if (!e.limit) { err.hidden = false; err.textContent = e.message; }
+    } finally {
+      btn.disabled = false;
+    }
+    return;
+  }
+  setGuestChosen(true);
+  closeLoginSheet();
+});
+document.getElementById("login-leave-guest").addEventListener("click", async () => {
+  try { await api("/api/account/logout", { method: "POST" }); } catch (_) { /* the guest visit ends here either way */ }
+  setWebGuest(false);
+  setGuestChosen(false);
+  window.location.reload();  // back to the login screen
+});
 document.getElementById("login-close").addEventListener("click", () => {
-  if (IS_WEB && !WEB_TOKEN) return;  // the website can't be used without logging in
+  if (IS_WEB && !WEB_TOKEN && !WEB_GUEST) return;  // the website can't be used before logging in or choosing guest mode
   if (me && me.tier === "guest") setGuestChosen(true);
   closeLoginSheet();
 });
@@ -7018,7 +7137,7 @@ document.getElementById("btn-add-book").addEventListener("click", (e) => {
   if (me && me.tier === "guest") {
     e.stopImmediatePropagation();
     e.preventDefault();
-    openLoginSheet("Uploading your own books needs an account. Log in for full access.");
+    showPlansSheet("Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
   }
 }, true);
 

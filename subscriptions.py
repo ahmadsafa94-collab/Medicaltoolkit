@@ -158,6 +158,20 @@ class QuotaExceeded(Exception):
         super().__init__(msg)
 
 
+class GuestNetworkLimit(QuotaExceeded):
+    """A website guest's network (client address) has used today's guest allowance for it (web_guest.py):
+    clearing cookies for a new guest id doesn't give more free AI."""
+
+    def __init__(self, feature: str):
+        self.feature = feature
+        label = FEATURE_LABELS.get(feature, feature)
+        Exception.__init__(
+            self,
+            f"Guest mode's free {label} for your network are used up for today. Log in to your account or buy a plan "
+            f"at {SALES_BOT} to keep going, or come back tomorrow.",
+        )
+
+
 class FeatureNotInPlan(Exception):
     """Raised when the user's tier doesn't include a feature (multi-book, export)."""
 
@@ -363,6 +377,8 @@ def _plan(user_id: int) -> tuple[str | None, tuple | None]:
     if is_admin(user_id):
         return "admin", None
     import accounts  # lazy: keeps the import graph flat
+    if accounts.is_guest_id(user_id):
+        return None, None  # a website guest is always a guest
     acct = accounts.linked_account(user_id)
     if acct:
         if acct["access"] == "full":
@@ -841,8 +857,17 @@ def consume(user_id: int, feature: str, units: int = 1) -> None:
         limit = limit_for(tier, feature)
         if limit is not None and used + units > limit:
             raise QuotaExceeded(feature, needed=units, remaining=max(0, limit - used), tier=tier, limit=limit)
+        if tier is None and _is_web_guest(user_id):
+            import web_guest  # the guest allowance is also counted per network, see web_guest.py
+            if not web_guest.take_units(feature, units):
+                raise GuestNetworkLimit(feature)
         counters[feature] = used + units
         _save(user_id, sub)
+
+
+def _is_web_guest(user_id: int) -> bool:
+    import accounts
+    return accounts.is_guest_id(user_id)
 
 
 def refund(user_id: int, feature: str, units: int = 1) -> None:
@@ -855,6 +880,9 @@ def refund(user_id: int, feature: str, units: int = 1) -> None:
             counters = _counters(sub, feature)
             counters[feature] = max(0, counters.get(feature, 0) - units)
             _save(user_id, sub)
+            if _is_web_guest(user_id):
+                import web_guest
+                web_guest.give_back(feature, units)
     except Exception:
         # A refund that fails must not turn the user's original error into
         # a different one -- they already have a failure to read.

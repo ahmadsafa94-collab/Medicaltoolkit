@@ -56,6 +56,11 @@ _LOG_MAX_LINES = 5000       # older entries are dropped past this
 _LOG_KEEP_LINES = 4000
 
 WEB_ID_BASE = 9_000_000_000_000     # data ids start here: far above any Telegram user id
+# Website guests (web_guest.py) get a random id in their own block inside the data-id range: never a Telegram id (so
+# never messaged, broadcast or treated as the admin) and never an account's data id (accounts count up from
+# WEB_ID_BASE + 1 and skip this block).
+GUEST_ID_BASE = 9_800_000_000_000
+GUEST_ID_SPAN = 100_000_000_000
 
 USERNAME_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,31}")
 MIN_PASSWORD = 6
@@ -100,6 +105,8 @@ def _new_web_id(data: dict) -> int:
     # turn up in a new account.
     while n in used or os.path.isdir(os.path.join(STORAGE_DIR, str(n))):
         n += 1
+    if is_guest_id(n):
+        raise AccountError("No account ids left.")
     return n
 
 
@@ -203,6 +210,14 @@ def is_data_id(user_id) -> bool:
     """True for an account's data id (never a Telegram id, never a chat to send to)."""
     try:
         return int(user_id) >= WEB_ID_BASE
+    except (TypeError, ValueError):
+        return False
+
+
+def is_guest_id(user_id) -> bool:
+    """True for a website guest's id (web_guest.py): not a Telegram id, not an account."""
+    try:
+        return GUEST_ID_BASE <= int(user_id) < GUEST_ID_BASE + GUEST_ID_SPAN
     except (TypeError, ValueError):
         return False
 
