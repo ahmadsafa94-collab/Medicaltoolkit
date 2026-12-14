@@ -253,6 +253,19 @@ def record_voyage_tokens(feature: str, total_tokens: int, user_id: int | None = 
     return usd
 
 
+def is_admin_entry(entry) -> bool:
+    """Panel statistics (owner, 14 Dec 2026): a call made by the admin (an ADMIN_USER_IDS id), or by no user at all
+    (start-up checks, background jobs), counts as "Admin and system"; everyone else's as "Customers"."""
+    from config import ADMIN_USER_IDS
+    uid = entry.get("user_id")
+    if uid is None:
+        return True
+    try:
+        return int(uid) in ADMIN_USER_IDS
+    except (TypeError, ValueError):
+        return False
+
+
 def summarize_costs(days: int = 30, since: float | None = None) -> dict:
     """
     Returns {"total_usd": float, "calls": int, "by_feature": {feature: usd}}
@@ -266,10 +279,12 @@ def summarize_costs(days: int = 30, since: float | None = None) -> dict:
         cutoff = max(cutoff, since)   # the statistics' start (subscriptions.stats_start); model_trial passes none
     total = 0.0
     calls = 0
+    admin_usd = 0.0
+    admin_calls = 0
     by_feature: dict[str, float] = {}
 
     if not os.path.exists(_LOG_PATH):
-        return {"total_usd": 0.0, "calls": 0, "by_feature": {}}
+        return {"total_usd": 0.0, "calls": 0, "by_feature": {}, "admin_usd": 0.0, "admin_calls": 0}
 
     try:
         with open(_LOG_PATH) as f:
@@ -287,18 +302,21 @@ def summarize_costs(days: int = 30, since: float | None = None) -> dict:
                 feature = entry.get("feature", "other")
                 total += usd
                 calls += 1
+                if is_admin_entry(entry):
+                    admin_usd += usd
+                    admin_calls += 1
                 by_feature[feature] = by_feature.get(feature, 0.0) + usd
     except OSError:
         logger.exception("Failed to read cost ledger")
 
-    return {"total_usd": total, "calls": calls, "by_feature": by_feature}
+    return {"total_usd": total, "calls": calls, "by_feature": by_feature, "admin_usd": admin_usd, "admin_calls": admin_calls}
 
 
 def daily(start_ts: float, end_ts: float) -> dict:
     """📊 Statistics (panel G10): one pass over the log for start_ts <= ts < end_ts (carried credit left out, as in
     summarize_costs): {"days": {UTC day: [usd, calls]}, "by_feature": {feature: [usd, calls]},
-    "by_feature_day": {feature: {UTC day: [usd, calls]}}}."""
-    out = {"days": {}, "by_feature": {}, "by_feature_day": {}}
+    "by_feature_day": {feature: {UTC day: [usd, calls]}}, "by_who_day": {"customers"|"admin": {UTC day: [usd, calls]}}}."""
+    out = {"days": {}, "by_feature": {}, "by_feature_day": {}, "by_who_day": {"customers": {}, "admin": {}}}
     if not os.path.exists(_LOG_PATH):
         return out
     try:
@@ -329,6 +347,9 @@ def daily(start_ts: float, end_ts: float) -> dict:
                 fd = out["by_feature_day"].setdefault(feature, {}).setdefault(day, [0.0, 0])
                 fd[0] += usd
                 fd[1] += 1
+                wd = out["by_who_day"]["admin" if is_admin_entry(entry) else "customers"].setdefault(day, [0.0, 0])
+                wd[0] += usd
+                wd[1] += 1
     except OSError:
         logger.exception("Failed to read cost ledger")
     return out

@@ -181,7 +181,11 @@ def stats(days) -> dict:
             "users_total": base["total_users"],
             "premium_users": base["premium_users"], "active_7d": base["active_7d"], "active_30d": base["active_30d"],
             "new_users": new_users, "ai_cost_usd": round(costs.get("total_usd") or 0.0, 2),
-            "ai_calls": costs.get("calls") or 0, "cost_by_feature": [list(r) for r in by_feature[:8]],
+            "ai_calls": costs.get("calls") or 0,
+            "ai_cost_admin": round(costs.get("admin_usd") or 0.0, 2), "ai_calls_admin": costs.get("admin_calls") or 0,
+            "ai_cost_customers": round((costs.get("total_usd") or 0.0) - (costs.get("admin_usd") or 0.0), 2),
+            "ai_calls_customers": (costs.get("calls") or 0) - (costs.get("admin_calls") or 0),
+            "cost_by_feature": [list(r) for r in by_feature[:8]],
             "visits": visits.summary(start.date().isoformat())}
 
 
@@ -227,7 +231,8 @@ def _range_counts(first, last, since: float) -> dict:
     start = max(datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp(), since)
     end = datetime(last.year, last.month, last.day, tzinfo=timezone.utc).timestamp() + 86400
     keys = ("new_users", "visits_bot", "visits_miniapp", "visits_website", "people_bot", "people_miniapp",
-            "people_website", "ai_cost_usd", "ai_calls")
+            "people_website", "ai_cost_usd", "ai_calls", "ai_cost_customers", "ai_calls_customers",
+            "ai_cost_admin", "ai_calls_admin")
     series = {k: [0] * n for k in keys}
     for e in subscriptions._load_index().values():
         try:
@@ -252,7 +257,13 @@ def _range_counts(first, last, since: float) -> dict:
         if i is not None:
             series["ai_cost_usd"][i] = round(usd, 4)
             series["ai_calls"][i] = calls
-    totals = {k: (round(sum(vals), 2) if k == "ai_cost_usd" else sum(vals)) for k, vals in series.items()}
+    for who, per_day in c.get("by_who_day", {}).items():   # customers vs the admin's own use (owner, 14 Dec 2026)
+        for day, (usd, calls) in per_day.items():
+            i = index.get(day)
+            if i is not None:
+                series["ai_cost_" + who][i] = round(usd, 4)
+                series["ai_calls_" + who][i] = calls
+    totals = {k: (round(sum(vals), 2) if k.startswith("ai_cost") else sum(vals)) for k, vals in series.items()}
     return {"days": days, "series": series, "totals": totals, "visits": v, "costs": c}
 
 
@@ -277,7 +288,7 @@ def stats_range(first, last, clamped: bool = False) -> dict:
     cut = n if with_prev else 0
     days = span["days"][cut:]
     series = {k: v[cut:] for k, v in span["series"].items()}
-    tot = lambda part: {k: (round(sum(v), 2) if k == "ai_cost_usd" else sum(v)) for k, v in part.items()}
+    tot = lambda part: {k: (round(sum(v), 2) if k.startswith("ai_cost") else sum(v)) for k, v in part.items()}
     t = tot(series)
     prev = tot({k: v[:cut] for k, v in span["series"].items()}) if with_prev else None
     c = span["costs"]
@@ -292,7 +303,11 @@ def stats_range(first, last, clamped: bool = False) -> dict:
     by_feature = {f: [round((c["by_feature_day"][f].get(d) or [0.0])[0], 4) for d in days] for f, _ in features[:6]}
     top = visits.daily(days[0], days[-1])["top"] if with_prev else span["visits"]["top"]
     names = {"bot": "🤖 Telegram bot", "miniapp": "📱 Mini App", "website": "🌐 Website"}
+    share = lambda u: round(100 * u / t["ai_cost_usd"], 1) if t["ai_cost_usd"] else 0
     breakdowns = {
+        "ai_who": {"cols": ["Who", "AI cost", "Calls", "Share of AI cost %"],
+                   "rows": [["Customers", t["ai_cost_customers"], t["ai_calls_customers"], share(t["ai_cost_customers"])],
+                            ["Admin and system (you)", t["ai_cost_admin"], t["ai_calls_admin"], share(t["ai_cost_admin"])]]},
         "features": {"cols": ["Feature", "AI cost", "Calls"],
                      "rows": [[f, round(u, 2), k] for f, (u, k) in features[:20]]},
         "channels": {"cols": ["Place", "Visits", "People"],
