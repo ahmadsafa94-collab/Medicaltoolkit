@@ -74,7 +74,8 @@ def _client(ip: str) -> TestClient:
 
 
 def _start_guest(c: TestClient) -> int:
-    r = c.post("/api/web/guest")
+    assert c.post("/api/web/guest").status_code == 400                # a cross-site form: no app header
+    r = c.post("/api/web/guest", headers=GUEST_HDR)
     assert r.status_code == 200, r.text
     raw = r.headers.get("set-cookie", "")
     low = raw.lower()
@@ -154,7 +155,7 @@ def test_web_guest():
     # ...and new guest ids for that address stop at the daily cap (429 with its code).
     web_guest.IDS_PER_IP_PER_DAY = 3
     c.cookies.clear()
-    r = c.post("/api/web/guest")
+    r = c.post("/api/web/guest", headers=GUEST_HDR)
     assert r.status_code == 429 and r.json()["limit"] == "guest_sessions", r.text
     # Another address still can (a guest elsewhere isn't affected), and the spoofable left of X-Forwarded-For
     # doesn't make a new address.
@@ -163,7 +164,7 @@ def test_web_guest():
     assert other.post("/api/t/ask", headers=GUEST_HDR).status_code == 200
     spoof = TestClient(_app(), base_url="https://testserver", raise_server_exceptions=False,
                        headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.7"})
-    assert spoof.post("/api/web/guest").status_code == 429
+    assert spoof.post("/api/web/guest", headers=GUEST_HDR).status_code == 429
     # A Telegram guest (counted by Telegram id) is untouched by the address count.
     assert c.post("/api/t/ask", headers={"X-Telegram-Init-Data": init_data(5002)}).status_code == 200
 

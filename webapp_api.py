@@ -4249,6 +4249,10 @@ async def web_guest_endpoint(request: Request):
     """
     if _bearer_token(request) or request.headers.get("x-telegram-init-data"):
         raise ApiError(status_code=400, detail="You're already signed in.")
+    if request.headers.get(web_guest.HEADER) != "1":
+        # Only the app itself (a custom header: another site's page can't send it without a CORS preflight this
+        # server never grants), so a cross-site form can't use up a visitor's network's guest starts.
+        raise ApiError(status_code=400, detail="Open the app to continue as a guest.")
     gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
     if gid is None:
         try:

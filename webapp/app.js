@@ -7082,7 +7082,7 @@ document.getElementById("login-guest").addEventListener("click", async () => {
     btn.disabled = true;
     err.hidden = true;
     try {
-      await api("/api/web/guest", { method: "POST" });
+      await api("/api/web/guest", { method: "POST", headers: { "X-Web-Guest": "1" } });
       setWebGuest(true);
       setGuestChosen(true);
       window.location.reload();
