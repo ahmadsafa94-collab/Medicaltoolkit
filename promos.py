@@ -12,7 +12,7 @@ The trial (on_visit, from /start and the Mini App's first call of the day):
   * a website guest (web_guest.py; owner, 17 Dec 2026: "include website customers as well") gets the same trial on
     its guest id (on_web_visit, from the app's /api/me), Basic on that id only (subscriptions._plan). A guest is
     anonymous and a new one is a cleared cookie away, so it is also limited by network: one per client network
-    (an IPv4 address or an IPv6 /64, kept only as a keyed hash) every WEB_TRIAL_NETWORK_DAYS -- a Telegram trial
+    (an IPv4 address or an IPv6 /64, kept only as a keyed hash), ever -- a Telegram trial
     started in the Mini App counts for its network too, so one person can't stack both there -- and at most
     WEB_TRIALS_PER_DAY a day in all. No chat: the start text and, once, the end with the plans come back in /api/me;
     logging in to an account ends it (web_login: web_guest_left). Storage: its uploads are capped at
@@ -34,7 +34,7 @@ The iMD bonus (grant_imd_gift, from the sales bot's POST /api/shop/imd_gift once
 
 Storage: STORAGE_DIR/_admin/promos.json: gifts {key: {...}}, pending_tg {tg: [key]}, pending_email {email: [key]},
 watch {tg: {kind, ends_at, reminded}} (who gets the reminder / end message), nets {network hash: {at, by}} (the
-networks that had a trial in the last WEB_TRIAL_NETWORK_DAYS), web_day {day, n} (today's website trials).
+networks that ever had a trial; kept for good), web_day {day, n} (today's website trials).
 """
 
 import ipaddress
@@ -49,7 +49,7 @@ import accounts
 import funnel
 import subscriptions
 from config import (IMD_GIFT_CREDITS, IMD_GIFT_DAYS, SALES_BOT_USERNAME, STORAGE_DIR, TRIAL_CREDITS, TRIAL_DAYS,
-                    WEB_TRIAL_NETWORK_DAYS, WEB_TRIALS_PER_DAY)
+                    WEB_TRIALS_PER_DAY)
 
 logger = logging.getLogger(__name__)
 
@@ -275,15 +275,9 @@ def _net_key(ip) -> str:
     return "net:" + web_guest._ip_key(text)
 
 
-def _prune_nets(data: dict, now: float) -> None:
-    keep = now - WEB_TRIAL_NETWORK_DAYS * 86400
-    for k in [k for k, v in data["nets"].items() if not isinstance(v, dict) or (v.get("at") or 0) < keep]:
-        data["nets"].pop(k)
-
-
 def start_web_trial(guest_id, ip) -> float | None:
-    """A website guest's trial, if this guest id never had one, its network had none in the last
-    WEB_TRIAL_NETWORK_DAYS and today's WEB_TRIALS_PER_DAY aren't used up. Returns its end, or None."""
+    """A website guest's trial, if this guest id never had one, its network never had one (owner, 17 Dec
+    2026: one trial per network, for good) and today's WEB_TRIALS_PER_DAY aren't used up. Returns its end, or None."""
     if not accounts.is_guest_id(guest_id) or not ip:
         return None
     gid = int(guest_id)
@@ -293,7 +287,6 @@ def start_web_trial(guest_id, ip) -> float | None:
             return None
         now = time.time()
         data = _load()
-        _prune_nets(data, now)
         net = _net_key(ip)
         if net in data["nets"]:
             _mark_trial(gid, {"refused": "network", "at": now})       # this guest id never gets one later either

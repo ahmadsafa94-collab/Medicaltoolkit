@@ -315,13 +315,15 @@ def web_trial(client) -> None:
     c7, g7 = guest("198.51.100.77")
     assert c7.get("/api/me", headers=G).json()["tier"] == "premium"
 
-    # 30 days on, the network may have one again (a new guest; an id that was refused stays refused)
+    # one trial per network for good: a year on, a new guest there still gets none (an id that was refused stays refused)
     data = promos._load()
     for v in data["nets"].values():
-        v["at"] -= 31 * DAY
+        v["at"] -= 365 * DAY
     promos._save(data)
     c8, g8 = guest("203.0.113.10")
-    assert c8.get("/api/me", headers=G).json()["tier"] == "premium"
+    assert c8.get("/api/me", headers=G).json()["tier"] == "guest"
+    c8b, g8b = guest("203.0.113.11")
+    assert c8b.get("/api/me", headers=G).json()["tier"] == "premium"
     assert c2.get("/api/me", headers=G).json()["tier"] == "guest"
 
     # the daily cap: over it, no trial now (not marked: a later visit may get it)
@@ -437,7 +439,7 @@ def web_trial(client) -> None:
     assert os.path.exists(p3)                                                   # the buyer's, still
 
     # the funnel: one "trial" per website trial that started
-    assert trials() == {g1, g3, g5, g7, g8, g9}, trials()
+    assert trials() == {g1, g3, g5, g7, g8b, g9}, trials()
     t = funnel.table(time.time() - 3600, time.time() + 3600)
     rows = {r[0]: r[1:] for r in t["rows"]}
     assert rows["Free trial: started"][0] >= 6

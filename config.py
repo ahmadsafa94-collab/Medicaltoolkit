@@ -390,9 +390,8 @@ IMD_GIFT_DAYS = 15
 IMD_GIFT_CREDITS = 75
 # The same trial for a website guest (owner, 17 Dec 2026: "include website customers as well"; promos.start_web_trial).
 # A guest is anonymous, so it is also limited by network: one trial per client network (an IPv4 address, an IPv6 /64)
-# every WEB_TRIAL_NETWORK_DAYS (a trial a Telegram person started in the Mini App counts for its network too), and at
-# most WEB_TRIALS_PER_DAY new website trials a day in all.
-WEB_TRIAL_NETWORK_DAYS = 30
+# ever (owner, 17 Dec 2026: "overall only one trial"; a trial a Telegram person started in the Mini App counts for its
+# network too), and at most WEB_TRIALS_PER_DAY new website trials a day in all.
 WEB_TRIALS_PER_DAY = 100
 # A website guest's own uploads (its trial) are limited to this size per book, and are deleted when its trial ends
 # (promos.purge_guest_books): the volume's space is for paying customers.
