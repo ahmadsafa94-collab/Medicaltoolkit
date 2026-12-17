@@ -108,6 +108,7 @@ from config import (
     CREDIT_PACKS,
     TIER_ORDER,
     TIERS,
+    IMD_GIFT_DAYS,
 )
 from paths import safe_pdf_filename, unique_path, user_dir
 from pdf_processor import (
@@ -172,6 +173,9 @@ async def _api_error_handler(request: Request, exc: HTTPException):
     body = {"detail": exc.detail}
     if exc.status_code in (402, 403, 429):
         body.update(_limit_info(exc))
+        if body.get("limit"):
+            import funnel   # 📊 "hit a limit" (saving / uploads / exports in guest mode come only through here)
+            funnel.record(_request_user_id.get(), "limit")
     return JSONResponse(body, status_code=exc.status_code)
 
 
@@ -227,6 +231,9 @@ async def visit_endpoint(request: Request):
         who = None
     if who is not None and subscriptions.is_admin(who):
         return Response(status_code=204)
+    if view == "plans" and who is not None:
+        import funnel   # 📊 the app's plans sheet was shown to this person
+        funnel.record(who, "plans")
     visits.record(channel, view, who if who is not None else ip + "|" + (request.headers.get("user-agent") or "")[:200])
     return Response(status_code=204)
 
@@ -4186,6 +4193,16 @@ async def set_my_specialty(request: Request):
 async def me_endpoint(request: Request):
     user = require_user(request)
     uid = user["id"]
+    tg_id = user.get("tg_id")
+    if tg_id and not user.get("web"):
+        # 🎁 the app's first call: the funnel's "started", a waiting iMD bonus, the free trial (promos.py); their
+        # messages go to the chat in the background
+        import promos
+        texts = await asyncio.to_thread(promos.on_visit, tg_id)
+        if texts:
+            task = asyncio.create_task(_send_texts(int(tg_id), texts))
+            _background_tasks.add(task)
+            task.add_done_callback(_background_tasks.discard)
     username = user.get("username") or accounts.username_for(uid)
     admin = subscriptions.is_admin(uid)
     full = has_full_access(uid)
@@ -4203,6 +4220,12 @@ async def me_endpoint(request: Request):
            "language": subscriptions.get_language(uid), "languages": list(language_mod.SUPPORTED_LANGUAGES),
            "account_sellers": list(subscriptions.ACCOUNT_SELLERS),
            "sales_bot": {"username": SALES_BOT_USERNAME, "name": SALES_BOT_NAME}}
+    if tg_id and uid == tg_id and not admin:
+        import promos
+        out["promo"] = await asyncio.to_thread(promos.promo_info, tg_id)   # 🎁 the banner: free Basic, days left
+    elif not tg_id and tier in ("guest", "expired") and not admin:
+        import funnel
+        funnel.record(uid, "started")   # 📊 a website guest or an ended account
     summary = subscriptions.usage_summary(uid)
     out["plan"] = {k: summary[k] for k in ("tier", "label", "credits", "usage", "limits", "periods", "features", "shelf_limit")}
     out["plans"] = subscriptions.tier_catalog()
@@ -4215,6 +4238,15 @@ async def me_endpoint(request: Request):
             "interactions_per_week": summary["limits"].get("interactions") or 0,
         }
     return JSONResponse(out)
+
+
+async def _send_texts(chat_id: int, texts: list) -> None:
+    from bot_instance import bot as tg_bot
+    for text in texts:
+        try:
+            await tg_bot.send_message(chat_id=chat_id, text=text)
+        except Exception as exc:
+            logger.warning("promo message to %s not sent (%s)", chat_id, exc.__class__.__name__)
 
 
 def _client_ip(request: Request) -> str:
@@ -4291,6 +4323,10 @@ async def login_endpoint(request: Request):
     except accounts.AccountError as e:
         raise ApiError(status_code=400, detail=str(e))
     asyncio.create_task(_offer_earlier_data(user["tg_id"], name))
+    acct = accounts.linked_account(user["tg_id"])
+    if acct and (acct.get("access") or "full") == "full" and (not acct.get("expires_at") or acct["expires_at"] > time.time()):
+        import promos   # 🎁 a paid account in use: the funnel's "bought", and a running trial ends
+        await asyncio.to_thread(promos.bought, user["tg_id"])
     return JSONResponse({"username": name})
 
 
@@ -4451,7 +4487,21 @@ async def shop_account_create(request: Request):
         _account_call, accounts.shop_create, body.get("username"), str(body.get("password")), body.get("email"),
         tier, body.get("days"), _text(body, "note", 200),
     )
+    await asyncio.to_thread(_shop_bought, body, body.get("email"))
     return JSONResponse(result)
+
+
+def _shop_bought(body: dict, email=None) -> None:
+    """🎁 After a plan was applied: the buyer's Telegram id (buyer_id, when the shop sends it) reached "bought" and their
+    trial ends; an iMD bonus waiting for this email goes on the new account. Never fails the purchase."""
+    import promos
+    try:
+        if body.get("buyer_id") not in (None, ""):
+            promos.bought(int(body["buyer_id"]))
+        if email:
+            promos.apply_pending_email(email)
+    except Exception:
+        logger.exception("promo: after a shop purchase")
 
 
 async def shop_account_check(request: Request):
@@ -4488,6 +4538,7 @@ async def shop_account_renew(request: Request):
     tier = _shop_tier(body)
     result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), tier,
                                      body.get("days"), _text(body, "note", 200))
+    await asyncio.to_thread(_shop_bought, body)
     return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
 
 
@@ -4522,6 +4573,26 @@ async def shop_account_credits(request: Request):
     name, changed = await asyncio.to_thread(_account_call, run)
     status = await asyncio.to_thread(subscriptions.account_credit_status, name)
     return JSONResponse({"username": name, "changed": changed, "extra": (status or {}).get("extra")})
+
+
+async def shop_imd_gift(request: Request):
+    """🎁 The sales bot delivered an iMD 1 Year unit: {key, telegram_id | email, days?} -> 15 days of Basic
+    (promos.grant_imd_gift; the same key again changes nothing). {status: applied/pending/skipped, detail}."""
+    _require_shop(request)
+    body = await _json_body(request)
+    import promos
+    try:
+        days = int(body.get("days") or IMD_GIFT_DAYS)
+    except (TypeError, ValueError):
+        raise ApiError(status_code=400, detail="Odd days.")
+    if not 1 <= days <= 60:
+        raise ApiError(status_code=400, detail="Odd days.")
+    try:
+        result = await asyncio.to_thread(promos.grant_imd_gift, _text(body, "key", 120), body.get("telegram_id"),
+                                         body.get("email"), days)
+    except ValueError as e:
+        raise ApiError(status_code=400, detail=str(e))
+    return JSONResponse(result)
 
 
 async def admin_account_access(request: Request):
@@ -4673,6 +4744,7 @@ routes = [
     Route("/api/shop/account/check", shop_account_check, methods=["POST"]),
     Route("/api/shop/account/renew", shop_account_renew, methods=["POST"]),
     Route("/api/shop/account/credits", shop_account_credits, methods=["POST"]),
+    Route("/api/shop/imd_gift", shop_imd_gift, methods=["POST"]),
     Route("/api/panel/stats", panel_link.http_panel_stats, methods=["GET"]),   # 🔐 the owner's admin panel (read-only)
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),

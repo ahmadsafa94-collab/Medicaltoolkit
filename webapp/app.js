@@ -6811,6 +6811,7 @@ function plansSheetShowing(msg) {
 function showPlansSheet(reason, code) {
   const sheet = document.getElementById("plans-sheet");
   if (!sheet || (me && me.is_admin)) return;
+  recordVisit("plans");   // 📊 the funnel's "saw plans" (visits.py / funnel.py)
   plansSheetMessage = String(reason || "");
   document.getElementById("plans-reason").textContent = plansSheetMessage ||
     "This needs a plan. Choose one below to keep going.";
@@ -6932,6 +6933,17 @@ function renderAccountUI() {
   document.getElementById("tab-users").hidden = !me.is_admin;  // User management: the admin's own tab
   const banner = document.getElementById("guest-banner");
   banner.hidden = me.tier !== "guest" && me.tier !== "expired";
+  // 🎁 free Basic days (the 3-day trial, or the bonus with an iMD subscription): what it is and the days left
+  const promo = document.getElementById("promo-banner");
+  if (promo) {
+    const p = me.promo;
+    promo.hidden = !p;
+    if (p) {
+      const left = p.days_left === 1 ? "1 day left" : `${p.days_left} days left`;
+      document.getElementById("promo-banner-text").textContent = p.kind === "imd_gift"
+        ? `Free Basic with your iMD subscription · ${left}` : `Free Basic trial · ${left}`;
+    }
+  }
   if (me.tier === "expired") {
     document.getElementById("guest-banner-text").textContent = me.access && me.access.kind === "account"
       ? "your access period has ended, so guest limits apply. Contact the admin to extend it"
@@ -7069,6 +7081,7 @@ async function doLogin() {
 
 document.querySelectorAll("[data-account]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
 document.querySelectorAll("[data-open-login]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
+document.querySelectorAll("[data-open-plans]").forEach((b) => b.addEventListener("click", () => showPlansSheet("Keep everything after your free days with a plan.")));
 document.getElementById("login-go").addEventListener("click", doLogin);
 document.getElementById("login-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doLogin(); } });
 document.getElementById("login-user").addEventListener("keydown", (e) => {

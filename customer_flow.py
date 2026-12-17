@@ -141,6 +141,8 @@ async def cmd_my_plan(message: Message):
 
 
 async def _show_plan(answer_fn, user_id: int):
+    import funnel
+    funnel.record(user_id, "plans")   # 📊 My Plan lists the plans
     await answer_fn(
         _plan_summary_text(user_id),
         parse_mode="Markdown",

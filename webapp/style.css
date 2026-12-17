@@ -901,6 +901,7 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 .guest-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 16px 10px; padding: 8px 10px 8px 12px;
   border-radius: 12px; background: var(--primary-soft); color: var(--link); font-size: 13px; }
 .guest-banner .mini-btn { flex-shrink: 0; }
+.promo-banner { background: var(--success-soft, var(--primary-soft)); }
 .login-sheet { position: fixed; inset: 0; z-index: 900; background: rgba(8, 24, 44, 0.55); display: flex; align-items: flex-end; justify-content: center; }
 .login-card { position: relative; width: 100%; max-width: 520px; max-height: 92vh; overflow-y: auto; box-sizing: border-box;
   background: var(--secondary-bg); color: var(--text); border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom, 0px));

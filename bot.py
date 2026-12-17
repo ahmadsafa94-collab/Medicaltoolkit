@@ -320,6 +320,9 @@ async def cmd_start(message: Message):
     await remove_fixed_keyboard(message)
     keyboard = open_app_kb(WEBAPP_URL, is_admin=subscriptions.is_admin(user_id))
     await _send_welcome(message, text, keyboard)
+    # 🎁 the free trial / a waiting iMD bonus starts at the first use (promos.py); its message follows the welcome
+    import promos
+    await promos.visit_and_tell(bot, user_id)
 
 
 # The welcome animation (branding/welcome.mp4: the logo's case opens and the
@@ -1861,6 +1864,8 @@ async def main():
 
     asyncio.create_task(_log_plan_costs())
     asyncio.create_task(_return_free_memory_loop())
+    import promos
+    asyncio.create_task(promos.watch_loop(bot))   # 🎁 the trial's reminder and the free days' end message
     asyncio.create_task(panel_link.refresh_loop())   # the admin panel's lock switch (idle without PANEL_TOOLKIT_KEY)
     asyncio.create_task(panel_link.inbox_loop())     # 📥 its messages to the admins, to the panel's Inbox (idle without the key)
     install_panel_lock_on_dp()

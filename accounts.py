@@ -565,6 +565,17 @@ def email_in_use(email) -> bool:
     return bool(email) and any(a.get("email") == email for a in _load().values())
 
 
+def username_by_email(email) -> str | None:
+    """The account (not disabled) with this email, or None (🎁 promos.py: a website-only customer's iMD bonus)."""
+    try:
+        email = clean_email(email)
+    except AccountError:
+        return None
+    if not email:
+        return None
+    return next((name for name, a in _load().items() if a.get("email") == email and not a.get("disabled")), None)
+
+
 def shop_create(username, password: str, email, tier, days, note: str = "") -> dict:
     """A new account a customer bought in the sales bot. The same order sent again answers as before (the password
     becomes the one sent: it's what the customer is given). Returns {username, tier, expires_at, again}."""

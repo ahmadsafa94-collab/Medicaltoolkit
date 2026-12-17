@@ -316,6 +316,17 @@ def stats_range(first, last, clamped: bool = False) -> dict:
         "top_miniapp": {"cols": ["Mini App screen", "Views"], "rows": top.get("miniapp", [])},
         "top_website": {"cols": ["Website screen", "Views"], "rows": top.get("website", [])},
     }
+    import funnel   # 📊 the funnel (owner, 17 Dec 2026): people who started in the range, and how far they got
+    f_from = datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp()
+    f_to = datetime(last.year, last.month, last.day, tzinfo=timezone.utc).timestamp() + 86400
+    try:
+        fun = funnel.table(f_from, f_to)
+        breakdowns["tk_funnel"] = {"cols": fun["cols"], "rows": fun["rows"]}
+        funnel_note = ("Funnel: counted only from " + datetime.fromtimestamp(fun["start"], timezone.utc).strftime("%d %b %Y")
+                       + " on, for people who started in the range (each person once per step).")
+    except Exception:
+        logger.exception("funnel table failed")
+        funnel_note = None
     base = subscriptions.get_bot_stats()
     out = {"ok": True, "basis": "UTC days", "from": first.isoformat(), "to": last.isoformat(), "clamped": clamped,
            "days": days, "series": series, "totals": t, "prev": prev, "unique": [],
@@ -324,7 +335,8 @@ def stats_range(first, last, clamped: bool = False) -> dict:
                    "active_7d": base["active_7d"], "active_30d": base["active_30d"], "stats_since": base["stats_since"]},
            "notes": ["Toolkit days are UTC days.",
                      "People are counted once a day per place; a range adds the days.",
-                     "Daily active users and premium over time aren't kept: active and premium are today's numbers."]}
+                     "Daily active users and premium over time aren't kept: active and premium are today's numbers."]
+                     + ([funnel_note] if funnel_note else [])}
     if clamped and first == start_day or first == start_day and since > datetime(first.year, first.month, first.day, tzinfo=timezone.utc).timestamp():
         out["notes"].insert(0, "Counted from " + datetime.fromtimestamp(since, timezone.utc).strftime("%d %b %Y %H:%M")
                             + " UTC, the Toolkit's statistics start.")

@@ -323,6 +323,8 @@ def main() -> None:
     # ------------------------------------------------------------------
     # 7. Guests and Telegram users with their own Premium: as before
     # ------------------------------------------------------------------
+    import promos
+    promos._mark_trial(GUEST, {"refused": "test"})   # 🎁 a guest whose free trial is over
     assert me(tg(GUEST))["tier"] == "guest" and titles(tg(GUEST)) == set()
     assert client.post("/api/patients", json={"label": "G", "age": 30, "sex": "m", "drugs": []}, headers=tg(GUEST)).status_code == 200
     assert os.path.exists(os.path.join(_tmp, str(GUEST), "patients.json"))

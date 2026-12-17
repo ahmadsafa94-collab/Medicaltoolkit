@@ -103,6 +103,11 @@ TIER_FEATURE_LABELS = {
 
 SALES_BOT = f"@{SALES_BOT_USERNAME}"
 
+# 🎁 Free Basic days (promos.py): the 3-day trial and the iMD 1-year bonus. A Telegram user's own Premium with one of
+# these sources is free time: its credits are capped by the record's promo_credits, a paid grant replaces it, and it
+# isn't counted as a paying (premium) user.
+PROMO_SOURCES = ("trial", "imd_gift")
+
 
 def tier_label(tier: str | None) -> str:
     if tier == "admin":
@@ -413,6 +418,7 @@ def has_feature(user_id: int, feature: str) -> bool:
 def require_feature(user_id: int, feature: str) -> None:
     """Raise FeatureNotInPlan unless the user's tier includes `feature`."""
     if not has_feature(user_id, feature):
+        _funnel(user_id, "limit")
         raise FeatureNotInPlan(feature, tier_of(user_id))
 
 
@@ -515,6 +521,8 @@ def _status_for(tier: str, owner: tuple) -> dict:
     rec = _owner_record(owner)
     ids = _owner_ids(owner)
     monthly = int(TIERS[tier]["monthly_credits"])
+    if owner[0] == "sub" and rec.get("premium_source") in PROMO_SOURCES and rec.get("promo_credits") is not None:
+        monthly = min(monthly, int(rec["promo_credits"]))   # 🎁 free Basic days: fewer credits (promos.py)
     anchor = _owner_anchor(owner, rec)
     plan_end = _owner_end(owner, rec)
     start, end, refills = _plan_month(anchor, plan_end)
@@ -725,8 +733,16 @@ def grant_premium(user_id: int, days: int, source: str = "admin", tier: str | No
     now = time.time()
     active = sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now
     base = sub["premium_until"] if active else now
+    if active and sub.get("premium_source") in PROMO_SOURCES and source not in PROMO_SOURCES:
+        # 🎁 a paid plan replaces free days: the trial's are dropped, an iMD bonus's are kept after it; the plan's
+        # credit months start now with its full credits.
+        base = now + (max(0.0, sub["premium_until"] - now) if sub.get("premium_source") == "imd_gift" else 0.0)
+        active = False
     if not active:
         sub["premium_since"] = now  # credit months start on this day of the month
+        sub.pop("credits_cycle_start", None)
+    if source not in PROMO_SOURCES:
+        sub.pop("promo_credits", None)
     sub["plan"] = "premium"
     sub["premium_until"] = base + days * 86400
     sub["premium_source"] = source
@@ -734,6 +750,47 @@ def grant_premium(user_id: int, days: int, source: str = "admin", tier: str | No
         sub["premium_tier"] = clean_tier(tier)
     _save(user_id, sub)
     return sub["premium_until"]
+
+
+def grant_promo(user_id: int, days: int, source: str, credits: int) -> tuple[str, float | None]:
+    """
+    🎁 Free Basic days on a Telegram user's own record (promos.py): ("applied", new end) or ("higher_plan", its end)
+    when their own Premium is on Pro or Max (nothing is added at a lower tier). On top of Basic days (the trial, a
+    bonus or a paid Basic) the days are added after them; free credits add up (at most a Basic month's) and a paid
+    Basic keeps its own. Never shortens or lowers anything.
+    """
+    if source not in PROMO_SOURCES:
+        raise ValueError(source)
+    with _usage_lock:
+        sub = _load(user_id)
+        now = time.time()
+        active = sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now
+        cap = int(TIERS["basic"]["monthly_credits"])
+        if active:
+            if clean_tier(sub.get("premium_tier")) != "basic":
+                return "higher_plan", sub["premium_until"]
+            if sub.get("premium_source") in PROMO_SOURCES:
+                sub["promo_credits"] = min(cap, int(sub.get("promo_credits") or 0) + int(credits))
+                sub["premium_source"] = source
+            sub["premium_until"] = sub["premium_until"] + days * 86400
+        else:
+            sub.update(plan="premium", premium_since=now, premium_until=now + days * 86400, premium_source=source,
+                       premium_tier="basic", promo_credits=min(cap, int(credits)))
+            sub.pop("credits_cycle_start", None)
+        _save(user_id, sub)
+        return "applied", sub["premium_until"]
+
+
+def end_trial(user_id: int) -> bool:
+    """A paid plan bought elsewhere (an account) replaces the free trial: it ends now (an iMD bonus is left alone: the
+    account comes first anyway). True when a running trial was ended."""
+    with _usage_lock:
+        sub = _load(user_id)
+        if sub["plan"] == "premium" and sub.get("premium_source") == "trial":
+            sub.update(plan="free", premium_until=None)
+            _save(user_id, sub)
+            return True
+    return False
 
 
 def set_premium_tier(user_id: int, tier: str) -> None:
@@ -797,6 +854,15 @@ def get_language(user_id: int) -> str:
 # an AI-costing action actually runs.
 # ---------------------------------------------------------------------------
 
+def _funnel(user_id, kind: str) -> None:
+    """📊 One funnel step for the admin panel (funnel.py). Never raises."""
+    try:
+        import funnel
+        funnel.record(user_id, kind)
+    except Exception:
+        logger.exception("funnel: %s not recorded", kind)
+
+
 def check_and_consume(user_id: int, feature: str) -> None:
     """Take one unit of `feature` (see consume)."""
     consume(user_id, feature, 1)
@@ -832,7 +898,7 @@ def _counters(sub: dict, feature: str) -> dict:
     return sub["month_usage"] if feature in MONTHLY_FEATURES else sub["usage"]
 
 
-def consume(user_id: int, feature: str, units: int = 1) -> None:
+def consume(user_id: int, feature: str, units: int = 1, _probe: bool = False) -> None:
     """
     Check the user may run one more AI action of `feature` and count it.
     Guests: raise QuotaExceeded once today's FREE_LIMITS are used (a
@@ -849,6 +915,7 @@ def consume(user_id: int, feature: str, units: int = 1) -> None:
         if owner is not None and feature not in UNMETERED_ON_PLANS:
             status = _status_for(tier, owner)
             if status["remaining"] <= 0:
+                _funnel(user_id, "limit")
                 raise CreditsExhausted(tier, status["resets_at"], status["refills"])
         feature = _bucket(tier, feature)
         sub = _load(user_id)  # after tier_of(), which may have auto-downgraded and saved
@@ -856,13 +923,17 @@ def consume(user_id: int, feature: str, units: int = 1) -> None:
         used = counters.get(feature, 0)
         limit = limit_for(tier, feature)
         if limit is not None and used + units > limit:
+            _funnel(user_id, "limit")
             raise QuotaExceeded(feature, needed=units, remaining=max(0, limit - used), tier=tier, limit=limit)
         if tier is None and _is_web_guest(user_id):
             import web_guest  # the guest allowance is also counted per network, see web_guest.py
             if not web_guest.take_units(feature, units):
+                _funnel(user_id, "limit")
                 raise GuestNetworkLimit(feature)
         counters[feature] = used + units
         _save(user_id, sub)
+    if not _probe:
+        _funnel(user_id, "feature")
 
 
 def _is_web_guest(user_id: int) -> bool:
@@ -956,7 +1027,7 @@ def end_action(user_id: int) -> None:
 def check(user_id: int, feature: str, units: int = 1) -> None:
     """Raise what consume() would raise, without counting anything."""
     with _usage_lock:
-        consume(user_id, feature, units)
+        consume(user_id, feature, units, _probe=True)
         refund(user_id, feature, units)
 
 
@@ -1063,6 +1134,7 @@ def check_shelf_capacity(user_id: int, current_count: int) -> None:
     tier = tier_of(user_id)
     limit = _shelf_limit_for(tier)
     if limit is not None and current_count >= limit:
+        _funnel(user_id, "limit")
         raise ShelfLimitReached(current_count, limit=limit, tier=tier)
 
 
@@ -1148,7 +1220,8 @@ def get_bot_stats() -> dict:
     premium_count = 0
     for uid in ids:
         sub = _load(uid)
-        if sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now:
+        if sub["plan"] == "premium" and sub["premium_until"] and sub["premium_until"] > now \
+                and sub.get("premium_source") not in PROMO_SOURCES:   # 🎁 free Basic days aren't paying users
             premium_count += 1
 
     idx = _load_index()

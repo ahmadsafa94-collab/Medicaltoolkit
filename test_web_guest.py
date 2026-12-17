@@ -96,6 +96,8 @@ def test_web_guest():
     assert gid >= accounts.WEB_ID_BASE and accounts.is_data_id(gid)    # never a Telegram id: never messaged
     assert accounts.chat_id_for(gid) is None and accounts.username_for(gid) is None
     me = c.get("/api/me", headers=GUEST_HDR).json()
+    import promos
+    promos._mark_trial(5001, {"refused": "test"})   # 🎁 a Telegram guest whose free trial is over (the comparison below)
     tg_me = c.get("/api/me", headers={"X-Telegram-Init-Data": init_data(5001)}).json()
     assert me["tier"] == "guest" and me["web_guest"] is True and me["full_access"] is False and me["username"] is None
     assert me["guest"] == tg_me["guest"] and me["plan"]["limits"] == tg_me["plan"]["limits"]

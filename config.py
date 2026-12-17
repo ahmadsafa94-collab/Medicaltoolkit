@@ -380,6 +380,15 @@ CREDIT_PACKS = [
 # the AI services' token counts.
 CREDIT_ESTIMATES = {"question": 2, "summary": 5, "interaction": 8}
 
+# 🎁 Free Basic time (owner, 17 Dec 2026: "first 3 days with basic limits and free 15 days of basic with every 1 year
+# iMD subscription"; promos.py). Both are a Telegram user's own Basic days (premium_source "trial" / "imd_gift") with
+# fewer AI credits than a paid Basic month, so a free taste can't cost much: the trial's TRIAL_CREDITS, and
+# IMD_GIFT_CREDITS for each iMD bonus (half a month's Basic credits for half a month). Everything else is Basic.
+TRIAL_DAYS = 3
+TRIAL_CREDITS = 50
+IMD_GIFT_DAYS = 15
+IMD_GIFT_CREDITS = 75
+
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend
 # for the admin cost dashboard (cost_ledger.py) -- NOT sent to either API.
