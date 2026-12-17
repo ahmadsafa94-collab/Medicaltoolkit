@@ -86,6 +86,8 @@ def _start_guest(c: TestClient) -> int:
 
 
 def test_web_guest():
+    import promos
+    promos.WEB_TRIALS_PER_DAY = 0   # 🎁 the guest tier itself here; the website trial is tested in test_promos.py
     c = _client("203.0.113.7")
 
     # 1. A web guest gets an id from a cookie and the guest tier, with the same limits as a Telegram guest.

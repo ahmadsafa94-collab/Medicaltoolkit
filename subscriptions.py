@@ -383,7 +383,10 @@ def _plan(user_id: int) -> tuple[str | None, tuple | None]:
         return "admin", None
     import accounts  # lazy: keeps the import graph flat
     if accounts.is_guest_id(user_id):
-        return None, None  # a website guest is always a guest
+        # a website guest is a guest, except during its 🎁 free trial (promos.start_web_trial): Basic on its own id
+        if _own_premium(user_id) and _load(user_id).get("premium_source") == "trial":
+            return clean_tier(_load(user_id).get("premium_tier")), ("sub", int(user_id))
+        return None, None
     acct = accounts.linked_account(user_id)
     if acct:
         if acct["access"] == "full":

@@ -251,8 +251,123 @@ def main() -> None:
     f = out["breakdowns"]["tk_funnel"]
     assert f["cols"] == ["Step", "Users", "% of started"] and f["rows"][0][0] == "1. Started" and f["rows"][0][1] >= 4
     assert any(n.startswith("Funnel: counted only from") for n in out["notes"])
+    web_trial(client)
     shutil.rmtree(_tmp, ignore_errors=True)
     print("PROMOS OK")
+
+
+def web_trial(client) -> None:
+    """--- 6. the website: a guest's trial, once per guest and per network ---------------------------------------------"""
+    import sqlite3
+    import web_guest
+    G = {"X-Web-Guest": "1"}
+    sent = []
+
+    async def fake_send(chat_id, texts):
+        sent.extend((chat_id, t) for t in texts)
+    webapp_api._send_texts = fake_send
+
+    def guest(ip):
+        c = TestClient(webapp_api.app, base_url="https://testserver", raise_server_exceptions=False,
+                       headers={"X-Real-IP": ip})
+        assert c.post("/api/web/guest", headers=G).status_code == 200
+        return c, web_guest.read_cookie(c.cookies.get(web_guest.COOKIE_NAME))
+
+    def trials():
+        return {int(w) for (w,) in sqlite3.connect(funnel._path()).execute("SELECT who FROM events WHERE kind='trial'")
+                if accounts.is_guest_id(int(w))}
+
+    # a new guest: 3 days of Basic (5 books, TRIAL_CREDITS), the start text once, the banner, the funnel
+    c1, g1 = guest("203.0.113.10")
+    m = c1.get("/api/me", headers=G).json()
+    assert m["tier"] == "premium" and m["web_guest"] is True and m["full_access"] is True, m
+    assert m["plan"]["tier"] == "basic" and m["plan"]["shelf_limit"] == 5 and m["plan"]["credits"]["monthly"] == TRIAL_CREDITS
+    assert m["promo"]["kind"] == "trial" and m["promo"]["days_left"] == 3
+    assert m["promo_message"].startswith("🎁 You have 3 days of Medical Toolkit Basic free:") and "menu button" not in m["promo_message"]
+    assert "promo_ended" not in m and sent == []                     # nothing is sent to a chat
+    assert "promo_message" not in c1.get("/api/me", headers=G).json()  # the start text only once
+    assert trials() == {g1} and promos.on_visit(g1) == []           # the Telegram path never touches a guest id
+    assert str(g1) not in promos._load()["watch"]                    # no chat messages for a guest
+
+    # cleared cookies on the same network: a new guest id, but no second trial (and never later for that id)
+    c2, g2 = guest("203.0.113.10")
+    assert g2 != g1
+    m = c2.get("/api/me", headers=G).json()
+    assert m["tier"] == "guest" and m.get("promo") is None and "promo_message" not in m and m["guest"]
+    assert subscriptions.get_status(g2)["trial"]["refused"] == "network" and promos.start_web_trial(g2, "198.18.0.1") is None
+    # IPv6: the same /64 is the same network; another /64 isn't
+    c3, g3 = guest("2001:db8:1:1::5")
+    assert c3.get("/api/me", headers=G).json()["tier"] == "premium"
+    c4, g4 = guest("2001:db8:1:1::99")
+    assert c4.get("/api/me", headers=G).json()["tier"] == "guest"
+    c5, g5 = guest("2001:db8:1:2::5")
+    assert c5.get("/api/me", headers=G).json()["tier"] == "premium"
+
+    # a Telegram trial started in the Mini App counts for its network: no website trial on top of it there
+    r = client.get("/api/me", headers={"X-Telegram-Init-Data": init_data(601), "X-Real-IP": "198.51.100.9"}).json()
+    assert r["promo"]["kind"] == "trial"
+    c6, g6 = guest("198.51.100.9")
+    assert c6.get("/api/me", headers=G).json()["tier"] == "guest"
+    # ... a paying Telegram user's visit doesn't use up a network
+    known(602)
+    subscriptions.grant_premium(602, 30, source="admin", tier="basic")
+    client.get("/api/me", headers={"X-Telegram-Init-Data": init_data(602), "X-Real-IP": "198.51.100.77"})
+    c7, g7 = guest("198.51.100.77")
+    assert c7.get("/api/me", headers=G).json()["tier"] == "premium"
+
+    # 30 days on, the network may have one again (a new guest; an id that was refused stays refused)
+    data = promos._load()
+    for v in data["nets"].values():
+        v["at"] -= 31 * DAY
+    promos._save(data)
+    c8, g8 = guest("203.0.113.10")
+    assert c8.get("/api/me", headers=G).json()["tier"] == "premium"
+    assert c2.get("/api/me", headers=G).json()["tier"] == "guest"
+
+    # the daily cap: over it, no trial now (not marked: a later visit may get it)
+    promos.WEB_TRIALS_PER_DAY = promos._load()["web_day"]["n"]
+    c9, g9 = guest("192.0.2.50")
+    assert c9.get("/api/me", headers=G).json()["tier"] == "guest" and not subscriptions.get_status(g9).get("trial")
+    promos.WEB_TRIALS_PER_DAY = 100
+    assert c9.get("/api/me", headers=G).json()["tier"] == "premium"
+
+    # never over a paid plan (nothing is lowered or changed), never twice for one id
+    gp = accounts.GUEST_ID_BASE + 77
+    subscriptions.grant_premium(gp, 30, source="admin", tier="pro")
+    before = dict(subscriptions.get_status(gp))
+    assert promos.start_web_trial(gp, "192.0.2.99") is None and subscriptions.get_status(gp)["premium_tier"] == "pro"
+    assert subscriptions.get_status(gp)["premium_until"] == before["premium_until"]
+    assert promos.start_web_trial(g1, "192.0.2.98") is None
+    assert promos.start_web_trial(601, "192.0.2.97") is None          # a Telegram id is never a website guest
+
+    # the end: guest limits again, and the end text once (the app shows it with the plans and the buy link)
+    s = subscriptions.get_status(g1)
+    s["premium_until"] = time.time() - 5
+    subscriptions._save(g1, s)
+    m = c1.get("/api/me", headers=G).json()
+    assert m["tier"] == "guest" and m.get("promo") is None and not webapp_api.has_full_access(g1)
+    assert m["promo_ended"].startswith("Your 3 free days of Medical Toolkit Basic have ended") and "choose a plan" in m["promo_ended"]
+    assert m["plans"] and m["shop_url"].startswith("https://")
+    assert "promo_ended" not in c1.get("/api/me", headers=G).json()   # only once
+    assert promos.start_web_trial(g1, "192.0.2.96") is None
+    assert all(not accounts.is_guest_id(int(k)) for k in promos._load()["watch"])
+
+    # logging in to a paid account: the account replaces the trial; the funnel's "bought"
+    accounts.create_account("web.buyer", "Pw-12345", "", None, 30, "pro")
+    r = c3.post("/api/web/login", json={"username": "web.buyer", "password": "Pw-12345"})
+    assert r.status_code == 200, r.text
+    assert subscriptions.tier_of(g3) is None and subscriptions.get_status(g3)["premium_until"] is None
+    tok = r.json()["token"]
+    m = c3.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
+    assert m["tier"] == "account" and m["plan"]["tier"] == "pro" and m.get("promo") is None
+    got = {(int(w), k) for w, k, _ in sqlite3.connect(funnel._path()).execute("SELECT * FROM events")}
+    assert (g3, "bought") in got and (g1, "started") in got and (g2, "started") in got
+
+    # the funnel: one "trial" per website trial that started
+    assert trials() == {g1, g3, g5, g7, g8, g9}, trials()
+    t = funnel.table(time.time() - 3600, time.time() + 3600)
+    rows = {r[0]: r[1:] for r in t["rows"]}
+    assert rows["Free trial: started"][0] >= 6
 
 
 if __name__ == "__main__":

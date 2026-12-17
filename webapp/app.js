@@ -6654,6 +6654,9 @@ async function loadMe({ prompt = false } = {}) {
   renderAccountUI();
   applyPreferredSpecialty();
   if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
+  // 🎁 a website guest's free trial: its start (once), or its end with the plans and where to buy (once)
+  if (me.promo_message) appDialog(me.promo_message, false);   // the whole text (alertMsg cuts at 250)
+  else if (me.promo_ended) showPlansSheet(me.promo_ended, "trial_end");
 }
 
 function openTelegramUser(username) {
@@ -6922,7 +6925,7 @@ function renderAccountUI() {
   if (!me) return;
   // The profile button is on every tab (Shelf, Ask, Drugs, Users): all kept the same.
   let html;
-  if (me.tier === "guest") html = `${ic("log-in")} <span>Log in</span>`;
+  if (me.tier === "guest" || me.web_guest) html = `${ic("log-in")} <span>Log in</span>`;  // a website guest on its trial too
   else if (me.is_admin) html = `${ic("shield-check")} <span>Admin</span>`;
   else if (me.username) html = `${ic("user-check")} <span>${escapeHtml(me.username)}</span>`;
   else html = `${ic("user-check")} <span>${escapeHtml((me.plan && me.plan.label) || "Account")}</span>`;
@@ -6965,7 +6968,7 @@ function openLoginSheet(note) {
   renderBuyButtons();
   renderLanguageChoice();
   const sheet = document.getElementById("login-sheet");
-  const loggedIn = !!(me && me.tier !== "guest");
+  const loggedIn = !!(me && me.tier !== "guest" && !me.web_guest);
   document.getElementById("login-pane").hidden = loggedIn;
   document.getElementById("account-pane").hidden = !loggedIn;
   const err = document.getElementById("login-error");

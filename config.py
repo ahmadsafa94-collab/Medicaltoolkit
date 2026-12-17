@@ -388,6 +388,12 @@ TRIAL_DAYS = 3
 TRIAL_CREDITS = 50
 IMD_GIFT_DAYS = 15
 IMD_GIFT_CREDITS = 75
+# The same trial for a website guest (owner, 17 Dec 2026: "include website customers as well"; promos.start_web_trial).
+# A guest is anonymous, so it is also limited by network: one trial per client network (an IPv4 address, an IPv6 /64)
+# every WEB_TRIAL_NETWORK_DAYS (a trial a Telegram person started in the Mini App counts for its network too), and at
+# most WEB_TRIALS_PER_DAY new website trials a day in all.
+WEB_TRIAL_NETWORK_DAYS = 30
+WEB_TRIALS_PER_DAY = 100
 
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend

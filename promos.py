@@ -8,7 +8,14 @@ The trial (on_visit, from /start and the Mini App's first call of the day):
     ever paid: their own Premium ever (premium_since / premium_source / premium_tier set), or a Toolkit account
     linked to them (accounts are only ever made by a purchase or the admin). A trial, a bonus or a refused trial is
     kept on their record ("trial"), so it never comes back.
-  * website guests (web_guest.py) and accounts' data ids never get one: on_visit is only for plain Telegram ids.
+  * accounts' data ids never get one: on_visit is only for plain Telegram ids.
+  * a website guest (web_guest.py; owner, 17 Dec 2026: "include website customers as well") gets the same trial on
+    its guest id (on_web_visit, from the app's /api/me), Basic on that id only (subscriptions._plan). A guest is
+    anonymous and a new one is a cleared cookie away, so it is also limited by network: one per client network
+    (an IPv4 address or an IPv6 /64, kept only as a keyed hash) every WEB_TRIAL_NETWORK_DAYS -- a Telegram trial
+    started in the Mini App counts for its network too, so one person can't stack both there -- and at most
+    WEB_TRIALS_PER_DAY a day in all. No chat: the start text and, once, the end with the plans come back in /api/me;
+    logging in to an account ends it (web_login: web_guest_left).
   * TRIAL_DAYS of Basic with TRIAL_CREDITS credits; the start message, a reminder about a day before the end and the
     end message with the plans (watch_loop, from bot.py). A plan bought during it replaces it
     (subscriptions.end_trial / grant_premium); it never runs over a paid plan (only a non-payer gets one).
@@ -23,9 +30,11 @@ The iMD bonus (grant_imd_gift, from the sales bot's POST /api/shop/imd_gift once
   * it counts as their trial (no separate trial afterwards).
 
 Storage: STORAGE_DIR/_admin/promos.json: gifts {key: {...}}, pending_tg {tg: [key]}, pending_email {email: [key]},
-watch {tg: {kind, ends_at, reminded}} (who gets the reminder / end message).
+watch {tg: {kind, ends_at, reminded}} (who gets the reminder / end message), nets {network hash: {at, by}} (the
+networks that had a trial in the last WEB_TRIAL_NETWORK_DAYS), web_day {day, n} (today's website trials).
 """
 
+import ipaddress
 import json
 import logging
 import os
@@ -36,7 +45,8 @@ import time
 import accounts
 import funnel
 import subscriptions
-from config import (IMD_GIFT_CREDITS, IMD_GIFT_DAYS, SALES_BOT_USERNAME, STORAGE_DIR, TRIAL_CREDITS, TRIAL_DAYS)
+from config import (IMD_GIFT_CREDITS, IMD_GIFT_DAYS, SALES_BOT_USERNAME, STORAGE_DIR, TRIAL_CREDITS, TRIAL_DAYS,
+                    WEB_TRIAL_NETWORK_DAYS, WEB_TRIALS_PER_DAY)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +55,7 @@ REMIND_BEFORE = 86400          # the reminder: about a day before the end
 WATCH_EVERY = 900              # watch_loop's interval (s)
 _lock = threading.RLock()
 _seen_today: dict = {}         # tg id -> UTC day on_visit last ran for them (once a day per process is enough)
+_cap_logged: dict = {}         # {"day": UTC day} the website trials' daily cap was last logged
 
 
 def _path() -> str:
@@ -57,7 +68,7 @@ def _load() -> dict:
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
-    for k in ("gifts", "pending_tg", "pending_email", "watch"):
+    for k in ("gifts", "pending_tg", "pending_email", "watch", "nets", "web_day"):
         if not isinstance(data.get(k), dict):
             data[k] = {}
     return data
@@ -81,14 +92,15 @@ def _date(ts: float) -> str:
 # Messages
 # ---------------------------------------------------------------------------
 
-def trial_start_text(ends_at: float) -> str:
+def trial_start_text(ends_at: float, web: bool = False) -> str:
     return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free: everything in the Basic plan, with "
             f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). Things to try:\n"
             "• 📚 Upload your own book (up to 5) and ask it questions\n"
             "• 📝 Make a chapter summary, a quiz or flashcards\n"
             "• 🩺 Practise a patient case\n"
             "• 💊 Ask about a drug or check interactions\n\n"
-            f"Your free Basic runs until {_date(ends_at)} (UTC). Tap 📚 Book Shelf (the menu button) to open the app.")
+            f"Your free Basic runs until {_date(ends_at)} (UTC)."
+            + ("" if web else " Tap 📚 Book Shelf (the menu button) to open the app."))
 
 
 def trial_reminder_text(ends_at: float) -> str:
@@ -146,8 +158,9 @@ def _mark_trial(tg_id: int, info: dict) -> None:
             subscriptions._save(tg_id, sub)
 
 
-def start_trial(tg_id: int) -> float | None:
-    """Start the trial if this person may have it. Returns its end, or None."""
+def start_trial(tg_id: int, ip: str | None = None) -> float | None:
+    """Start the trial if this person may have it. Returns its end, or None. `ip`: the Mini App's client address,
+    when it started there (that network then can't also start a website trial)."""
     with _lock:
         if not trial_eligible(tg_id):
             return None
@@ -159,6 +172,8 @@ def start_trial(tg_id: int) -> float | None:
         _mark_trial(tg_id, {"started_at": now, "ends_at": until})
         data = _load()
         data["watch"][str(tg_id)] = {"kind": TRIAL, "ends_at": until, "reminded": False}
+        if ip:
+            data["nets"][_net_key(ip)] = {"at": now, "by": "tg"}
         _save(data)
     funnel.record(tg_id, "trial")
     logger.info("promo: trial started for %s until %s", tg_id, _date(until))
@@ -178,9 +193,10 @@ def _paying_now(tg_id: int) -> bool:
     return True
 
 
-def on_visit(tg_id, force: bool = False) -> list[str]:
+def on_visit(tg_id, force: bool = False, ip: str | None = None) -> list[str]:
     """A Telegram person opened the bot or the app: the funnel's "started", a waiting iMD bonus applied, the trial
-    started. Returns the messages to send them (the caller sends). Cheap after the first call of the day."""
+    started. Returns the messages to send them (the caller sends). Cheap after the first call of the day. `ip`: the
+    client address when it came from the Mini App."""
     if not _plain_tg(tg_id):
         return []
     tg_id = int(tg_id)
@@ -196,7 +212,7 @@ def on_visit(tg_id, force: bool = False) -> list[str]:
             funnel.record(tg_id, "started")
         for until in _apply_pending_tg(tg_id):
             out.append(gift_applied_text(until))
-        until = start_trial(tg_id)
+        until = start_trial(tg_id, ip)
         if until:
             out.append(trial_start_text(until))
     except Exception:
@@ -222,7 +238,9 @@ async def visit_and_tell(bot, tg_id, force: bool = False) -> None:
 def promo_info(user_id) -> dict | None:
     """For the app's banner: {kind, ends_at, days_left} while this Telegram user is on free Basic days (not when an
     account is in use)."""
-    if not _plain_tg(user_id) or accounts.linked_account(int(user_id)):
+    if accounts.is_guest_id(user_id):
+        pass                                   # a website guest on its trial
+    elif not _plain_tg(user_id) or accounts.linked_account(int(user_id)):
         return None
     sub = subscriptions.get_status(int(user_id))
     until = sub.get("premium_until") or 0
@@ -230,6 +248,108 @@ def promo_info(user_id) -> dict | None:
         return None
     left = until - time.time()
     return {"kind": sub["premium_source"], "ends_at": until, "days_left": max(1, int(-(-left // 86400)))}
+
+
+# ---------------------------------------------------------------------------
+# The website: a guest's trial
+# ---------------------------------------------------------------------------
+
+def _net_key(ip) -> str:
+    """A keyed hash of the client's network: an IPv4 address, or an IPv6 address's /64 (one home or phone line gets a
+    whole /64, so a new address in it is still the same network)."""
+    import web_guest
+    text = str(ip or "?").strip()
+    try:
+        addr = ipaddress.ip_address(text)
+        if addr.version == 6 and addr.ipv4_mapped:
+            addr = addr.ipv4_mapped
+        if addr.version == 6:
+            text = str(ipaddress.ip_network(f"{addr}/64", strict=False).network_address) + "/64"
+        else:
+            text = str(addr)
+    except ValueError:
+        pass
+    return "net:" + web_guest._ip_key(text)
+
+
+def _prune_nets(data: dict, now: float) -> None:
+    keep = now - WEB_TRIAL_NETWORK_DAYS * 86400
+    for k in [k for k, v in data["nets"].items() if not isinstance(v, dict) or (v.get("at") or 0) < keep]:
+        data["nets"].pop(k)
+
+
+def start_web_trial(guest_id, ip) -> float | None:
+    """A website guest's trial, if this guest id never had one, its network had none in the last
+    WEB_TRIAL_NETWORK_DAYS and today's WEB_TRIALS_PER_DAY aren't used up. Returns its end, or None."""
+    if not accounts.is_guest_id(guest_id) or not ip:
+        return None
+    gid = int(guest_id)
+    with _lock:
+        sub = subscriptions.get_status(gid)
+        if sub.get("trial") or _ever_paid(sub) or subscriptions.tier_of(gid) is not None:
+            return None
+        now = time.time()
+        data = _load()
+        _prune_nets(data, now)
+        net = _net_key(ip)
+        if net in data["nets"]:
+            _mark_trial(gid, {"refused": "network", "at": now})       # this guest id never gets one later either
+            logger.info("promo: no website trial for %s (its network had one)", gid)
+            return None
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if data["web_day"].get("day") != day:
+            data["web_day"] = {"day": day, "n": 0}
+        if data["web_day"]["n"] >= WEB_TRIALS_PER_DAY:
+            if _cap_logged.get("day") != day:
+                _cap_logged["day"] = day
+                logger.warning("promo: today's %s website trials are used up", WEB_TRIALS_PER_DAY)
+            return None                                                # not marked: a visit tomorrow may get it
+        result, until = subscriptions.grant_promo(gid, TRIAL_DAYS, TRIAL, TRIAL_CREDITS)
+        if result != "applied":
+            _mark_trial(gid, {"refused": result, "at": now})
+            return None
+        _mark_trial(gid, {"started_at": now, "ends_at": until, "web": True})
+        data["nets"][net] = {"at": now, "by": "web"}
+        data["web_day"]["n"] += 1
+        _save(data)
+    funnel.record(gid, "trial")
+    logger.info("promo: website trial started for guest %s until %s", gid, _date(until))
+    return until
+
+
+def on_web_visit(guest_id, ip) -> dict:
+    """A website guest's /api/me: the funnel's "started", then the trial if it may have one, or the end of its trial
+    (once). {"start": text} / {"end": text} / {}."""
+    if not accounts.is_guest_id(guest_id):
+        return {}
+    gid = int(guest_id)
+    try:
+        funnel.record(gid, "started")
+        trial = subscriptions.get_status(gid).get("trial") or {}
+        if not trial:
+            until = start_web_trial(gid, ip)
+            return {"start": trial_start_text(until, web=True)} if until else {}
+        if trial.get("started_at") and not trial.get("end_shown") and subscriptions.tier_of(gid) is None:
+            with subscriptions._usage_lock:
+                sub = subscriptions.get_status(gid)
+                sub["trial"] = {**sub["trial"], "end_shown": time.time()}
+                subscriptions._save(gid, sub)
+            return {"end": end_text(TRIAL)}
+    except Exception:
+        logger.exception("promo: website visit of %s failed", gid)
+    return {}
+
+
+def web_guest_left(guest_id, paid: bool) -> None:
+    """A website guest logged in to an account: a running trial on the guest id ends (the account replaces it) and,
+    for a paid account in use, the funnel's "bought"."""
+    if not accounts.is_guest_id(guest_id):
+        return
+    gid = int(guest_id)
+    if paid:
+        funnel.record(gid, "bought")
+    if subscriptions.end_trial(gid):
+        logger.info("promo: website trial of %s replaced by a login", gid)
 
 
 # ---------------------------------------------------------------------------

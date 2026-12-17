@@ -4198,11 +4198,16 @@ async def me_endpoint(request: Request):
         # 🎁 the app's first call: the funnel's "started", a waiting iMD bonus, the free trial (promos.py); their
         # messages go to the chat in the background
         import promos
-        texts = await asyncio.to_thread(promos.on_visit, tg_id)
+        texts = await asyncio.to_thread(promos.on_visit, tg_id, False, _client_ip(request))
         if texts:
             task = asyncio.create_task(_send_texts(int(tg_id), texts))
             _background_tasks.add(task)
             task.add_done_callback(_background_tasks.discard)
+    web_promo = {}
+    if user.get("guest"):
+        # 🎁 a website guest: its free trial starts (once per guest and per network), or its end is shown (once)
+        import promos
+        web_promo = await asyncio.to_thread(promos.on_web_visit, uid, _client_ip(request))
     username = user.get("username") or accounts.username_for(uid)
     admin = subscriptions.is_admin(uid)
     full = has_full_access(uid)
@@ -4223,6 +4228,13 @@ async def me_endpoint(request: Request):
     if tg_id and uid == tg_id and not admin:
         import promos
         out["promo"] = await asyncio.to_thread(promos.promo_info, tg_id)   # 🎁 the banner: free Basic, days left
+    elif user.get("guest"):
+        import promos
+        out["promo"] = await asyncio.to_thread(promos.promo_info, uid)      # 🎁 a website guest's trial banner
+        if web_promo.get("start"):
+            out["promo_message"] = web_promo["start"]
+        if web_promo.get("end"):
+            out["promo_ended"] = web_promo["end"]                              # the app shows it with the plans
     elif not tg_id and tier in ("guest", "expired") and not admin:
         import funnel
         funnel.record(uid, "started")   # 📊 a website guest or an ended account
@@ -4269,6 +4281,16 @@ async def web_login_endpoint(request: Request):
         )
     except accounts.AccountError as e:
         raise ApiError(status_code=400, detail=str(e))
+    gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
+    if gid is not None:
+        # 🎁 a guest on its free trial logged in: the account replaces the trial (and a paid one is "bought")
+        import promos
+        try:
+            acct = accounts.account(name) or {}
+            paid = (acct.get("access") or "full") == "full" and (not acct.get("expires_at") or acct["expires_at"] > time.time())
+            await asyncio.to_thread(promos.web_guest_left, gid, paid)
+        except Exception:
+            logger.exception("promo: after a website login")   # never fails the login
     response = JSONResponse({"token": token, "username": name})
     response.delete_cookie(**web_guest.cookie_settings())  # logged in: the guest visit (if any) is over
     return response
