@@ -113,12 +113,12 @@ def trial_reminder_text(ends_at: float) -> str:
 
 def end_text(kind: str) -> str:
     what = (f"Your {TRIAL_DAYS} free days of Medical Toolkit Basic have ended" if kind == TRIAL else
-            "Your free Medical Toolkit Basic days from your iMD subscription have ended")
+            "Your free Medical Toolkit Basic days from your Medic Accounts subscription have ended")
     return f"{what}, so guest limits apply again. To keep everything, choose a plan:"
 
 
 def gift_applied_text(until: float) -> str:
-    return (f"🎁 Your bonus with your iMD subscription is on: Medical Toolkit Basic free until {_date(until)} (UTC). "
+    return (f"🎁 Your bonus with your Medic Accounts subscription is on: Medical Toolkit Basic free until {_date(until)} (UTC). "
             "Tap 📚 Book Shelf (the menu button) to open the app.")
 
 

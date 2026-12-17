@@ -159,7 +159,7 @@ def main() -> None:
     assert r["status"] == "pending" and subscriptions.tier_of(201) is None
     assert gift({"key": "imd-unit-1", "telegram_id": 201}).json()["again"] is True
     texts = promos.on_visit(201)
-    assert len(texts) == 1 and texts[0].startswith("🎁 Your bonus with your iMD subscription is on")
+    assert len(texts) == 1 and texts[0].startswith("🎁 Your bonus with your Medic Accounts subscription is on")
     s = subscriptions.get_status(201)
     assert s["premium_source"] == "imd_gift" and abs(s["premium_until"] - time.time() - 15 * DAY) < 60
     assert subscriptions.credit_status(201)["monthly"] == IMD_GIFT_CREDITS

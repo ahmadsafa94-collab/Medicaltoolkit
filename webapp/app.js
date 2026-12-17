@@ -6944,7 +6944,7 @@ function renderAccountUI() {
     if (p) {
       const left = p.days_left === 1 ? "1 day left" : `${p.days_left} days left`;
       document.getElementById("promo-banner-text").textContent = p.kind === "imd_gift"
-        ? `Free Basic with your iMD subscription · ${left}` : `Free Basic trial · ${left}`;
+        ? `Free Basic with your subscription · ${left}` : `Free Basic trial · ${left}`;
     }
   }
   if (me.tier === "expired") {
