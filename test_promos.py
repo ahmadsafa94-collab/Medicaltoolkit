@@ -148,6 +148,12 @@ def main() -> None:
     gift = lambda body: client.post("/api/shop/imd_gift", headers=key, json=body)
     assert client.post("/api/shop/imd_gift", json={"key": "k", "telegram_id": 5}).status_code in (401, 403)
     assert gift({"key": "x"}).status_code == 400
+    assert gift({"key": "x", "telegram_id": 5, "days": 16}).status_code == 400          # never more than 15 days
+    # an admin's id (or an email the Toolkit can't use): answered "skipped", so the shop doesn't retry it forever
+    r = gift({"key": "imd-admin", "telegram_id": 1}).json()
+    assert r["status"] == "skipped" and subscriptions.get_status(1).get("premium_source") is None, r
+    assert gift({"key": "imd-admin", "telegram_id": 1}).json()["again"] is True
+    assert promos._mask("dr.house@example.com") == "d***@example.com"
     # a customer the Toolkit never saw: kept, applied at the first visit (with its message), counts as the trial
     r = gift({"key": "imd-unit-1", "telegram_id": 201}).json()
     assert r["status"] == "pending" and subscriptions.tier_of(201) is None

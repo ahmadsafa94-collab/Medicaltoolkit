@@ -285,7 +285,15 @@ def _finish(data: dict, key: str, state: str, until, detail: str) -> None:
     g = data["gifts"][key]
     g.update(state=state, detail=detail, done_at=time.time() if state != "pending" else None, until=until)
     log = logger.info if state == "applied" else logger.warning
-    log("promo: iMD bonus %s (%s) %s: %s", key, g.get("tg") or g.get("email"), state, detail)
+    log("promo: iMD bonus %s (%s) %s: %s", key, g.get("tg") or _mask(g.get("email")), state, detail)
+
+
+def _mask(email) -> str:
+    """An email for the logs without the address itself (customer data stays out of the logs)."""
+    if not email:
+        return "-"
+    name, _, domain = str(email).partition("@")
+    return (name[:1] + "***@" + domain) if domain else "***"
 
 
 def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_DAYS) -> dict:
@@ -307,13 +315,20 @@ def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_
             mail = accounts.clean_email(email)
         except accounts.AccountError:
             mail = None
-    if tg is None and not mail:
+    if tg is None and not mail and telegram_id in (None, "") and not email:
         raise ValueError("A Telegram id or an email is needed.")
     with _lock:
         data = _load()
         old = data["gifts"].get(key)
         if old:
             return {"status": old.get("state"), "detail": old.get("detail"), "until": old.get("until"), "again": True}
+        if tg is None and not mail:
+            # an admin's or a website id, or an email the Toolkit can't use: nobody to give it to. Kept as skipped
+            # (answered 200) so the sales bot doesn't retry it forever.
+            data["gifts"][key] = {"tg": None, "email": None, "days": int(days), "state": "pending", "at": time.time()}
+            _finish(data, key, "skipped", None, "no Telegram customer or usable email")
+            _save(data)
+            return {"status": "skipped", "detail": "no Telegram customer or usable email", "until": None, "again": False}
         data["gifts"][key] = {"tg": tg, "email": mail, "days": int(days), "state": "pending", "at": time.time()}
         known = tg is not None and (str(tg) in subscriptions._load_index() or accounts.linked_account(tg))
         if tg is not None and not known:

@@ -4326,7 +4326,10 @@ async def login_endpoint(request: Request):
     acct = accounts.linked_account(user["tg_id"])
     if acct and (acct.get("access") or "full") == "full" and (not acct.get("expires_at") or acct["expires_at"] > time.time()):
         import promos   # 🎁 a paid account in use: the funnel's "bought", and a running trial ends
-        await asyncio.to_thread(promos.bought, user["tg_id"])
+        try:
+            await asyncio.to_thread(promos.bought, user["tg_id"])
+        except Exception:
+            logger.exception("promo: after a login")   # never fails the login
     return JSONResponse({"username": name})
 
 
@@ -4585,7 +4588,7 @@ async def shop_imd_gift(request: Request):
         days = int(body.get("days") or IMD_GIFT_DAYS)
     except (TypeError, ValueError):
         raise ApiError(status_code=400, detail="Odd days.")
-    if not 1 <= days <= 60:
+    if not 1 <= days <= IMD_GIFT_DAYS:   # never more than the bonus's 15 days of Basic
         raise ApiError(status_code=400, detail="Odd days.")
     try:
         result = await asyncio.to_thread(promos.grant_imd_gift, _text(body, "key", 120), body.get("telegram_id"),
