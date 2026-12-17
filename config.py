@@ -394,6 +394,9 @@ IMD_GIFT_CREDITS = 75
 # most WEB_TRIALS_PER_DAY new website trials a day in all.
 WEB_TRIAL_NETWORK_DAYS = 30
 WEB_TRIALS_PER_DAY = 100
+# A website guest's own uploads (its trial) are limited to this size per book, and are deleted when its trial ends
+# (promos.purge_guest_books): the volume's space is for paying customers.
+WEB_TRIAL_MAX_UPLOAD_MB = 100
 
 
 # Claude/Voyage per-million-token USD prices, used only to estimate spend

@@ -340,6 +340,51 @@ def web_trial(client) -> None:
     assert promos.start_web_trial(g1, "192.0.2.98") is None
     assert promos.start_web_trial(601, "192.0.2.97") is None          # a Telegram id is never a website guest
 
+    # uploads on the trial: at most WEB_TRIAL_MAX_UPLOAD_MB a book, checked by the server (start and assembled file)
+    import library
+    import shared_library
+    from config import WEB_TRIAL_MAX_UPLOAD_MB
+    from paths import user_dir
+    MB = 1024 * 1024
+    assert c1.get("/api/books", headers=G).json()["max_upload_mb"] == WEB_TRIAL_MAX_UPLOAD_MB == 100
+    r = c1.post("/api/uploads", headers=G, json={"size": 101 * MB, "filename": "big.pdf"})
+    assert r.status_code == 413 and "100MB" in r.json()["detail"], r.text
+    r = c1.post("/api/uploads", headers=G, json={"size": 2 * MB, "filename": "small.pdf"})
+    assert r.status_code == 200, r.text
+    assert c1.delete(f"/api/uploads/{r.json()['upload_id']}", headers=G).status_code in (200, 204)
+    big = os.path.join(_tmp, "assembled.part")
+    with open(big, "wb") as f:
+        f.truncate(101 * MB)
+    up = {"path": big, "size": 2 * MB, "started": time.time(), "chunks": 1, "target": "shelf", "filename": "x.pdf", "title": "x"}
+    try:
+        asyncio.run(webapp_api._accept_upload({"id": g1}, up))
+        raise AssertionError("an over-size assembled file was accepted")
+    except webapp_api.ApiError as e:
+        assert e.status_code == 413
+    assert not os.path.exists(big)
+    known(603)                                                         # everyone else keeps the normal cap
+    assert webapp_api._upload_limit(603) == webapp_api.MAX_SHELF_UPLOAD_BYTES
+
+    def own_book(gid, name):
+        folder = os.path.join(user_dir(gid), "library")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "wb") as f:
+            f.write(b"%PDF-1")
+        return library.add_book(gid, name, path, 10), path
+    os.makedirs(shared_library.BOOKS_DIR, exist_ok=True)
+    shared_pdf = os.path.join(shared_library.BOOKS_DIR, "Shared.pdf")
+    with open(shared_pdf, "wb") as f:
+        f.write(b"%PDF-1")
+
+    def add_shared(gid):
+        reg = library._load(gid)
+        reg["sharedbook1"] = {"title": "Shared", "pdf_path": shared_pdf, "page_count": 10, "source": "shared"}
+        library._save(gid, reg)
+    b1, p1 = own_book(g1, "Mine.pdf")
+    add_shared(g1)
+    assert promos.purge_guest_books(g1) == 0 and os.path.exists(p1)    # never while the trial runs
+
     # the end: guest limits again, and the end text once (the app shows it with the plans and the buy link)
     s = subscriptions.get_status(g1)
     s["premium_until"] = time.time() - 5
@@ -347,21 +392,49 @@ def web_trial(client) -> None:
     m = c1.get("/api/me", headers=G).json()
     assert m["tier"] == "guest" and m.get("promo") is None and not webapp_api.has_full_access(g1)
     assert m["promo_ended"].startswith("Your 3 free days of Medical Toolkit Basic have ended") and "choose a plan" in m["promo_ended"]
+    assert m["promo_ended"].endswith("Books you uploaded during the trial have been removed.")
+    # its own book went (file, shelf entry, folder); the specialty book and its reference are untouched
+    assert not os.path.exists(p1) and b1 not in library.list_books(g1)
+    assert os.path.exists(shared_pdf) and "sharedbook1" in library.list_books(g1)
+    assert promos.purge_guest_books(g1) == 0 and os.path.exists(shared_pdf)    # again: nothing more, no error
     assert m["plans"] and m["shop_url"].startswith("https://")
     assert "promo_ended" not in c1.get("/api/me", headers=G).json()   # only once
     assert promos.start_web_trial(g1, "192.0.2.96") is None
     assert all(not accounts.is_guest_id(int(k)) for k in promos._load()["watch"])
 
-    # logging in to a paid account: the account replaces the trial; the funnel's "bought"
+    # logging in to a paid account: the account replaces the trial; the funnel's "bought"; its uploads are kept
+    b3, p3 = own_book(g3, "Kept.pdf")
     accounts.create_account("web.buyer", "Pw-12345", "", None, 30, "pro")
     r = c3.post("/api/web/login", json={"username": "web.buyer", "password": "Pw-12345"})
     assert r.status_code == 200, r.text
     assert subscriptions.tier_of(g3) is None and subscriptions.get_status(g3)["premium_until"] is None
+    assert os.path.exists(p3) and b3 in library.list_books(g3) and subscriptions.get_status(g3)["trial"]["keep"] == "bought"
+    assert promos.purge_ended_guests(time.time() + 10 * DAY) >= 0 and os.path.exists(p3)   # the cleanup keeps them too
     tok = r.json()["token"]
     m = c3.get("/api/me", headers={"Authorization": f"Bearer {tok}"}).json()
     assert m["tier"] == "account" and m["plan"]["tier"] == "pro" and m.get("promo") is None
     got = {(int(w), k) for w, k, _ in sqlite3.connect(funnel._path()).execute("SELECT * FROM events")}
     assert (g3, "bought") in got and (g1, "started") in got and (g2, "started") in got
+
+    # leaving without buying (a login to an ended account): the trial ends and its uploads go at once
+    b5, p5 = own_book(g5, "Gone.pdf")
+    accounts.create_account("old.acct", "Pw-12345", "", None, 30, "basic")
+    a = accounts._load()
+    a["old.acct"]["expires_at"] = time.time() - 10
+    accounts._save(a)
+    r = c5.post("/api/web/login", json={"username": "old.acct", "password": "Pw-12345"})
+    assert r.status_code == 200, r.text
+    assert subscriptions.tier_of(g5) is None and not os.path.exists(p5) and b5 not in library.list_books(g5)
+    # the hourly cleanup: a guest whose trial ended over a day ago and whose books are still there (never came back)
+    b7, p7 = own_book(g7, "Left.pdf")
+    s = subscriptions.get_status(g7)
+    s["premium_until"] = time.time() - 5
+    subscriptions._save(g7, s)
+    assert promos.purge_ended_guests(time.time() + 3 * DAY + 3600) >= 0 and os.path.exists(p7)   # ended < a day ago
+    assert promos.purge_ended_guests(time.time() + 4 * DAY + 60) >= 1 and not os.path.exists(p7)
+    assert os.path.exists(shared_pdf) and os.path.isdir(os.path.join(_tmp, str(g7)))
+    assert promos.purge_ended_guests(time.time() + 41 * DAY) >= 1 and not os.path.isdir(os.path.join(_tmp, str(g7)))
+    assert os.path.exists(p3)                                                   # the buyer's, still
 
     # the funnel: one "trial" per website trial that started
     assert trials() == {g1, g3, g5, g7, g8, g9}, trials()

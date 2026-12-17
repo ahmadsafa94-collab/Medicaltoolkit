@@ -97,6 +97,7 @@ from config import (
     FLASHCARD_GENERATION_TIMEOUT_SECONDS,
     MAX_BOOK_PAGES,
     MAX_SHELF_UPLOAD_BYTES,
+    WEB_TRIAL_MAX_UPLOAD_MB,
     MAX_SHELF_UPLOAD_PAGES,
     QA_INDEXING_TIMEOUT_SECONDS,
     scaled_timeout,
@@ -574,7 +575,7 @@ async def list_books(request: Request):
             "shelf_used": library.count_toward_shelf_limit(user["id"]),
             # Sent so the client's own pre-upload check can never drift
             # from the server's (it used to hardcode 200MB).
-            "max_upload_mb": MAX_SHELF_UPLOAD_BYTES // 1024 // 1024,
+            "max_upload_mb": _upload_limit(user["id"]) // 1024 // 1024,
         }
     )
 
@@ -698,7 +699,7 @@ async def upload_book(request: Request):
 
 async def _receive_upload(request: Request, user_id: int):
     dest_path, page_count, form, filename = await _save_uploaded_pdf(
-        request, os.path.join(user_dir(user_id), "library")
+        request, os.path.join(user_dir(user_id), "library"), _upload_limit(user_id)
     )
     book_title = (form.get("title") or "").strip() or os.path.splitext(filename)[0] or "Untitled book"
     book_id = library.add_book(user_id, book_title, dest_path, page_count, source="shelf")
@@ -706,7 +707,15 @@ async def _receive_upload(request: Request, user_id: int):
     return JSONResponse(_public_book(book_id, library.get_book(user_id, book_id)))
 
 
-async def _save_uploaded_pdf(request: Request, dest_dir: str) -> tuple[str, int, object, str]:
+def _upload_limit(user_id) -> int:
+    """The most bytes one book upload may have: MAX_SHELF_UPLOAD_BYTES, or for a website guest (its free trial)
+    WEB_TRIAL_MAX_UPLOAD_MB, whichever is lower."""
+    if accounts.is_guest_id(user_id):
+        return min(MAX_SHELF_UPLOAD_BYTES, WEB_TRIAL_MAX_UPLOAD_MB * 1024 * 1024)
+    return MAX_SHELF_UPLOAD_BYTES
+
+
+async def _save_uploaded_pdf(request: Request, dest_dir: str, max_bytes: int = MAX_SHELF_UPLOAD_BYTES) -> tuple[str, int, object, str]:
     """
     Receive one multipart PDF into dest_dir, enforcing the size and page
     limits. Returns (saved path, page count, the parsed form, safe filename).
@@ -718,11 +727,11 @@ async def _save_uploaded_pdf(request: Request, dest_dir: str) -> tuple[str, int,
     # form(), so a body with no length header was written to disk in full
     # before the size loop below ever saw it. Browsers (and Telegram's
     # WebView) always send it for a FormData upload.
-    limit_mb = MAX_SHELF_UPLOAD_BYTES // 1024 // 1024
+    limit_mb = max_bytes // 1024 // 1024
     content_length = request.headers.get("content-length")
     if not (content_length and content_length.isdigit()):
         raise ApiError(status_code=411, detail="Upload rejected: missing file size. Please try again.")
-    if int(content_length) > MAX_SHELF_UPLOAD_BYTES + 1_000_000:
+    if int(content_length) > max_bytes + 1_000_000:
         raise ApiError(status_code=413, detail=f"That file is over the {limit_mb}MB limit.")
 
     form = await request.form()
@@ -742,7 +751,7 @@ async def _save_uploaded_pdf(request: Request, dest_dir: str) -> tuple[str, int,
                 if not chunk:
                     break
                 total += len(chunk)
-                if total > MAX_SHELF_UPLOAD_BYTES:
+                if total > max_bytes:
                     raise ApiError(status_code=413, detail=f"That file is over the {limit_mb}MB limit.")
                 # Off the event loop: at hundreds of MB, writing inline
                 # would stall every other request (and the bot) meanwhile.
@@ -2991,7 +3000,7 @@ async def ask_library(request: Request):
             # Admin only: the standard books per specialty, to upload into the library.
             "recommended": recommended_books.RECOMMENDED if subscriptions.is_admin(user["id"]) else None,
             "max_books": pdf_qa.MAX_BOOKS_PER_QUESTION,
-            "max_upload_mb": MAX_SHELF_UPLOAD_BYTES // 1024 // 1024,
+            "max_upload_mb": _upload_limit(user["id"]) // 1024 // 1024,
         }
     )
 
@@ -3327,8 +3336,9 @@ async def upload_start(request: Request):
     size = body.get("size")
     if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
         raise ApiError(status_code=400, detail="Invalid file size.")
-    limit_mb = MAX_SHELF_UPLOAD_BYTES // 1024 // 1024
-    if size > MAX_SHELF_UPLOAD_BYTES:
+    max_bytes = _upload_limit(user["id"])   # 🎁 lower for a website guest (its trial)
+    limit_mb = max_bytes // 1024 // 1024
+    if size > max_bytes:
         raise ApiError(status_code=413, detail=f"That file is over the {limit_mb}MB limit.")
     filename = safe_pdf_filename(body.get("filename"))
     title = " ".join(str(body.get("title") or "").split())[:200] or os.path.splitext(filename)[0] or "Untitled book"
@@ -3550,6 +3560,14 @@ async def _refuse_if_in_library(up: dict, titles: list[str], with_file: bool) ->
 
 async def _accept_upload(user: dict, up: dict):
     """Check a fully received upload and put it in the library (or the specialty library)."""
+    try:
+        actual = os.path.getsize(up["path"])
+    except OSError:
+        actual = up["size"]
+    max_bytes = _upload_limit(user["id"])
+    if max(actual, up["size"]) > max_bytes:   # checked again on the assembled file (a website guest's lower cap)
+        _safe_remove(up["path"])
+        raise ApiError(status_code=413, detail=f"That file is over the {max_bytes // 1024 // 1024}MB limit.")
     secs = max(0.001, time.time() - up["started"])
     logger.info(
         "Upload by %s: %.1f MB in %.0f s (%.2f MB/s, %d parts)",

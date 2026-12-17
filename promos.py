@@ -15,7 +15,10 @@ The trial (on_visit, from /start and the Mini App's first call of the day):
     (an IPv4 address or an IPv6 /64, kept only as a keyed hash) every WEB_TRIAL_NETWORK_DAYS -- a Telegram trial
     started in the Mini App counts for its network too, so one person can't stack both there -- and at most
     WEB_TRIALS_PER_DAY a day in all. No chat: the start text and, once, the end with the plans come back in /api/me;
-    logging in to an account ends it (web_login: web_guest_left).
+    logging in to an account ends it (web_login: web_guest_left). Storage: its uploads are capped at
+    WEB_TRIAL_MAX_UPLOAD_MB a book (webapp_api._upload_limit) and deleted when the trial ends (purge_guest_books: at
+    the end's /api/me, on leaving without buying, and hourly in watch_loop for guests that never came back); a guest
+    that logged in to a paid account keeps them.
   * TRIAL_DAYS of Basic with TRIAL_CREDITS credits; the start message, a reminder about a day before the end and the
     end message with the plans (watch_loop, from bot.py). A plan bought during it replaces it
     (subscriptions.end_trial / grant_premium); it never runs over a paid plan (only a non-payer gets one).
@@ -330,11 +333,9 @@ def on_web_visit(guest_id, ip) -> dict:
             until = start_web_trial(gid, ip)
             return {"start": trial_start_text(until, web=True)} if until else {}
         if trial.get("started_at") and not trial.get("end_shown") and subscriptions.tier_of(gid) is None:
-            with subscriptions._usage_lock:
-                sub = subscriptions.get_status(gid)
-                sub["trial"] = {**sub["trial"], "end_shown": time.time()}
-                subscriptions._save(gid, sub)
-            return {"end": end_text(TRIAL)}
+            _set_trial(gid, end_shown=time.time())
+            removed = purge_guest_books(gid)
+            return {"end": end_text(TRIAL) + (f"\n\n{BOOKS_REMOVED}" if removed else "")}
     except Exception:
         logger.exception("promo: website visit of %s failed", gid)
     return {}
@@ -348,8 +349,127 @@ def web_guest_left(guest_id, paid: bool) -> None:
     gid = int(guest_id)
     if paid:
         funnel.record(gid, "bought")
+        if subscriptions.get_status(gid).get("trial"):
+            _set_trial(gid, keep="bought")                  # a buyer's uploads are never deleted
     if subscriptions.end_trial(gid):
         logger.info("promo: website trial of %s replaced by a login", gid)
+    if not paid:
+        _set_trial(gid, left_at=time.time())
+        purge_guest_books(gid)
+
+
+BOOKS_REMOVED = "Books you uploaded during the trial have been removed."
+PURGE_AFTER = 86400            # the cleanup: guests whose trial ended more than this long ago
+PURGE_EVERY = 3600
+FOLDER_GONE_AFTER = 40 * 86400  # past a guest cookie's 30 days: nobody can use that guest id any more
+_last_purge = {"at": 0.0}
+
+
+def _set_trial(gid: int, **fields) -> None:
+    with subscriptions._usage_lock:
+        sub = subscriptions.get_status(gid)
+        if sub.get("trial"):
+            sub["trial"] = {**sub["trial"], **fields}
+            subscriptions._save(gid, sub)
+
+
+def purge_guest_books(guest_id) -> int:
+    """A website guest's trial is over (or it left without buying): its own uploaded books go -- the files (also their
+    bucket copies), search indexes, covers, shelf entries and per-book notes -- and its library folder. Specialty
+    library books (references) and anything outside this guest's own folder are never touched. Never while it is on
+    the trial, never for a guest that bought (keep). Idempotent; each step's failure is only logged. Returns how many
+    books went."""
+    if not accounts.is_guest_id(guest_id):
+        return 0
+    gid = int(guest_id)
+    import shutil
+    import book_store
+    import library
+    from paths import user_dir
+    try:
+        trial = subscriptions.get_status(gid).get("trial") or {}
+        if trial.get("keep") or subscriptions.tier_of(gid) is not None:
+            return 0
+        own_root = os.path.realpath(os.path.join(STORAGE_DIR, str(gid))) + os.sep
+        removed = 0
+        for bid, entry in list(library.list_books(gid).items()):
+            if library.is_shared_ref(entry):
+                continue
+            try:
+                library.remove_book(gid, bid, delete_file=False)
+                path = entry.get("pdf_path") or ""
+                if path and os.path.realpath(path).startswith(own_root):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+                    book_store.delete(path)
+                import covers
+                import pdf_qa
+                pdf_qa.delete_index(bid)
+                covers.delete_covers(bid)
+                for fn in (library.delete_qa_sessions_for_book, library.delete_quiz_attempts_for_book):
+                    fn(gid, bid)
+                import case_practice
+                import flashcards
+                import notes
+                import reader_tools
+                for fn in (case_practice.delete_for_book, notes.delete_notes_for_book,
+                           reader_tools.delete_highlights_for_book, flashcards.delete_deck):
+                    fn(gid, bid)
+                removed += 1
+            except Exception:
+                logger.exception("promo: couldn't remove book %s of guest %s", bid, gid)
+        lib_dir = os.path.join(user_dir(gid), "library")
+        if os.path.realpath(lib_dir).startswith(own_root):
+            shutil.rmtree(lib_dir, ignore_errors=True)
+        if trial:
+            _set_trial(gid, purged_at=time.time())
+        if removed:
+            logger.info("promo: %s uploaded book(s) of website guest %s removed after its trial", removed, gid)
+        return removed
+    except Exception:
+        logger.exception("promo: cleanup of guest %s failed", gid)
+        return 0
+
+
+def purge_ended_guests(now: float | None = None) -> int:
+    """The cleanup (watch_loop, hourly): website guests whose trial ended more than PURGE_AFTER ago and still have
+    uploads on disk lose them; a guest folder nobody can use any more (trial started over FOLDER_GONE_AFTER ago) goes
+    whole. Returns how many guests were cleaned."""
+    import shutil
+    now = time.time() if now is None else now
+    done = 0
+    try:
+        names = os.listdir(STORAGE_DIR)
+    except OSError:
+        return 0
+    for name in names:
+        if not name.isdigit() or not accounts.is_guest_id(int(name)):
+            continue
+        gid = int(name)
+        try:
+            trial = subscriptions.get_status(gid).get("trial") or {}
+            started, ends = trial.get("started_at"), trial.get("ends_at") or 0
+            if not started or trial.get("keep") or subscriptions.tier_of(gid) is not None:
+                continue
+            ended = min(x for x in (ends, trial.get("left_at"), trial.get("end_shown")) if x)
+            if ended > now - PURGE_AFTER:
+                continue
+            if started < now - FOLDER_GONE_AFTER:
+                shutil.rmtree(os.path.join(STORAGE_DIR, name), ignore_errors=True)
+                done += 1
+            elif os.path.exists(os.path.join(STORAGE_DIR, name, "library")) or library_has_own(gid):
+                purge_guest_books(gid)
+                done += 1
+        except Exception:
+            logger.exception("promo: cleanup of guest %s failed", name)
+    return done
+
+
+def library_has_own(gid: int) -> bool:
+    import library
+    return bool(library.own_books(gid))
 
 
 # ---------------------------------------------------------------------------
@@ -600,4 +720,10 @@ async def watch_loop(bot) -> None:
             await send_due(bot)
         except Exception:
             logger.exception("promo: watch loop failed")
+        if time.time() - _last_purge["at"] >= PURGE_EVERY:
+            _last_purge["at"] = time.time()
+            try:
+                await asyncio.to_thread(purge_ended_guests)     # 🎁 website trials' uploads, after they ended
+            except Exception:
+                logger.exception("promo: guest cleanup failed")
         await asyncio.sleep(WATCH_EVERY)
