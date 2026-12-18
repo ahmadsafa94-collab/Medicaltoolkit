@@ -576,6 +576,22 @@ def username_by_email(email) -> str | None:
     return next((name for name, a in _load().items() if a.get("email") == email and not a.get("disabled")), None)
 
 
+def free_username_for_email(email) -> str:
+    """A username not taken yet, made from an email's name part (🎁 promos.py: a website customer's bonus account):
+    "john.doe@x.com" -> "john.doe", or "john.doe2", "john.doe3"... when taken."""
+    local = str(email or "").split("@", 1)[0].lower()
+    base = re.sub(r"[^a-z0-9._-]", "", local).lstrip("._-")[:28] or "member"
+    if len(base) < 3:
+        base = (base + "member")[:8]
+    taken = set(_load())
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}{n}" in taken:
+        n += 1
+    return f"{base}{n}"
+
+
 def shop_create(username, password: str, email, tier, days, note: str = "") -> dict:
     """A new account a customer bought in the sales bot. The same order sent again answers as before (the password
     becomes the one sent: it's what the customer is given). Returns {username, tier, expires_at, again}."""

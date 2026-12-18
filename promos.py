@@ -29,7 +29,10 @@ The iMD bonus (grant_imd_gift, from the sales bot's POST /api/shop/imd_gift once
     (on_visit). Basic days (the trial, a bonus, a paid Basic) get IMD_GIFT_DAYS more; a Pro or Max plan gets nothing
     (skipped and logged: never lower days under a higher plan). On an account linked to them (or, for a website-only
     customer, the account with their email): the same rule, through accounts.shop_renew (Basic days added; refused
-    while a higher plan runs); an email with no account yet waits until an account with that email is bought.
+    while a higher plan runs). A website customer with no account yet gets one (owner, 18 Dec 2026): a Basic account
+    with the bonus's days, its email theirs, a username made from it (accounts.free_username_for_email) and the
+    password the sales bot sent (it gives the customer the login; the same key again answers with the same username).
+    Without a password (an older sales bot) an email with no account waits until an account with that email is bought.
   * it counts as their trial (no separate trial afterwards).
 
 Storage: STORAGE_DIR/_admin/promos.json: gifts {key: {...}}, pending_tg {tg: [key]}, pending_email {email: [key]},
@@ -529,8 +532,9 @@ def _mask(email) -> str:
     return (name[:1] + "***@" + domain) if domain else "***"
 
 
-def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_DAYS) -> dict:
-    """The sales bot delivered an iMD 1 Year unit (`key` names it). {status: applied/pending/skipped, detail, again}."""
+def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_DAYS, password=None) -> dict:
+    """The sales bot delivered a unit with the bonus (`key` names it). {status: applied/pending/skipped, detail, again,
+    username (the account it went on, for an email), new_account (made now for this website customer)}."""
     key = str(key or "").strip()[:120]
     if not key:
         raise ValueError("A key is needed.")
@@ -553,8 +557,19 @@ def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_
     with _lock:
         data = _load()
         old = data["gifts"].get(key)
-        if old:
-            return {"status": old.get("state"), "detail": old.get("detail"), "until": old.get("until"), "again": True}
+        password = str(password or "")
+        if (old and old.get("state") == "pending" and old.get("email") and not old.get("tg") and password
+                and mail and old.get("email") == mail):
+            # waiting for an account with this email (before accounts were made for them): made now
+            waiting = data["pending_email"].get(mail) or []
+            if key in waiting:
+                waiting.remove(key)
+                if not waiting:
+                    data["pending_email"].pop(mail, None)
+            old = None
+        elif old:
+            return {"status": old.get("state"), "detail": old.get("detail"), "until": old.get("until"), "again": True,
+                    "username": old.get("username"), "new_account": bool(old.get("new_account"))}
         if tg is None and not mail:
             # an admin's or a website id, or an email the Toolkit can't use: nobody to give it to. Kept as skipped
             # (answered 200) so the sales bot doesn't retry it forever.
@@ -570,13 +585,43 @@ def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_
             _save(data)
             return {"status": "pending", "detail": "applied at their first visit", "again": False}
         _save(data)
-        state, until, detail = _apply(data["gifts"][key], key)
+        username, new_account = None, False
+        if mail and tg is None:
+            username = accounts.username_by_email(mail)
+            if username and password and (accounts.account(username) or {}).get("note") == f"bonus {key}"[:200]:
+                username = None   # made by this very key before a crash: shop_create answers it again (same password)
+        if mail and tg is None and not username and password:
+            state, until, detail, username = _new_account_for(mail, password, key, int(days))
+            new_account = state == "applied"
+        else:
+            state, until, detail = _apply(data["gifts"][key], key)
         data = _load()
         if state == "pending":
             data["pending_email"].setdefault(mail, []).append(key)
+        if username and state == "applied":
+            data["gifts"][key].update(username=username, new_account=new_account)
         _finish(data, key, state, until, detail)
         _save(data)
-    return {"status": state, "detail": detail, "until": until, "again": False}
+    return {"status": state, "detail": detail, "until": until, "again": False,
+            "username": username if state == "applied" else None, "new_account": new_account}
+
+
+def _new_account_for(mail: str, password: str, key: str, days: int):
+    """A website customer's bonus with no Toolkit account yet: a Basic account for `days` with their email.
+    (state, until, detail, username)."""
+    try:
+        made = accounts.username_by_email(mail)   # made by this key before a crash (its note says so)
+        name = made or accounts.free_username_for_email(mail)
+        r = accounts.shop_create(name, password, mail, "basic", days, note=f"bonus {key}"[:200])
+    except accounts.AccountError as e:
+        return "skipped", None, f"no account made: {e}", None
+    try:
+        did = accounts.account_data_id(r["username"])
+        if did:
+            funnel.record(did, "imd_gift")
+    except Exception:
+        logger.exception("promo: the funnel couldn't record bonus %s", key)
+    return "applied", r.get("expires_at"), f"new account {r['username']}", r["username"]
 
 
 def _apply_pending_tg(tg_id: int) -> list[float]:

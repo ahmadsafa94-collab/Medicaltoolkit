@@ -207,6 +207,42 @@ def main() -> None:
     assert r.status_code == 200
     assert abs(accounts.account("new.acct")["expires_at"] - time.time() - 45 * DAY) < 60
     assert promos._load()["gifts"]["imd-unit-9"]["state"] == "applied"
+    # (owner, 18 Dec 2026) with the shop's password: a website customer with no account gets a Basic one for 15 days,
+    # named from the email; the same key again answers the same username (the shop sends the same login again)
+    r = gift({"key": "web-unit-1", "email": "Dr.Who+x@Example.com", "password": "Gift-pass-1"}).json()
+    assert r["status"] == "applied" and r["new_account"] is True and r["username"] == "dr.whox", r
+    a = accounts.account("dr.whox")
+    assert a["email"] == "dr.who+x@example.com" and a["tier"] == "basic" and abs(a["expires_at"] - time.time() - 15 * DAY) < 60
+    assert accounts.web_login("dr.whox", "Gift-pass-1", "1.2.3.4", "test")[0]
+    r2 = gift({"key": "web-unit-1", "email": "dr.who+x@example.com", "password": "Gift-pass-1"}).json()
+    assert r2["again"] and r2["username"] == "dr.whox" and r2["new_account"] is True
+    # a second unit for the same email: 15 days more on that account, not a new account
+    r3 = gift({"key": "web-unit-2", "email": "dr.who+x@example.com", "password": "Other-pass-9"}).json()
+    assert r3["status"] == "applied" and r3["username"] == "dr.whox" and r3["new_account"] is False
+    assert abs(accounts.account("dr.whox")["expires_at"] - time.time() - 30 * DAY) < 60
+    # a taken name gets a number; a bonus that waited (before accounts were made) is made now when the password comes
+    accounts.create_account("sam", "Pw-12345", "", None, 30, "basic")
+    assert gift({"key": "web-unit-3", "email": "sam@example.org"}).json()["status"] == "pending"
+    r4 = gift({"key": "web-unit-3", "email": "sam@example.org", "password": "Gift-pass-3"}).json()
+    assert r4["status"] == "applied" and r4["username"] == "sam2" and r4["new_account"] and not r4["again"], r4
+    assert "sam@example.org" not in promos._load()["pending_email"]
+    assert gift({"key": "web-unit-4", "email": "z@example.org", "password": "short"}).status_code == 400
+    # a crash after the account was made but before the bonus was saved: the shop's retry gets the same new account,
+    # with its password, and no second 15 days
+    promos._save, _real_save = (lambda d: None), promos._save
+    r5 = None
+    try:
+        promos.grant_imd_gift("web-unit-5", None, "crash@example.org", 15, "Crash-pass-5")
+    except KeyError:
+        pass   # the "crash": the account was made, the bonus not saved
+    finally:
+        promos._save = _real_save
+    data = promos._load(); data["gifts"]["web-unit-5"] = {"tg": None, "email": "crash@example.org", "days": 15, "state": "pending", "at": time.time()}
+    promos._save(data)
+    r5 = gift({"key": "web-unit-5", "email": "crash@example.org", "password": "Crash-pass-5"}).json()
+    assert r5["status"] == "applied" and r5["new_account"] is True and r5["username"] == "crash", r5
+    assert abs(accounts.account("crash")["expires_at"] - time.time() - 15 * DAY) < 60
+    assert accounts.web_login("crash", "Crash-pass-5", "1.2.3.4", "test")[0]
 
     # --- 5. the funnel -----------------------------------------------------------------------------------------------------
     shutil.rmtree(os.path.join(_tmp, "_admin", "funnel.db"), ignore_errors=True)

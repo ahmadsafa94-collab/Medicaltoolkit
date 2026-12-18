@@ -4619,7 +4619,8 @@ async def shop_account_credits(request: Request):
 
 
 async def shop_imd_gift(request: Request):
-    """🎁 The sales bot delivered an iMD 1 Year unit: {key, telegram_id | email, days?} -> 15 days of Basic
+    """🎁 The sales bot delivered a unit with the bonus: {key, telegram_id | email, days?, password?} -> 15 days of Basic
+    (a website customer with no account gets one, with this password: promos.grant_imd_gift)
     (promos.grant_imd_gift; the same key again changes nothing). {status: applied/pending/skipped, detail}."""
     _require_shop(request)
     body = await _json_body(request)
@@ -4631,8 +4632,11 @@ async def shop_imd_gift(request: Request):
     if not 1 <= days <= IMD_GIFT_DAYS:   # never more than the bonus's 15 days of Basic
         raise ApiError(status_code=400, detail="Odd days.")
     try:
+        password = str(body.get("password") or "")[:128]
+        if password and len(password) < 8:
+            raise ValueError("Odd password.")
         result = await asyncio.to_thread(promos.grant_imd_gift, _text(body, "key", 120), body.get("telegram_id"),
-                                         body.get("email"), days)
+                                         body.get("email"), days, password or None)
     except ValueError as e:
         raise ApiError(status_code=400, detail=str(e))
     return JSONResponse(result)
