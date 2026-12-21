@@ -185,3 +185,14 @@ details p { padding: 0 22px 18px; margin: 0; }
   .topic-more { columns: 1; }
 }
 .feat-more { font-weight: 600; white-space: nowrap; }
+
+/* guides on the home page */
+.gcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+.gcard { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 22px; color: var(--text); text-decoration: none; transition: box-shadow .15s, border-color .15s; }
+.gcard:hover, .gcard:focus-visible { border-color: var(--blue); box-shadow: 0 12px 28px rgba(42,127,216,.14); }
+.gcard-i { font-size: 28px; line-height: 1; margin-bottom: 12px; }
+.gcard h3 { font-size: 19px; margin-bottom: 6px; color: var(--ink); }
+.gcard p { margin: 0 0 14px; flex: 1; }
+.gcard-more { font-weight: 600; color: var(--blue); }
+@media (max-width: 960px) { .gcards { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 620px) { .gcards { grid-template-columns: 1fr; } }

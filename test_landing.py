@@ -61,7 +61,7 @@ def test_landing():
             assert st == 200 and "script-src 'self'" in h["Content-Security-Policy"], path
             assert f'<link rel="canonical" href="https://medicaltoolkit.app{path}">' in page_html, path
             assert "<h1>" in page_html and 'name="description"' in page_html and 'href="/webapp/"' in page_html, path
-            assert f'href="{path}"' in html, path
+            assert f'class="gcard" href="{path}"' in html, path        # a card in the home page's Guides section
             assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in sitemap and f"Allow: {path}\n".encode() in robots, path
             assert all(f'href="/{o["slug"]}"' in page_html for o in build_topics.TOPICS if o is not t), path
             for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', page_html))):
