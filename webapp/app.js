@@ -162,6 +162,7 @@ function exportDone(telegramMessage) {
 }
 
 async function api(path, opts = {}) {
+  const signedIn = Object.keys(authHeaders()).length > 0;  // this request carries a sign-in (or a guest visit)
   const headers = Object.assign(authHeaders(), opts.headers || {});
   const method = (opts.method || "GET").toUpperCase();
   let res, data;
@@ -203,10 +204,14 @@ async function api(path, opts = {}) {
       // disabled, or the guest visit ended): back to the login screen.
       // Without a session at all it just means "not logged in yet" -- no
       // error to show for that.
-      const hadSession = !!WEB_TOKEN || WEB_GUEST;
-      setWebToken("");
-      setWebGuest(false);
-      showWebLogin(hadSession ? message : "");
+      // A call sent before any sign-in (the start-up's first /api/me, while a first visit's guest start is on its
+      // way) says nothing about a session started since: only the start-up decides then.
+      if (signedIn) {
+        const hadSession = !!WEB_TOKEN || WEB_GUEST;
+        setWebToken("");
+        setWebGuest(false);
+        showWebLogin(hadSession ? message : "");
+      }
     } else if (res.status === 401 && INIT_DATA && !sessionExpiredShown) {
       sessionExpiredShown = true;
       err.message = "Your session has expired. Close the app and open it again from the bot.";
@@ -1841,6 +1846,21 @@ const ZOOM_MAX = 3;
 // One PDF engine (pdf.js worker) for the whole visit: it used to be loaded
 // and started again for every book, which was most of the wait on a phone.
 let pdfWorker = null;
+// pdf.js (320 KB) is loaded only when a book is first opened, not before the app's first screen.
+let pdfJsLoading = null;
+function loadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!pdfJsLoading) {
+    pdfJsLoading = new Promise((resolve, reject) => {
+      const el = document.createElement("script");
+      el.src = "vendor/pdf.min.js";
+      el.onload = () => (window.pdfjsLib ? resolve(window.pdfjsLib) : reject(new Error("The book reader didn't load.")));
+      el.onerror = () => { el.remove(); reject(new Error("The book reader didn't load. Check your connection and try again.")); };
+      document.head.appendChild(el);
+    }).catch((e) => { pdfJsLoading = null; throw e; });  // a failed load is tried again next time
+  }
+  return pdfJsLoading;
+}
 function getPdfWorker() {
   if (!pdfWorker && window.pdfjsLib) {
     pdfjsLib.GlobalWorkerOptions.workerSrc = "vendor/pdf.worker.min.js";
@@ -1888,6 +1908,7 @@ async function takePrefetched(bookId) {
 
 async function openPdfWithRetry(url, attempts = 3) {
   let lastErr;
+  await loadPdfJs();
   for (let i = 0; i < attempts; i++) {
     try {
       const task = pdfjsLib.getDocument({
@@ -5440,8 +5461,13 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
       navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
     }
     if (!WEB_TOKEN && !WEB_GUEST) {
-      showWebLogin();
-      return;
+      // No login wall (owner, 20 Dec 2026): a first visit starts as a guest at once, and /api/me then starts its
+      // free trial (promos.on_web_visit: once per guest and per network). Only someone who chose to log in, or
+      // whose guest start was refused (the guest caps), sees the login screen.
+      if (webLoginWanted() || !(await startWebGuest())) {
+        showWebLogin();
+        return;
+      }
     }
   }
   addBackButtons();
@@ -7010,6 +7036,29 @@ function closeLoginSheet() {
   document.getElementById("login-sheet").hidden = true;
 }
 
+// The website's "log in first" choice: set when someone leaves guest mode or logs out (they asked for the login
+// screen), cleared when they start as a guest again. Without it a first visit starts as a guest at once.
+const WEB_LOGIN_WANTED_KEY = "mtk_web_login_wanted";
+function webLoginWanted() { try { return localStorage.getItem(WEB_LOGIN_WANTED_KEY) === "1"; } catch (_) { return false; } }
+function setWebLoginWanted(on) {
+  try { on ? localStorage.setItem(WEB_LOGIN_WANTED_KEY, "1") : localStorage.removeItem(WEB_LOGIN_WANTED_KEY); } catch (_) {}
+}
+
+// A new website guest (web_guest.py's cookie): true when the server gave this browser one. Quiet on a refusal (the
+// guest caps): the caller shows the login screen instead of a pop-up.
+async function startWebGuest() {
+  try {
+    const res = await fetch("/api/web/guest", { method: "POST", headers: { "X-Web-Guest": "1" } });
+    if (!res.ok) return false;
+  } catch (_) {
+    return false;
+  }
+  setWebGuest(true);
+  setGuestChosen(true);
+  setWebLoginWanted(false);
+  return true;
+}
+
 // The website's login screen: log in, or continue as a guest (web_guest.py);
 // it can't be closed until the person has chosen one.
 function showWebLogin(note) {
@@ -7024,9 +7073,18 @@ function showWebLogin(note) {
     document.getElementById("login-pane").prepend(logo);
   }
   document.querySelector("#login-pane > p.muted").textContent =
-    "Log in with your Medical Toolkit username and password, or continue as a guest.";
+    "Start free, or log in with your Medical Toolkit username and password.";
   document.getElementById("guest-login-note").textContent =
-    "Logging in with your account's username and password unlocks everything.";
+    "Already have an account? Log in below to unlock everything.";
+  // Free first (owner, 20 Dec 2026): the free start and what it gives above the login form.
+  const pane = document.getElementById("login-pane");
+  const guestBtn = document.getElementById("login-guest");
+  guestBtn.innerHTML = "🎁 Start free · 3 days of Basic, no sign-up";
+  guestBtn.classList.remove("secondary");
+  document.getElementById("guest-free-head").innerHTML =
+    "<strong>3 days of Basic free — no sign-up.</strong> Read and highlight books, ask the library, check drug interactions. After that it stays free with:";
+  pane.insertBefore(guestBtn, document.getElementById("login-user"));
+  pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("login-user"));
   document.getElementById("login-leave-guest").hidden = true;
   renderBuyButtons();
   document.getElementById("account-pane").hidden = true;
@@ -7101,6 +7159,7 @@ document.getElementById("login-guest").addEventListener("click", async () => {
       await api("/api/web/guest", { method: "POST", headers: { "X-Web-Guest": "1" } });
       setWebGuest(true);
       setGuestChosen(true);
+      setWebLoginWanted(false);
       window.location.reload();
     } catch (e) {
       if (!e.limit) { err.hidden = false; err.textContent = e.message; }
@@ -7114,6 +7173,7 @@ document.getElementById("login-guest").addEventListener("click", async () => {
 });
 document.getElementById("login-leave-guest").addEventListener("click", async () => {
   try { await api("/api/account/logout", { method: "POST" }); } catch (_) { /* the guest visit ends here either way */ }
+  setWebLoginWanted(true);  // they asked for the login screen: no new guest start on the reload
   setWebGuest(false);
   setGuestChosen(false);
   window.location.reload();  // back to the login screen
@@ -7130,6 +7190,7 @@ document.getElementById("account-logout").addEventListener("click", async () => 
   if (IS_WEB) {
     if (!(await askConfirm("Log out of Medical Toolkit on this device?"))) return;
     try { await api("/api/account/logout", { method: "POST" }); } catch (_) { /* signed out here either way */ }
+    setWebLoginWanted(true);  // back to the login screen, not a new guest visit
     setWebToken("");
     window.location.reload();
     return;

@@ -307,8 +307,17 @@ async def cmd_start(message: Message):
     """
     user_id = message.from_user.id
     subscriptions.touch_user(user_id, message.from_user.username)
+    # A deep link's payload ("/start gift" from the shop's iMD gift message, or any other) changes nothing here:
+    # everyone gets the same welcome; it is only logged.
+    payload = (message.text or "").split(maxsplit=1)[1:]
+    if payload:
+        logger.info("start: %s opened the bot from a link (%s)", user_id, payload[0][:64])
 
-    text = (
+    import promos
+    # Someone not paying (new, on free days, or a guest) gets what they get and three things to try
+    # (promos.start_text; owner, 20 Dec 2026); paying users and the admin the usual welcome.
+    sales_text = await asyncio.to_thread(promos.start_text, user_id)
+    text = sales_text or (
         "Welcome to the Medical Toolkit bot 👋\n\n"
         "I am an AI based Bot designed to help you study for your Medical exams or manage your "
         "patients clinically.\n\n"
@@ -318,10 +327,10 @@ async def cmd_start(message: Message):
     # old one is taken away), just the button that opens the app -- the menu
     # button next to the message box opens it too.
     await remove_fixed_keyboard(message)
-    keyboard = open_app_kb(WEBAPP_URL, is_admin=subscriptions.is_admin(user_id))
+    keyboard = open_app_kb(WEBAPP_URL, is_admin=subscriptions.is_admin(user_id),
+                           **({"label": "📚 Open app"} if sales_text else {}))
     await _send_welcome(message, text, keyboard)
     # 🎁 the free trial / a waiting iMD bonus starts at the first use (promos.py); its message follows the welcome
-    import promos
     await promos.visit_and_tell(bot, user_id)
 
 
@@ -334,7 +343,6 @@ _welcome_file_id: str | None = None
 
 
 BOT_DISPLAY_NAME = "Medical Toolkit"
-_OLD_NAMES = ("Medic Toolkit",)
 
 
 async def _sync_bot_profile() -> None:
@@ -348,17 +356,17 @@ async def _sync_bot_profile() -> None:
         if (await bot.get_my_name()).name != BOT_DISPLAY_NAME:
             await bot.set_my_name(name=BOT_DISPLAY_NAME)
             logger.info("Bot name set to %r", BOT_DISPLAY_NAME)
+        # The descriptions (shown before someone presses Start, and on the bot's profile) lead with the free trial
+        # (owner, 20 Dec 2026): set once, only when they differ.
+        import promos
         desc = (await bot.get_my_description()).description or ""
         short = (await bot.get_my_short_description()).short_description or ""
-        for old in _OLD_NAMES:
-            if old in desc:
-                desc = desc.replace(old, BOT_DISPLAY_NAME)
-                await bot.set_my_description(description=desc)
-                logger.info("Bot description: renamed %r", old)
-            if old in short:
-                short = short.replace(old, BOT_DISPLAY_NAME)
-                await bot.set_my_short_description(short_description=short)
-                logger.info("Bot short description: renamed %r", old)
+        if desc != promos.BOT_DESCRIPTION:
+            await bot.set_my_description(description=promos.BOT_DESCRIPTION)
+            logger.info("Bot description updated")
+        if short != promos.BOT_SHORT_DESCRIPTION:
+            await bot.set_my_short_description(short_description=promos.BOT_SHORT_DESCRIPTION)
+            logger.info("Bot short description updated")
     except Exception:
         logger.exception("Couldn't update the bot's name/description (non-fatal)")
 

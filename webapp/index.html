@@ -20,13 +20,13 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=94" />
+  <link rel="stylesheet" href="style.css?v=95" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
+  <script src="tgload.js?v=1"></script>
   <script src="theme.js?v=64"></script>
-  <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: same bytes as cdnjs (SRI-checked). -->
-  <script src="vendor/pdf.min.js"></script>
+  <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: loaded only when a book is opened (app.js loadPdfJs). -->
 </head>
 <body>
   <!-- Icons: Lucide (https://lucide.dev), ISC licence, see webapp/vendor/LUCIDE-LICENSE. -->
@@ -675,14 +675,13 @@
         <button id="login-guest" class="btn secondary">Continue as guest</button>
         <button id="login-leave-guest" class="btn secondary" hidden><svg class="ic" aria-hidden="true"><use href="#i-log-out"/></svg> Leave guest mode</button>
         <div class="guest-limits">
-          <p><strong>Guest mode</strong> lets you try the app with limits:</p>
+          <p id="guest-free-head"><strong>Guest mode</strong> is free and includes:</p>
           <ul>
             <li id="guest-limit-q">3 AI questions a day (Ask, Drug LookUp, Explain)</li>
             <li id="guest-limit-ix">3 drug interaction checks a week</li>
-            <li>No summaries, quizzes or flashcards</li>
-            <li>No uploading your own books (the specialty library is open)</li>
-            <li>No saving: highlights, notes, bookmarks, saved topics and exports</li>
+            <li>The specialty library, open to read</li>
           </ul>
+          <p class="muted">Uploads, summaries, quizzes, flashcards and saving come with a plan.</p>
           <p class="muted" id="guest-login-note">Logging in links the account to this Telegram account and unlocks everything.</p>
         </div>
         <button class="btn secondary" data-feedback><svg class="ic" aria-hidden="true"><use href="#i-lightbulb"/></svg> Send feedback / suggestion</button>
@@ -838,6 +837,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=94"></script>
+  <script src="app.js?v=95"></script>
 </body>
 </html>

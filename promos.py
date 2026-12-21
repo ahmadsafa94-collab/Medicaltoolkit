@@ -109,6 +109,47 @@ def trial_start_text(ends_at: float, web: bool = False) -> str:
             + ("" if web else " Tap 📚 Book Shelf (the menu button) to open the app."))
 
 
+# The bot's /start for someone not paying (owner, 20 Dec 2026: "/start sells"): what they get and three things to try,
+# all real features (the reader's highlighter, Ask across the library, the interaction checker).
+START_TRY = ("Three things to try first:\n"
+             "📖 Open a book and highlight it\n"
+             "🔎 Ask the library a question\n"
+             "💊 Check two drugs for interactions\n\n"
+             "Tap “Open app” below to start.")
+BOT_SHORT_DESCRIPTION = (f"Medical books, AI answers and drug checks in one app. {TRIAL_DAYS} days of Basic free, "
+                         "no sign-up.")
+BOT_DESCRIPTION = ("Medical Toolkit: your study and clinical companion.\n\n"
+                   "📖 Read and highlight medical books\n"
+                   "🔎 Ask your library questions and get answers from the books\n"
+                   "💊 Check drug interactions and doses\n"
+                   "📝 Summaries, quizzes and flashcards\n\n"
+                   f"🎁 Try it free: {TRIAL_DAYS} days of Basic, no payment and no sign-up. Tap Start.")
+
+
+def start_text(tg_id) -> str | None:
+    """/start's text for someone not paying: a new person (their free days to come), someone on free Basic days, or a
+    guest whose trial is over. None for paying users and the admin (they keep the usual welcome)."""
+    if not _plain_tg(tg_id):
+        return None
+    tg_id = int(tg_id)
+    try:
+        if _paying_now(tg_id):
+            return None
+        info = promo_info(tg_id)
+        if info:
+            left = "1 day" if info["days_left"] == 1 else f"{info['days_left']} days"
+            head = f"🎁 Your free Medical Toolkit Basic is on: {left} left."
+        elif trial_eligible(tg_id):
+            head = f"🎁 You get {TRIAL_DAYS} days of Medical Toolkit Basic free: no payment, no sign-up."
+        else:
+            head = (f"Guest mode is free: a few AI questions a day and the specialty library. A plan from "
+                    f"@{SALES_BOT_USERNAME} unlocks everything.")
+    except Exception:
+        logger.exception("promo: start text for %s failed", tg_id)
+        return None
+    return f"Welcome to Medical Toolkit 👋\n\n{head}\n\n{START_TRY}"
+
+
 def trial_reminder_text(ends_at: float) -> str:
     return (f"⏳ Your free Medical Toolkit Basic ends in about a day ({_date(ends_at)}). Make the most of it -- or keep "
             f"it going with a plan from @{SALES_BOT_USERNAME}.")

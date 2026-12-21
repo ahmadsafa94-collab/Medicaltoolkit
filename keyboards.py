@@ -26,7 +26,7 @@ def data_offer_kb(username: str) -> InlineKeyboardMarkup:
     ])
 
 
-def open_app_kb(webapp_url: str, is_admin: bool = False) -> InlineKeyboardMarkup | None:
+def open_app_kb(webapp_url: str, is_admin: bool = False, label: str = "📚 Open Medical Toolkit") -> InlineKeyboardMarkup | None:
     """
     The bot's only menu: one button that opens the mini app (where every
     feature lives), plus the admin panel for admins. Replaces the old fixed
@@ -34,7 +34,7 @@ def open_app_kb(webapp_url: str, is_admin: bool = False) -> InlineKeyboardMarkup
     """
     rows = []
     if webapp_url:
-        rows.append([InlineKeyboardButton(text="📚 Open Medical Toolkit", web_app=WebAppInfo(url=webapp_url))])
+        rows.append([InlineKeyboardButton(text=label, web_app=WebAppInfo(url=webapp_url))])
     if is_admin:
         rows.append([InlineKeyboardButton(text="⚙️ Admin panel", callback_data="open_admin_panel")])
     return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
