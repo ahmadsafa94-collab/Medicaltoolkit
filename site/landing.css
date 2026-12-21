@@ -165,3 +165,23 @@ details p { padding: 0 22px 18px; margin: 0; }
 .legal h2 { font-size: 22px; margin-top: 1.6em; }
 .legal ul { padding-left: 22px; }
 .legal li { margin-bottom: 8px; }
+
+/* Topic pages (owner, 21 Dec 2026) */
+.topic .crumb { font-size: 14px; color: var(--muted, #5b6b7b); margin: 0 0 18px; }
+.topic .crumb a { color: inherit; }
+.topic-head { display: grid; grid-template-columns: 1fr 220px; gap: 40px; align-items: center; margin-bottom: 12px; }
+.topic-head .lead { font-size: 19px; }
+.topic-head .phone { max-width: 220px; }
+.topic h3 { font-size: 18px; margin: 1.2em 0 .3em; }
+.topic ol { padding-left: 22px; }
+.topic ol li { margin-bottom: 8px; }
+.topic details { margin-top: 12px; }
+.topic-end { margin: 40px 0 8px; padding: 28px; border-radius: 18px; background: #0f3a64; color: #fff; }
+.topic-end h2 { margin-top: 0; color: #fff; }
+.topic-more { columns: 2; }
+@media (max-width: 760px) {
+  .topic-head { grid-template-columns: 1fr; gap: 20px; }
+  .topic-head .phone { justify-self: center; max-width: 200px; }
+  .topic-more { columns: 1; }
+}
+.feat-more { font-weight: 600; white-space: nowrap; }

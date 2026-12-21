@@ -49,6 +49,27 @@ def test_landing():
             assert st == 200 and f"<h1>{title}</h1>".encode() in body and "script-src 'self'" in h["Content-Security-Policy"], path
             assert f'href="{path}"' in html, path
             assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in _get(base + "/sitemap.xml")[2], path
+        # Topic pages (21 Dec 2026): served with the CSP, own title/description/canonical, in the sitemap and robots,
+        # linked from the landing page, each linking the others; their assets are served
+        import build_topics
+        robots = _get(base + "/robots.txt")[2]
+        sitemap = _get(base + "/sitemap.xml")[2]
+        for t in build_topics.TOPICS:
+            path = "/" + t["slug"]
+            st, h, body = _get(base + path)
+            page_html = body.decode()
+            assert st == 200 and "script-src 'self'" in h["Content-Security-Policy"], path
+            assert f'<link rel="canonical" href="https://medicaltoolkit.app{path}">' in page_html, path
+            assert "<h1>" in page_html and 'name="description"' in page_html and 'href="/webapp/"' in page_html, path
+            assert f'href="{path}"' in html, path
+            assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in sitemap and f"Allow: {path}\n".encode() in robots, path
+            assert all(f'href="/{o["slug"]}"' in page_html for o in build_topics.TOPICS if o is not t), path
+            for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', page_html))):
+                assert _get(base + asset)[0] == 200, (path, asset)
+        # the committed pages are what build_topics.py makes
+        before = {t["slug"]: open(os.path.join(build_topics.OUT, t["slug"] + ".html"), encoding="utf-8").read() for t in build_topics.TOPICS}
+        build_topics.build()
+        assert all(open(os.path.join(build_topics.OUT, k + ".html"), encoding="utf-8").read() == v for k, v in before.items())
         # Get the app: Android, iPhone/iPad and Telegram guides
         assert 'id="install"' in html and "Add to Home screen" in html and "Add to Home Screen" in html and "@Medicaltoolkit_bot" in html
 
@@ -67,6 +88,16 @@ def test_landing():
                     if shots:
                         os.makedirs(shots, exist_ok=True)
                         page.screenshot(path=f"{shots}/landing-{name}.png", full_page=True)
+                for slug in ("drug-interaction-checker", "clinical-calculators"):
+                    for w, name in ((1280, "desktop"), (390, "phone")):
+                        page.set_viewport_size({"width": w, "height": 860})
+                        page.goto(base + "/" + slug)
+                        page.wait_for_load_state("networkidle")
+                        assert page.evaluate("document.documentElement.scrollWidth") <= w, (slug, name)
+                        if shots:
+                            page.screenshot(path=f"{shots}/{slug}-{name}.png", full_page=True)
+                page.goto(base + "/")
+                page.wait_for_load_state("networkidle")
                 assert not errors and not outside, (errors, outside)
                 assert page.url == base + "/"
                 page.set_viewport_size({"width": 1280, "height": 860})

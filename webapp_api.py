@@ -4722,8 +4722,15 @@ def _legal_page(name):
     return page
 
 
+# Topic pages, one per search people make (owner, 21 Dec 2026); built by site/build_topics.py.
+_TOPIC_SLUGS = ("drug-interaction-checker", "clinical-calculators", "renal-dose-adjustment",
+                "ask-medical-textbooks-ai", "medical-flashcards-anki", "medical-case-practice")
+_SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS)
+
+
 async def _robots(request):
-    return Response(f"User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
+    topics = "".join(f"Allow: /{s}\n" for s in _TOPIC_SLUGS)
+    return Response(f"User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\n{topics}Allow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
                     f"Sitemap: {_SITE_ORIGIN}/sitemap.xml\n", media_type="text/plain")
 
 
@@ -4731,6 +4738,8 @@ async def _sitemap(request):
     return Response('<?xml version="1.0" encoding="UTF-8"?>\n'
                     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                     f'<url><loc>{_SITE_ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
+                    + "".join(f'<url><loc>{_SITE_ORIGIN}/{s}</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>'
+                              for s in _TOPIC_SLUGS) +
                     f'<url><loc>{_SITE_ORIGIN}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     f'<url><loc>{_SITE_ORIGIN}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     '</urlset>\n', media_type="application/xml")
@@ -4868,6 +4877,7 @@ routes = [
     Route("/", _landing, methods=["GET", "HEAD"]),
     Route("/privacy", _legal_page("privacy.html"), methods=["GET", "HEAD"]),
     Route("/terms", _legal_page("terms.html"), methods=["GET", "HEAD"]),
+    *[Route("/" + s, _legal_page(f"topics/{s}.html"), methods=["GET", "HEAD"]) for s in _TOPIC_SLUGS],
     Route("/robots.txt", _robots, methods=["GET"]),
     Route("/sitemap.xml", _sitemap, methods=["GET"]),
     Mount("/site", app=StaticFiles(directory=_SITE_DIR), name="site"),
@@ -5043,7 +5053,7 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
             # every book opened. A new version must get a new file name.
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             response.headers["Content-Security-Policy"] = _WEBAPP_CSP
-        elif path in ("/", "/privacy", "/terms") or path.startswith("/site/"):
+        elif path in _SITE_PAGES or path.startswith("/site/"):
             # the landing page: its own scripts only, the same CSP as the app; pictures and styles cached a day
             if path.startswith("/site/"):
                 response.headers["Cache-Control"] = "public, max-age=86400"
