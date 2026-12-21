@@ -45,14 +45,21 @@ img { max-width: 100%; height: auto; display: block; }
 /* header */
 .top { position: sticky; top: 0; z-index: 5; background: rgba(251,250,247,.92); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
 .top-in { display: flex; align-items: center; gap: 20px; min-height: 64px; }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font: 700 18px/1 'Poppins', sans-serif; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font: 700 18px/1 'Poppins', sans-serif; white-space: nowrap; flex: none; }
 .brand img { border-radius: 10px; }
-.nav { display: flex; gap: 22px; margin-left: 12px; }
-.nav a { color: var(--text); text-decoration: none; font-weight: 400; }
-.nav a:hover { color: var(--blue); }
-.top-cta { margin-left: auto; display: flex; gap: 6px; }
-.top-cta .btn { min-height: 40px; padding: 8px 16px; font-size: 15px; }
-@media (max-width: 860px) { .nav { display: none; } }
+.nav { display: flex; gap: 4px; margin-left: 8px; }
+.nav a { color: var(--text); text-decoration: none; font-weight: 400; white-space: nowrap; padding: 8px 10px; border-radius: 999px; }
+.nav a:hover { color: var(--blue); background: var(--sky); }
+.top-cta { margin-left: auto; display: flex; gap: 6px; flex: none; }
+.top-cta .btn { min-height: 40px; padding: 8px 16px; font-size: 15px; white-space: nowrap; }
+/* narrower screens and phones: the section tabs get their own row under the logo and buttons, swipeable sideways */
+@media (max-width: 1080px) {
+  .top-in { flex-wrap: wrap; gap: 0 12px; min-height: 0; padding-top: 10px; }
+  .nav { order: 3; flex-basis: 100%; margin: 6px 0 0; padding: 0 0 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .nav::-webkit-scrollbar { display: none; }
+  .nav a { flex: none; font-size: 15px; padding: 7px 14px; background: var(--card); border: 1px solid var(--line); }
+  html { scroll-padding-top: 120px; }
+}
 @media (max-width: 420px) { .brand span { display: none; } }
 
 /* hero */
@@ -196,3 +203,4 @@ details p { padding: 0 22px 18px; margin: 0; }
 .gcard-more { font-weight: 600; color: var(--blue); }
 @media (max-width: 960px) { .gcards { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 620px) { .gcards { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .nav { gap: 6px; } .nav a { font-size: 14px; padding: 6px 11px; } }
