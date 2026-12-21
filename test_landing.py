@@ -61,7 +61,7 @@ def test_landing():
             assert st == 200 and "script-src 'self'" in h["Content-Security-Policy"], path
             assert f'<link rel="canonical" href="https://medicaltoolkit.app{path}">' in page_html, path
             assert "<h1>" in page_html and 'name="description"' in page_html and 'href="/webapp/"' in page_html, path
-            assert f'class="gcard" href="{path}"' in html, path        # a card in the home page's Guides section
+            assert f'class="gcard" href="{path}"' in _get(base + "/guides")[2].decode(), path   # a card on the Guides tab
             assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in sitemap and f"Allow: {path}\n".encode() in robots, path
             assert all(f'href="/{o["slug"]}"' in page_html for o in build_topics.TOPICS if o is not t), path
             for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', page_html))):
@@ -71,7 +71,22 @@ def test_landing():
         build_topics.build()
         assert all(open(os.path.join(build_topics.OUT, k + ".html"), encoding="utf-8").read() == v for k, v in before.items())
         # Get the app: Android, iPhone/iPad and Telegram guides
-        assert 'id="install"' in html and "Add to Home screen" in html and "Add to Home Screen" in html and "@Medicaltoolkit_bot" in html
+        install = _get(base + "/get-the-app")[2].decode()
+        assert 'id="install"' in install and "Add to Home screen" in install and "Add to Home Screen" in install and "@Medicaltoolkit_bot" in install
+        # The tabs (21 Dec 2026: details moved off the home page): each is its own page, in the menu of every page,
+        # in the sitemap; old links to the home page's sections are sent on to them
+        tabs = {"/features": "Everything in the app", "/get-the-app": "Get the app on your phone", "/plans": "Plans",
+                "/guides": "Guides", "/questions": "Questions"}
+        for path, h1 in tabs.items():
+            st, h, body = _get(base + path)
+            assert st == 200 and f"<h1>{h1}</h1>".encode() in body and "script-src 'self'" in h["Content-Security-Policy"], path
+            assert f'<link rel="canonical" href="https://medicaltoolkit.app{path}">'.encode() in body, path
+            assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in sitemap, path
+            for other in ["/", "/privacy", "/terms", "/drug-interaction-checker"] + list(tabs):
+                assert f'href="{path}"'.encode() in _get(base + other)[2], (other, path)
+            for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', body.decode()))):
+                assert _get(base + asset)[0] == 200, (path, asset)
+        assert len(html) < 16000, len(html)                                    # the home page stays short
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=tws._chromium())
@@ -96,8 +111,25 @@ def test_landing():
                         assert page.evaluate("document.documentElement.scrollWidth") <= w, (slug, name)
                         if shots:
                             page.screenshot(path=f"{shots}/{slug}-{name}.png", full_page=True)
+                # phone: the Menu button opens the tabs as a list, a tab opens its page; old section links move on
+                page.set_viewport_size({"width": 390, "height": 860})
+                page.goto(base + "/")
+                assert not page.is_visible(".nav a[href='/plans']")
+                page.click(".menu-btn")
+                page.click(".nav a[href='/plans']")
+                page.wait_for_url(base + "/plans")
+                page.goto(base + "/#faq")
+                page.wait_for_url(base + "/questions")
+                for path in ("/features", "/get-the-app", "/plans", "/guides", "/questions"):
+                    page.goto(base + path)
+                    page.wait_for_load_state("networkidle")
+                    assert page.evaluate("document.documentElement.scrollWidth") <= 390, path
+                    if shots:
+                        page.screenshot(path=f"{shots}/tab{path.replace('/', '-')}-phone.png", full_page=True)
+                page.set_viewport_size({"width": 1280, "height": 860})
                 page.goto(base + "/")
                 page.wait_for_load_state("networkidle")
+                assert page.is_visible(".nav a[href='/plans']") and not page.is_visible(".menu-btn")
                 assert not errors and not outside, (errors, outside)
                 assert page.url == base + "/"
                 page.set_viewport_size({"width": 1280, "height": 860})

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script src="/site/landing.js?v=1"></script>
+<script src="/site/landing.js?v=3"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Medical Toolkit · AI study and clinical assistant for doctors and medical students</title>
 <meta name="description" content="Read and highlight your medical books, ask them questions and get answers cited to the page, make summaries, quizzes and flashcards, practise patient cases, check drug interactions and use 53 clinical calculators. 3 days free, no sign-up.">
@@ -19,7 +19,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="/site/landing.css?v=5">
+<link rel="stylesheet" href="/site/landing.css?v=7">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Medical Toolkit","url":"https://medicaltoolkit.app/",
  "applicationCategory":"MedicalApplication","operatingSystem":"Web, Telegram",
@@ -34,13 +34,14 @@
 <header class="top">
   <div class="wrap top-in">
     <a class="brand" href="/" aria-label="Medical Toolkit, home"><img src="/site/img/mark.png" alt="" width="36" height="36"><span>Medical Toolkit</span></a>
-    <nav class="nav" aria-label="Sections">
-      <a href="#how">How it works</a><a href="#features">Features</a><a href="#install">Get the app</a><a href="#plans">Plans</a><a href="#guides">Guides</a><a href="#faq">Questions</a>
+    <nav class="nav" id="site-nav" aria-label="Pages">
+      <a href="/features">Features</a><a href="/get-the-app">Get the app</a><a href="/plans">Plans</a><a href="/guides">Guides</a><a href="/questions">Questions</a>
     </nav>
     <div class="top-cta">
       <a class="btn btn-ghost" href="/webapp/?login=1">Log in</a>
       <a class="btn btn-main" href="/webapp/">Try the app</a>
     </div>
+    <button class="menu-btn" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Menu"><span aria-hidden="true">☰</span></button>
   </div>
 </header>
 
@@ -94,51 +95,21 @@
 
 <section id="features" class="sec sec-alt">
   <div class="wrap">
-    <h2>Everything in the app</h2>
-    <p class="sec-lede">Ten tools, one place. Here is what each one does and how you use it.</p>
-    <div class="feats">
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Book shelf</p><h3>Your library, always at hand</h3>
-        <p>Upload your own PDFs or add a ready-made specialty library. Your books stay on your shelf and open where you
-        left off, on any device you log in from.</p></div>
-        <figure class="phone"><img src="/site/img/toolkit-shelf.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: the book shelf"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Read and highlight</p><h3>Open a book and mark what matters</h3>
-        <p>Read page by page, zoom, and jump to a chapter or a page. Highlight lines in four colours, add notes and
-        bookmarks, and search the book. Your highlights are kept with the book.</p></div>
-        <figure class="phone"><img src="/site/img/toolkit-reader.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a book open in the reader with highlights"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Ask AI</p><h3>Answers from your books, with the page</h3>
-        <p>Pick the books to search and ask your question in plain words. The answer is written only from those books,
-        and every statement is cited with the book and page. Tap a citation to read the passage it came from, so you can
-        always check it yourself. <a class="feat-more" href="/ask-medical-textbooks-ai">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-ask.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: Ask AI with cited answers"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Summaries</p><h3>A chapter in one minute</h3>
-        <p>Summarize a chapter, a range of pages or a whole book into the key points, management steps and pitfalls,
-        ready to revise the night before an exam or before a shift.</p></div>
-        <figure class="phone"><img src="/site/img/toolkit-summaries.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a chapter summary"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Quizzes</p><h3>Test yourself on what you read</h3>
-        <p>Make multiple-choice questions from the chapters you choose, at the difficulty you want. Every answer comes with
-        an explanation, and your results are kept so you can see what to go back to.</p></div>
-        <figure class="phone"><img src="/site/img/toolkit-quizzes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a quiz from a chapter"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Flashcards</p><h3>Remember it with spaced repetition</h3>
-        <p>Turn chapters or pages into flashcards and rate each one Again, Hard, Good or Easy. The app brings each card back
-        when you are due to review it. You can export your cards to Anki. <a class="feat-more" href="/medical-flashcards-anki">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-flashcards.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: flashcards"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Patient case practice</p><h3>Practise on virtual patients</h3>
-        <p>Take the history, examine, order tests, then give your diagnosis and plan. You get scored feedback, what you
-        missed and the learning points, all based on the chapter you chose. <a class="feat-more" href="/medical-case-practice">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-cases.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a virtual patient case"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Drug interactions</p><h3>Check up to 15 drugs at once</h3>
-        <p>Every pair is checked against FDA prescribing-label text and graded by severity, from contraindicated to minor,
-        with the warning, what to do about it and the source. You can also ask questions about a single drug's label. <a class="feat-more" href="/drug-interaction-checker">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-drugs.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a drug interaction check"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Patient drug lists</p><h3>Safer prescribing for each patient</h3>
-        <p>Keep a medication list for each patient. It is checked for interactions, kidney dosing from creatinine
-        clearance and risks for older adults, and an AI review reads each dose against the label. <a class="feat-more" href="/renal-dose-adjustment">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-patients.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: a patient's drug list"></figure></article>
-      <article class="feat"><div class="feat-txt"><p class="feat-k">Clinical calculators</p><h3>53 calculators with interpretation</h3>
-        <p>From eGFR and CHA₂DS₂-VASc to CURB-65, MELD and the Parkland formula: enter the values and get the result,
-        what it means and the reference it comes from. <a class="feat-more" href="/clinical-calculators">Learn more</a></p></div>
-        <figure class="phone"><img src="/site/img/toolkit-calculators.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Medical Toolkit: clinical calculators"></figure></article>
+    <h2>What's inside</h2>
+    <p class="sec-lede">Ten tools in one app. Tap one to see how it works.</p>
+    <div class="gcards gcards-s">
+      <a class="gcard" href="/features#shelf"><span class="gcard-i" aria-hidden="true">📚</span><h3>Book shelf</h3><p>Your library, always at hand</p></a>
+      <a class="gcard" href="/features#reader"><span class="gcard-i" aria-hidden="true">📖</span><h3>Read and highlight</h3><p>Open a book and mark what matters</p></a>
+      <a class="gcard" href="/features#ask"><span class="gcard-i" aria-hidden="true">💬</span><h3>Ask AI</h3><p>Answers from your books, with the page</p></a>
+      <a class="gcard" href="/features#summaries"><span class="gcard-i" aria-hidden="true">📝</span><h3>Summaries</h3><p>A chapter in one minute</p></a>
+      <a class="gcard" href="/features#quizzes"><span class="gcard-i" aria-hidden="true">❓</span><h3>Quizzes</h3><p>Test yourself on what you read</p></a>
+      <a class="gcard" href="/features#flashcards"><span class="gcard-i" aria-hidden="true">🗂️</span><h3>Flashcards</h3><p>Remember it with spaced repetition</p></a>
+      <a class="gcard" href="/features#cases"><span class="gcard-i" aria-hidden="true">🧑‍⚕️</span><h3>Patient case practice</h3><p>Practise on virtual patients</p></a>
+      <a class="gcard" href="/features#drugs"><span class="gcard-i" aria-hidden="true">💊</span><h3>Drug interactions</h3><p>Check up to 15 drugs at once</p></a>
+      <a class="gcard" href="/features#patients"><span class="gcard-i" aria-hidden="true">🩺</span><h3>Patient drug lists</h3><p>Safer prescribing for each patient</p></a>
+      <a class="gcard" href="/features#calculators"><span class="gcard-i" aria-hidden="true">🧮</span><h3>Clinical calculators</h3><p>53 calculators with interpretation</p></a>
     </div>
+    <p class="center"><a class="btn btn-line btn-lg" href="/features">See all the features</a></p>
   </div>
 </section>
 
@@ -162,120 +133,11 @@
   </div>
 </section>
 
-<section id="install" class="sec">
-  <div class="wrap">
-    <h2>Get the app on your phone</h2>
-    <p class="sec-lede">There is nothing to download from an app store. Add Medical Toolkit to your home screen and it opens
-      full screen with its own icon, like any other app. Or use it inside Telegram. It is the same account and the same
-      books everywhere.</p>
-    <div class="guides">
-      <article class="guide">
-        <p class="g-k">Android</p><h3>Install from Chrome</h3>
-        <ol>
-          <li>Open <b>medicaltoolkit.app</b> in <b>Chrome</b> and tap <b>Try the app</b>.</li>
-          <li>Tap the <b>⋮</b> menu at the top right.</li>
-          <li>Tap <b>Add to Home screen</b> (on some phones it says <b>Install app</b>).</li>
-          <li>Tap <b>Install</b> (or <b>Add</b>). The Medical Toolkit icon appears on your home screen.</li>
-        </ol>
-        <p class="g-note">Using Samsung Internet? Tap the <b>☰</b> menu, then <b>Add page to</b> → <b>Home screen</b>.</p>
-      </article>
-      <article class="guide">
-        <p class="g-k">iPhone and iPad</p><h3>Add from Safari</h3>
-        <ol>
-          <li>Open <b>medicaltoolkit.app</b> in <b>Safari</b> and tap <b>Try the app</b>.</li>
-          <li>Tap the <b>Share</b> button (the square with an arrow pointing up), at the bottom on an iPhone or the top on an iPad.</li>
-          <li>Scroll down and tap <b>Add to Home Screen</b>.</li>
-          <li>Tap <b>Add</b> at the top right. The Medical Toolkit icon appears on your home screen.</li>
-        </ol>
-        <p class="g-note">On iOS 16.4 or later this also works from Chrome: tap <b>Share</b> in the address bar, then <b>Add to Home Screen</b>.</p>
-      </article>
-      <article class="guide">
-        <p class="g-k">Telegram</p><h3>Use it inside Telegram</h3>
-        <ol>
-          <li>Open <a href="https://t.me/Medicaltoolkit_bot" rel="noopener"><b>@Medicaltoolkit_bot</b></a> in Telegram (or search for it).</li>
-          <li>Tap <b>Start</b>. The bot welcomes you and your free days start.</li>
-          <li>Tap <b>📚 Open app</b> under the message, or the <b>📚 Book Shelf</b> button next to the message box.</li>
-          <li>The app opens inside Telegram. No username or password needed: your Telegram account is your account.</li>
-        </ol>
-        <p class="g-note">Have a website account too? In the Telegram app, tap the account button at the top right and log
-          in with it once, to use the same books and plan in both.</p>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section id="plans" class="sec sec-alt">
-  <div class="wrap">
-    <h2>Plans</h2>
-    <p class="sec-lede">Start with 3 days of Basic free: no payment and no sign-up. After that you can keep using the app
-      for free as a guest, or pick a plan.</p>
-    <div class="plans">
-      <div class="plan"><h3>Basic</h3><p class="p-for">For light use</p>
-        <p class="price"><b>$5</b> / month <span>or $12 for 3 months</span></p>
-        <ul><li>150 AI credits a month</li><li>Up to 5 books on your shelf</li><li>Ask one book at a time</li><li>1 patient case a day</li></ul></div>
-      <div class="plan plan-hi"><p class="tag">Most popular</p><h3>Pro</h3><p class="p-for">For moderate use</p>
-        <p class="price"><b>$10</b> / month <span>or $25 for 3 months</span></p>
-        <ul><li>350 AI credits a month</li><li>Up to 30 books on your shelf</li><li>Ask several books at once</li><li>PDF and Anki exports</li><li>3 patient cases a day</li></ul></div>
-      <div class="plan"><h3>Max</h3><p class="p-for">For heavy use</p>
-        <p class="price"><b>$19</b> / month <span>or $49 for 3 months</span></p>
-        <ul><li>700 AI credits a month</li><li>Unlimited books on your shelf</li><li>Ask several books at once</li><li>PDF and Anki exports</li><li>5 patient cases a day</li></ul></div>
-    </div>
-    <div class="free">
-      <h3>Free as a guest, after the trial</h3>
-      <p>3 AI questions a day (Ask, Drug LookUp, Explain), 3 drug interaction checks a week, and the specialty library to
-        read. Uploading your own books, summaries, quizzes, flashcards and saving your work come with a plan.</p>
-    </div>
-    <p class="center"><a class="btn btn-main btn-lg" href="/webapp/">Try the app · 3 days free</a></p>
-  </div>
-</section>
-
-<section id="guides" class="sec">
-  <div class="wrap">
-    <h2>Guides</h2>
-    <p class="sec-lede">A closer look at what each part of the app does, how it works and where its answers come from.</p>
-    <div class="gcards">
-      <a class="gcard" href="/drug-interaction-checker"><span class="gcard-i" aria-hidden="true">💊</span><h3>Drug interaction checker</h3><p>Up to 15 drugs, every pair graded by severity from FDA label text.</p><span class="gcard-more">Read the guide →</span></a>
-      <a class="gcard" href="/clinical-calculators"><span class="gcard-i" aria-hidden="true">🧮</span><h3>53 clinical calculators</h3><p>eGFR, CHA₂DS₂-VASc, CURB-65, MELD, GCS and more, with what the result means.</p><span class="gcard-more">Read the guide →</span></a>
-      <a class="gcard" href="/renal-dose-adjustment"><span class="gcard-i" aria-hidden="true">🩺</span><h3>Renal dosing and Beers checks</h3><p>A drug list per patient, checked for kidney dosing, interactions and risks in older adults.</p><span class="gcard-more">Read the guide →</span></a>
-      <a class="gcard" href="/ask-medical-textbooks-ai"><span class="gcard-i" aria-hidden="true">📚</span><h3>Ask your medical textbooks</h3><p>Answers written only from your books, with the book and page for each statement.</p><span class="gcard-more">Read the guide →</span></a>
-      <a class="gcard" href="/medical-flashcards-anki"><span class="gcard-i" aria-hidden="true">🗂️</span><h3>Flashcards and Anki export</h3><p>Flashcards, summaries and quizzes from your chapters, with spaced repetition.</p><span class="gcard-more">Read the guide →</span></a>
-      <a class="gcard" href="/medical-case-practice"><span class="gcard-i" aria-hidden="true">🧑‍⚕️</span><h3>Virtual patient cases</h3><p>Take the history, examine, order tests and decide, then get scored feedback.</p><span class="gcard-more">Read the guide →</span></a>
-    </div>
-  </div>
-</section>
-
-<section id="faq" class="sec">
-  <div class="wrap narrow">
-    <h2>Questions</h2>
-    <details><summary>What do I get in the 3 free days?</summary>
-      <p>Everything in the Basic plan for 3 days, with 50 AI credits: put books on your shelf, read and highlight, ask
-        questions, make summaries, quizzes and flashcards, practise a case, and check drugs. You don't pay anything and
-        you don't need to sign up: tap Try the app and it starts.</p></details>
-    <details><summary>What happens when the free days end?</summary>
-      <p>Nothing is charged. The app stays free as a guest, with 3 AI questions a day, 3 interaction checks a week and the
-        specialty library to read. To keep everything, choose a plan.</p></details>
-    <details><summary>Where do the answers come from?</summary>
-      <p>Ask AI writes its answer only from the books you select, and cites the book and page for every statement. Tap a
-        citation to read the passage. If your books don't cover the question, it tells you instead of guessing.</p></details>
-    <details><summary>Can I use my own books?</summary>
-      <p>Yes. Upload your own medical PDFs to your shelf (the number of books depends on your plan), or add one of the
-        ready-made specialty libraries. Only medical books can be uploaded.</p></details>
-    <details><summary>What are AI credits?</summary>
-      <p>The AI features (questions, summaries, quizzes, flashcards and patient cases) use credits from your plan's
-        monthly amount. Reading your books, highlighting and taking notes don't use them. If you run out, you can add a
-        credit pack (100 for $2, 300 for $5 or 700 for $10) or move to a bigger plan.</p></details>
-    <details><summary>Do I need Telegram?</summary>
-      <p>No. Medical Toolkit works in any browser at medicaltoolkit.app, on a phone or a computer. If you use Telegram, it
-        also works inside Telegram as @Medicaltoolkit_bot.</p></details>
-    <details><summary>How do I buy a plan?</summary>
-      <p>Plans are sold by Medic Accounts, on medicaccounts.app or in Telegram at @MedicAccounts_bot. The app shows a Buy
-        a plan button that takes you there. Your plan is set up on your Medical Toolkit account as soon as the payment is
-        approved.</p></details>
-    <details><summary>Can I use it on more than one device?</summary>
-      <p>Yes, one at a time: logging in on a new device signs out the previous one. Your books, highlights and progress
-        follow you.</p></details>
-    <details><summary>I already have an account. How do I log in?</summary>
-      <p>Tap <a href="/webapp/?login=1">Log in</a> and enter your Medical Toolkit username and password.</p></details>
+<section class="sec">
+  <div class="wrap price-strip">
+    <div><h2>3 days free, then from $5 a month</h2>
+      <p>No payment and no sign-up to start. After the trial you can stay free as a guest, or pick Basic, Pro or Max.</p></div>
+    <a class="btn btn-main btn-lg" href="/plans">See the plans</a>
   </div>
 </section>
 

@@ -3,5 +3,22 @@
 (function () {
   if (/tgWebApp(Data|Platform|Version)=/.test(location.hash + "&" + location.search)) {
     location.replace("/webapp/" + location.search + location.hash);
+    return;
   }
+  // Older links to the home page's sections go to the pages they moved to.
+  var moved = {"#features": "/features", "#install": "/get-the-app", "#plans": "/plans", "#guides": "/guides", "#faq": "/questions"};
+  if (location.pathname === "/" && moved[location.hash]) location.replace(moved[location.hash]);
 })();
+
+// Phones and narrow windows: the section links sit behind a Menu button and open as a list (owner, 21 Dec 2026).
+document.addEventListener("DOMContentLoaded", function () {
+  var top = document.querySelector(".top"), btn = document.querySelector(".menu-btn");
+  if (!top || !btn) return;
+  function set(open) {
+    top.classList.toggle("open", open);
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  btn.addEventListener("click", function () { set(!top.classList.contains("open")); });
+  document.querySelectorAll(".nav a").forEach(function (a) { a.addEventListener("click", function () { set(false); }); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") set(false); });
+});

@@ -52,13 +52,18 @@ img { max-width: 100%; height: auto; display: block; }
 .nav a:hover { color: var(--blue); background: var(--sky); }
 .top-cta { margin-left: auto; display: flex; gap: 6px; flex: none; }
 .top-cta .btn { min-height: 40px; padding: 8px 16px; font-size: 15px; white-space: nowrap; }
-/* narrower screens and phones: the section tabs get their own row under the logo and buttons, swipeable sideways */
+.menu-btn { display: none; }
+/* phones and narrow windows: a Menu button opens the section links as a list under the header */
 @media (max-width: 1080px) {
-  .top-in { flex-wrap: wrap; gap: 0 12px; min-height: 0; padding-top: 10px; }
-  .nav { order: 3; flex-basis: 100%; margin: 6px 0 0; padding: 0 0 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-  .nav::-webkit-scrollbar { display: none; }
-  .nav a { flex: none; font-size: 15px; padding: 7px 14px; background: var(--card); border: 1px solid var(--line); }
-  html { scroll-padding-top: 120px; }
+  .top-in { flex-wrap: wrap; }
+  .top-cta { margin-left: auto; }
+  .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; margin-left: 2px;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 20px; cursor: pointer; }
+  .top.open .menu-btn { background: var(--sky); border-color: var(--blue); }
+  .nav { display: none; order: 3; flex-basis: 100%; flex-direction: column; gap: 0; margin: 0 0 10px; }
+  .top.open .nav { display: flex; }
+  .nav a { padding: 13px 6px; border-radius: 0; border-top: 1px solid var(--line); font-size: 17px; }
+  .nav a:hover { background: none; }
 }
 @media (max-width: 420px) { .brand span { display: none; } }
 
@@ -203,4 +208,18 @@ details p { padding: 0 22px 18px; margin: 0; }
 .gcard-more { font-weight: 600; color: var(--blue); }
 @media (max-width: 960px) { .gcards { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 620px) { .gcards { grid-template-columns: 1fr; } }
-@media (max-width: 520px) { .nav { gap: 6px; } .nav a { font-size: 14px; padding: 6px 11px; } }
+
+/* home page overview and price strip; sub-pages (owner, 21 Dec 2026: details moved off the home page into tabs) */
+.gcards-s { grid-template-columns: repeat(5, 1fr); gap: 14px; }
+.gcards-s .gcard { padding: 18px; }
+.gcards-s .gcard h3 { font-size: 16px; }
+.gcards-s .gcard p { margin: 0; font-size: 15px; }
+@media (max-width: 1080px) { .gcards-s { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 720px) { .gcards-s { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 420px) { .gcards-s .gcard p { display: none; } }
+.price-strip { display: flex; align-items: center; justify-content: space-between; gap: 24px; background: var(--sky); border-radius: var(--r); padding: 28px 32px; }
+.price-strip h2 { margin-bottom: 6px; }
+.price-strip p { margin: 0; }
+@media (max-width: 720px) { .price-strip { flex-direction: column; align-items: flex-start; } }
+.subpage .sec h1 { font-size: clamp(30px, 4.4vw, 44px); }
+.nav a[aria-current="page"] { color: var(--blue); font-weight: 600; }

@@ -4725,11 +4725,13 @@ def _legal_page(name):
 # Topic pages, one per search people make (owner, 21 Dec 2026); built by site/build_topics.py.
 _TOPIC_SLUGS = ("drug-interaction-checker", "clinical-calculators", "renal-dose-adjustment",
                 "ask-medical-textbooks-ai", "medical-flashcards-anki", "medical-case-practice")
-_SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS)
+# The home page's tabs, each its own page (owner, 21 Dec 2026: keep the home page short), in site/pages/.
+_TAB_SLUGS = ("features", "get-the-app", "plans", "guides", "questions")
+_SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
 
 
 async def _robots(request):
-    topics = "".join(f"Allow: /{s}\n" for s in _TOPIC_SLUGS)
+    topics = "".join(f"Allow: /{s}\n" for s in _TAB_SLUGS + _TOPIC_SLUGS)
     return Response(f"User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\n{topics}Allow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
                     f"Sitemap: {_SITE_ORIGIN}/sitemap.xml\n", media_type="text/plain")
 
@@ -4739,7 +4741,7 @@ async def _sitemap(request):
                     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                     f'<url><loc>{_SITE_ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
                     + "".join(f'<url><loc>{_SITE_ORIGIN}/{s}</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>'
-                              for s in _TOPIC_SLUGS) +
+                              for s in _TAB_SLUGS + _TOPIC_SLUGS) +
                     f'<url><loc>{_SITE_ORIGIN}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     f'<url><loc>{_SITE_ORIGIN}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     '</urlset>\n', media_type="application/xml")
@@ -4878,6 +4880,7 @@ routes = [
     Route("/privacy", _legal_page("privacy.html"), methods=["GET", "HEAD"]),
     Route("/terms", _legal_page("terms.html"), methods=["GET", "HEAD"]),
     *[Route("/" + s, _legal_page(f"topics/{s}.html"), methods=["GET", "HEAD"]) for s in _TOPIC_SLUGS],
+    *[Route("/" + s, _legal_page(f"pages/{s}.html"), methods=["GET", "HEAD"]) for s in _TAB_SLUGS],
     Route("/robots.txt", _robots, methods=["GET"]),
     Route("/sitemap.xml", _sitemap, methods=["GET"]),
     Mount("/site", app=StaticFiles(directory=_SITE_DIR), name="site"),
