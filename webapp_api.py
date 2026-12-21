@@ -4704,6 +4704,28 @@ async def admin_account_log(request: Request):
 
 
 
+
+_SITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site")
+_SITE_ORIGIN = "https://medicaltoolkit.app"
+
+
+async def _landing(request):
+    """medicaltoolkit.app/: the landing page (information only; Try the app opens /webapp/)."""
+    return FileResponse(os.path.join(_SITE_DIR, "index.html"), media_type="text/html",
+                        headers={"Cache-Control": "no-cache"})
+
+
+async def _robots(request):
+    return Response(f"User-agent: *\nAllow: /$\nAllow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
+                    f"Sitemap: {_SITE_ORIGIN}/sitemap.xml\n", media_type="text/plain")
+
+
+async def _sitemap(request):
+    return Response('<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                    f'<url><loc>{_SITE_ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
+                    '</urlset>\n', media_type="application/xml")
+
 routes = [
     Route("/api/books", list_books, methods=["GET"]),
     Route("/api/version", app_version, methods=["GET"]),
@@ -4832,8 +4854,12 @@ routes = [
     Route("/api/bug-report", bug_report, methods=["POST"]),
     Route("/api/shared/books/{book_id}/cover", shared_book_cover, methods=["GET"]),
     Route("/api/books/{book_id}/cover", book_cover, methods=["GET"]),
-    # The website's front door: the app itself lives under /webapp/.
-    Route("/", lambda request: RedirectResponse("/webapp/", status_code=302), methods=["GET"]),
+    # The website's front door (owner, 21 Dec 2026): the landing page for everyone (site/); the app itself lives
+    # under /webapp/, behind its Try the app button. robots.txt and sitemap.xml for search engines.
+    Route("/", _landing, methods=["GET", "HEAD"]),
+    Route("/robots.txt", _robots, methods=["GET"]),
+    Route("/sitemap.xml", _sitemap, methods=["GET"]),
+    Mount("/site", app=StaticFiles(directory=_SITE_DIR), name="site"),
     Mount("/webapp", app=StaticFiles(directory=_WEBAPP_DIR, html=True), name="webapp"),
 ]
 
@@ -5005,6 +5031,11 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
             # downloaded again on every visit, and the PDF engine again for
             # every book opened. A new version must get a new file name.
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            response.headers["Content-Security-Policy"] = _WEBAPP_CSP
+        elif path == "/" or path.startswith("/site/"):
+            # the landing page: its own scripts only, the same CSP as the app; pictures and styles cached a day
+            if path.startswith("/site/"):
+                response.headers["Cache-Control"] = "public, max-age=86400"
             response.headers["Content-Security-Policy"] = _WEBAPP_CSP
         elif path.startswith("/webapp/") or path == "/webapp":
             response.headers["Cache-Control"] = "no-store, must-revalidate"

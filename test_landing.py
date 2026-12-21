@@ -1,0 +1,96 @@
+"""
+medicaltoolkit.app's landing page (owner, 21 Dec 2026: a landing page for everyone, information only, the app behind
+Try the app):
+  1. / is the landing page (not a redirect), with the site's CSP, a title, description, share image and the new logo;
+     robots.txt and sitemap.xml answer; every picture and style it uses is served;
+  2. in a browser: no page errors, nothing from other sites, Try the app goes to /webapp/ (the guest start and its
+     trial), Log in (/webapp/?login=1) opens the login screen, even during a guest visit;
+  3. opened by Telegram (launch data in the address) it goes straight on to the app, launch data kept;
+  4. a phone-width page doesn't scroll sideways.
+Run: python test_landing.py (prints "LANDING OK"). Set LANDING_SHOTS to a folder to keep screenshots.
+"""
+import os
+import re
+import urllib.request
+
+import test_web_start as tws  # noqa: E402  (its environment and server)
+
+
+def _get(url):
+    with urllib.request.urlopen(url) as r:
+        return r.status, r.headers, r.read()
+
+
+def test_landing():
+    from playwright.sync_api import sync_playwright
+    tws.promos.WEB_TRIALS_PER_DAY = 5
+    server, app_url = tws._serve()
+    base = app_url[: -len("/webapp/")]
+    shots = os.environ.get("LANDING_SHOTS")
+    try:
+        # 1. the page and its files
+        st, h, body = _get(base + "/")
+        html = body.decode()
+        assert st == 200 and h["Content-Type"].startswith("text/html"), (st, h)
+        assert "script-src 'self'" in h.get("Content-Security-Policy", ""), h
+        assert "<title>Medical Toolkit" in html and 'name="description"' in html and 'og:image' in html
+        assert "Try the app" in html and 'href="/webapp/"' in html and 'href="/webapp/?login=1"' in html
+        assert "logo-medical-toolkit" not in html and "Medic Toolkit" not in html        # the new logo, the new name
+        for path in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', html))):
+            assert _get(base + path)[0] == 200, path
+        st, h, body = _get(base + "/robots.txt")
+        assert st == 200 and b"Sitemap: https://medicaltoolkit.app/sitemap.xml" in body and b"Disallow: /api/" in body
+        st, h, body = _get(base + "/sitemap.xml")
+        assert st == 200 and b"<loc>https://medicaltoolkit.app/</loc>" in body
+        assert _get(base + "/site/img/og.png")[0] == 200
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=tws._chromium())
+            try:
+                # 2. a visitor: the page, then Try the app
+                ctx, page, errors = tws._new_page(browser)
+                outside = []
+                page.on("request", lambda q: outside.append(q.url) if not q.url.startswith(base) else None)
+                for w, name in ((1280, "desktop"), (390, "phone")):
+                    page.set_viewport_size({"width": w, "height": 860})
+                    page.goto(base + "/")
+                    page.wait_for_load_state("networkidle")
+                    assert page.evaluate("document.documentElement.scrollWidth") <= w, name
+                    if shots:
+                        os.makedirs(shots, exist_ok=True)
+                        page.screenshot(path=f"{shots}/landing-{name}.png", full_page=True)
+                assert not errors and not outside, (errors, outside)
+                assert page.url == base + "/"
+                page.set_viewport_size({"width": 1280, "height": 860})
+                page.click(".hero .btn-main")
+                page.wait_for_url(re.compile(r"/webapp/$"))
+                page.wait_for_selector(".app-dialog-msg", timeout=15000)       # the guest start's trial welcome
+                assert "free" in page.inner_text(".app-dialog-msg").lower()
+                # Log in during that guest visit: the login screen
+                page.goto(base + "/webapp/?login=1")
+                page.wait_for_selector("#login-sheet:not([hidden]) #login-user", timeout=15000)
+                assert tws._visible(page, "#login-user")
+                ctx.close()
+
+                # a new visitor pressing Log in: the login screen, no guest start
+                ctx, page, errors = tws._new_page(browser)
+                page.goto(base + "/")
+                page.click(".top-cta .btn-ghost")
+                page.wait_for_selector("#login-sheet:not([hidden]) #login-user", timeout=15000)
+                assert page.evaluate("localStorage.getItem('mtk_web_guest')") in (None, "", "0"), "a guest was started"
+                ctx.close()
+
+                # 3. Telegram opening the root address: on to the app, launch data kept
+                ctx, page, errors = tws._new_page(browser)
+                page.goto(base + "/#tgWebAppData=x&tgWebAppPlatform=tdesktop&tgWebAppVersion=7.0")
+                page.wait_for_url(re.compile(r"/webapp/#tgWebAppData=x"), timeout=10000)
+                ctx.close()
+            finally:
+                browser.close()
+    finally:
+        server.should_exit = True
+
+
+if __name__ == "__main__":
+    test_landing()
+    print("LANDING OK")

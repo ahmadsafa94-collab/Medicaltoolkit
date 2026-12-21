@@ -5460,11 +5460,13 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
     }
-    if (!WEB_TOKEN && !WEB_GUEST) {
+    // The landing page's Log in (?login=1): the login screen, even for a guest visit already going.
+    const loginAsked = new URLSearchParams(location.search).get("login") === "1";
+    if (!WEB_TOKEN && (!WEB_GUEST || loginAsked)) {
       // No login wall (owner, 20 Dec 2026): a first visit starts as a guest at once, and /api/me then starts its
       // free trial (promos.on_web_visit: once per guest and per network). Only someone who chose to log in, or
       // whose guest start was refused (the guest caps), sees the login screen.
-      if (webLoginWanted() || !(await startWebGuest())) {
+      if (loginAsked || webLoginWanted() || !(await startWebGuest())) {
         showWebLogin();
         return;
       }
