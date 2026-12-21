@@ -7088,6 +7088,7 @@ function showWebLogin(note) {
   pane.insertBefore(guestBtn, document.getElementById("login-user"));
   pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("login-user"));
   document.getElementById("login-leave-guest").hidden = true;
+  document.getElementById("login-buy").hidden = false;   // Buy a subscription: medicaccounts.app's Toolkit page
   renderBuyButtons();
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;

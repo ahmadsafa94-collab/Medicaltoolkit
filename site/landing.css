@@ -149,3 +149,19 @@ details p { padding: 0 22px 18px; margin: 0; }
 .foot p { margin: 0 0 6px; }
 .foot b { color: #fff; }
 .foot a { color: #cfe2f5; }
+
+/* Get the app: three guides side by side (owner, 21 Dec 2026) */
+.guides { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.guide { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
+.g-k { font: 600 14px/1 'Poppins', sans-serif; color: var(--blue); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
+.guide ol { padding-left: 22px; margin: 0 0 14px; }
+.guide li { margin-bottom: 8px; }
+.g-note { font-size: 15px; color: var(--muted); background: #f5f8fb; border-radius: 10px; padding: 10px 12px; margin: 0; }
+@media (max-width: 960px) { .guides { grid-template-columns: 1fr; } }
+
+/* Privacy and Terms */
+.legal { padding: 48px 0 72px; }
+.legal h1 { font-size: clamp(28px, 4vw, 40px); }
+.legal h2 { font-size: 22px; margin-top: 1.6em; }
+.legal ul { padding-left: 22px; }
+.legal li { margin-bottom: 8px; }

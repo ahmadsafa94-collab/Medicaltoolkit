@@ -996,6 +996,8 @@ html[data-theme="midnight"] .web-notice { background: #3a2a10; color: #ffd9a0; b
 /* Free first (owner, 20 Dec 2026): the plans are shown inside the app, not on the login screen. */
 #login-sheet.is-web-login .buy-account { display: none; }
 #login-sheet.is-web-login #login-guest { margin-bottom: 4px; }
+.login-buy { display: flex; align-items: center; justify-content: center; text-decoration: none; margin-top: 10px; }
+.login-buy[hidden] { display: none; }
 #login-sheet.is-web-login { background: var(--bg); align-items: center; }
 #web-login-logo { width: 72px; height: 72px; border-radius: 18px; display: block; margin: 0 0 12px; box-shadow: 0 6px 18px rgba(28,116,210,0.25); }
 @media (min-width: 600px) { #login-sheet.is-web-login .login-card { border-radius: 20px; } }

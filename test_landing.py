@@ -43,6 +43,14 @@ def test_landing():
         st, h, body = _get(base + "/sitemap.xml")
         assert st == 200 and b"<loc>https://medicaltoolkit.app/</loc>" in body
         assert _get(base + "/site/img/og.png")[0] == 200
+        # Privacy and Terms (21 Dec 2026): served, in the sitemap, linked from the landing page
+        for path, title in (("/privacy", "Privacy Policy"), ("/terms", "Terms of Use")):
+            st, h, body = _get(base + path)
+            assert st == 200 and f"<h1>{title}</h1>".encode() in body and "script-src 'self'" in h["Content-Security-Policy"], path
+            assert f'href="{path}"' in html, path
+            assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in _get(base + "/sitemap.xml")[2], path
+        # Get the app: Android, iPhone/iPad and Telegram guides
+        assert 'id="install"' in html and "Add to Home screen" in html and "Add to Home Screen" in html and "@Medicaltoolkit_bot" in html
 
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=tws._chromium())
@@ -77,6 +85,9 @@ def test_landing():
                 page.goto(base + "/")
                 page.click(".top-cta .btn-ghost")
                 page.wait_for_selector("#login-sheet:not([hidden]) #login-user", timeout=15000)
+                # Buy a subscription on the login screen: medicaccounts.app's Medical Toolkit page
+                assert tws._visible(page, "#login-buy")
+                assert page.get_attribute("#login-buy", "href") == "https://medicaccounts.app/#toolkit"
                 assert page.evaluate("localStorage.getItem('mtk_web_guest')") in (None, "", "0"), "a guest was started"
                 ctx.close()
 

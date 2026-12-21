@@ -4715,8 +4715,15 @@ async def _landing(request):
                         headers={"Cache-Control": "no-cache"})
 
 
+def _legal_page(name):
+    """/privacy and /terms (owner, 21 Dec 2026)."""
+    async def page(request):
+        return FileResponse(os.path.join(_SITE_DIR, name), media_type="text/html", headers={"Cache-Control": "no-cache"})
+    return page
+
+
 async def _robots(request):
-    return Response(f"User-agent: *\nAllow: /$\nAllow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
+    return Response(f"User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\nAllow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
                     f"Sitemap: {_SITE_ORIGIN}/sitemap.xml\n", media_type="text/plain")
 
 
@@ -4724,6 +4731,8 @@ async def _sitemap(request):
     return Response('<?xml version="1.0" encoding="UTF-8"?>\n'
                     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                     f'<url><loc>{_SITE_ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
+                    f'<url><loc>{_SITE_ORIGIN}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
+                    f'<url><loc>{_SITE_ORIGIN}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     '</urlset>\n', media_type="application/xml")
 
 routes = [
@@ -4857,6 +4866,8 @@ routes = [
     # The website's front door (owner, 21 Dec 2026): the landing page for everyone (site/); the app itself lives
     # under /webapp/, behind its Try the app button. robots.txt and sitemap.xml for search engines.
     Route("/", _landing, methods=["GET", "HEAD"]),
+    Route("/privacy", _legal_page("privacy.html"), methods=["GET", "HEAD"]),
+    Route("/terms", _legal_page("terms.html"), methods=["GET", "HEAD"]),
     Route("/robots.txt", _robots, methods=["GET"]),
     Route("/sitemap.xml", _sitemap, methods=["GET"]),
     Mount("/site", app=StaticFiles(directory=_SITE_DIR), name="site"),
@@ -5032,7 +5043,7 @@ class NoCacheStaticMiddleware(BaseHTTPMiddleware):
             # every book opened. A new version must get a new file name.
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
             response.headers["Content-Security-Policy"] = _WEBAPP_CSP
-        elif path == "/" or path.startswith("/site/"):
+        elif path in ("/", "/privacy", "/terms") or path.startswith("/site/"):
             # the landing page: its own scripts only, the same CSP as the app; pictures and styles cached a day
             if path.startswith("/site/"):
                 response.headers["Cache-Control"] = "public, max-age=86400"
