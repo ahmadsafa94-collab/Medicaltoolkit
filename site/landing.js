@@ -6,7 +6,7 @@
     return;
   }
   // Older links to the home page's sections go to the pages they moved to.
-  var moved = {"#features": "/features", "#install": "/get-the-app", "#plans": "/plans", "#guides": "/guides", "#faq": "/questions"};
+  var moved = {"#features": "/features", "#install": "/how-to-download", "#plans": "/plans", "#guides": "/guides", "#faq": "/faq"};
   if (location.pathname === "/" && moved[location.hash]) location.replace(moved[location.hash]);
 })();
 

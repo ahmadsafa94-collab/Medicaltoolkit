@@ -4726,7 +4726,7 @@ def _legal_page(name):
 _TOPIC_SLUGS = ("drug-interaction-checker", "clinical-calculators", "renal-dose-adjustment",
                 "ask-medical-textbooks-ai", "medical-flashcards-anki", "medical-case-practice")
 # The home page's tabs, each its own page (owner, 21 Dec 2026: keep the home page short), in site/pages/.
-_TAB_SLUGS = ("features", "get-the-app", "plans", "guides", "questions")
+_TAB_SLUGS = ("features", "how-to-download", "plans", "guides", "faq")
 _SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
 
 
@@ -4881,6 +4881,9 @@ routes = [
     Route("/terms", _legal_page("terms.html"), methods=["GET", "HEAD"]),
     *[Route("/" + s, _legal_page(f"topics/{s}.html"), methods=["GET", "HEAD"]) for s in _TOPIC_SLUGS],
     *[Route("/" + s, _legal_page(f"pages/{s}.html"), methods=["GET", "HEAD"]) for s in _TAB_SLUGS],
+    # the tabs' first addresses (renamed 22 Dec 2026)
+    Route("/get-the-app", lambda r: RedirectResponse("/how-to-download", status_code=301), methods=["GET", "HEAD"]),
+    Route("/questions", lambda r: RedirectResponse("/faq", status_code=301), methods=["GET", "HEAD"]),
     Route("/robots.txt", _robots, methods=["GET"]),
     Route("/sitemap.xml", _sitemap, methods=["GET"]),
     Mount("/site", app=StaticFiles(directory=_SITE_DIR), name="site"),

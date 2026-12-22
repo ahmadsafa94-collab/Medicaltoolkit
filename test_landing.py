@@ -71,12 +71,12 @@ def test_landing():
         build_topics.build()
         assert all(open(os.path.join(build_topics.OUT, k + ".html"), encoding="utf-8").read() == v for k, v in before.items())
         # Get the app: Android, iPhone/iPad and Telegram guides
-        install = _get(base + "/get-the-app")[2].decode()
+        install = _get(base + "/how-to-download")[2].decode()
         assert 'id="install"' in install and "Add to Home screen" in install and "Add to Home Screen" in install and "@Medicaltoolkit_bot" in install
         # The tabs (21 Dec 2026: details moved off the home page): each is its own page, in the menu of every page,
         # in the sitemap; old links to the home page's sections are sent on to them
-        tabs = {"/features": "Everything in the app", "/get-the-app": "Get the app on your phone", "/plans": "Plans",
-                "/guides": "Guides", "/questions": "Questions"}
+        tabs = {"/features": "Everything in the app", "/how-to-download": "How to download the app", "/plans": "Plans",
+                "/guides": "Guides", "/faq": "Frequently asked questions"}
         for path, h1 in tabs.items():
             st, h, body = _get(base + path)
             assert st == 200 and f"<h1>{h1}</h1>".encode() in body and "script-src 'self'" in h["Content-Security-Policy"], path
@@ -86,6 +86,9 @@ def test_landing():
                 assert f'href="{path}"'.encode() in _get(base + other)[2], (other, path)
             for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', body.decode()))):
                 assert _get(base + asset)[0] == 200, (path, asset)
+        for old, new in (("/get-the-app", "/how-to-download"), ("/questions", "/faq")):    # renamed 22 Dec 2026
+            with urllib.request.urlopen(base + old) as r:
+                assert r.url == base + new and r.status == 200, (old, r.url)
         assert len(html) < 16000, len(html)                                    # the home page stays short
 
         with sync_playwright() as pw:
@@ -119,8 +122,8 @@ def test_landing():
                 page.click(".nav a[href='/plans']")
                 page.wait_for_url(base + "/plans")
                 page.goto(base + "/#faq")
-                page.wait_for_url(base + "/questions")
-                for path in ("/features", "/get-the-app", "/plans", "/guides", "/questions"):
+                page.wait_for_url(base + "/faq")
+                for path in ("/features", "/how-to-download", "/plans", "/guides", "/faq"):
                     page.goto(base + path)
                     page.wait_for_load_state("networkidle")
                     assert page.evaluate("document.documentElement.scrollWidth") <= 390, path

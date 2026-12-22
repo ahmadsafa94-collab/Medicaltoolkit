@@ -263,7 +263,7 @@ PAGE = """<!DOCTYPE html>
   <div class="wrap top-in">
     <a class="brand" href="/" aria-label="Medical Toolkit, home"><img src="/site/img/mark.png" alt="" width="36" height="36"><span>Medical Toolkit</span></a>
     <nav class="nav" id="site-nav" aria-label="Pages">
-      <a href="/features">Features</a><a href="/get-the-app">Get the app</a><a href="/plans">Plans</a><a href="/guides">Guides</a><a href="/questions">Questions</a>
+      <a href="/features">Features</a><a href="/how-to-download">How to download</a><a href="/plans">Plans</a><a href="/guides">Guides</a><a href="/faq">FAQ</a>
     </nav>
     <div class="top-cta">
       <a class="btn btn-ghost" href="/webapp/?login=1">Log in</a>
@@ -286,7 +286,7 @@ PAGE = """<!DOCTYPE html>
   <figure class="phone"><img src="/site/img/{img}.webp" width="780" height="1688" decoding="async" alt="{alt}"></figure>
 </div>
 {body}
-<h2>Questions</h2>
+<h2>FAQ</h2>
 {faq}
 <div class="topic-end">
   <h2>Try it with your own books</h2>
