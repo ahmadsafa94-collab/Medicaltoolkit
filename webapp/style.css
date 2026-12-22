@@ -1606,7 +1606,7 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 
 /* ---------- Voice for patient cases (voice.js) ---------- */
 .case-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; min-width: 48px; min-height: 46px; }
-.btn.case-mic.is-on { background: #c62828; color: #fff; animation: case-mic 1.2s infinite; }
+.btn.case-mic.is-on { background: #c62828 !important; color: #fff !important; animation: case-mic 1.2s infinite; }
 @keyframes case-mic { 50% { box-shadow: 0 0 0 8px rgba(198, 40, 40, 0.2); } }
 @media (prefers-reduced-motion: reduce) { .case-mic.is-on { animation: none; } }
 .case-voice p { margin: 6px 0; }
