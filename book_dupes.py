@@ -1,7 +1,7 @@
 """
 Is a customer's upload a book the specialty library already has?
 
-Everyone can read the specialty books, so a customer uploading their own
+Everyone on a plan can read the specialty books, so such a customer uploading their own
 copy of one only takes space (and is refused, pointing them to it). Three
 ways to recognise it:
 
@@ -114,7 +114,7 @@ def find(titles: list[str], pdf_path: str | None = None) -> dict | None:
 def message(dup: dict) -> str:
     where = f" in Specialty books → {dup['specialty']}" if dup.get("specialty") else " in Specialty books"
     return (
-        f"“{dup['title']}” is already available{where}, for everyone. There's no need to upload it: "
+        f"“{dup['title']}” is already available{where}, with your plan. There's no need to upload it: "
         "open it from there, or add it to My books."
     )
 

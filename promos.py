@@ -99,8 +99,9 @@ def _date(ts: float) -> str:
 # ---------------------------------------------------------------------------
 
 def trial_start_text(ends_at: float, web: bool = False) -> str:
-    return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free: everything in the Basic plan, with "
-            f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). Things to try:\n"
+    return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free: every Basic tool on your own books, with "
+            f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). The specialty books come with a plan. "
+            "Things to try:\n"
             "• 📚 Upload your own book (up to 5) and ask it questions\n"
             "• 📝 Make a chapter summary, a quiz or flashcards\n"
             "• 🩺 Practise a patient case\n"
@@ -112,15 +113,21 @@ def trial_start_text(ends_at: float, web: bool = False) -> str:
 # The bot's /start for someone not paying (owner, 20 Dec 2026: "/start sells"): what they get and three things to try,
 # all real features (the reader's highlighter, Ask across the library, the interaction checker).
 START_TRY = ("Three things to try first:\n"
-             "📖 Open a book and highlight it\n"
-             "🔎 Ask the library a question\n"
+             "📖 Upload a medical book, read and highlight it\n"
+             "🔎 Ask your book a question\n"
              "💊 Check two drugs for interactions\n\n"
              "Tap “Open app” below to start.")
+# The same for a guest whose trial is over: no uploads and no specialty books without a plan
+START_TRY_GUEST = ("Free to use:\n"
+                   "💊 Check two drugs for interactions\n"
+                   "📖 Look up a drug's doses and ask about it\n"
+                   "🧮 Use the clinical calculators\n\n"
+                   "Tap “Open app” below to start.")
 BOT_SHORT_DESCRIPTION = (f"Medical books, AI answers and drug checks in one app. {TRIAL_DAYS} days of Basic free, "
                          "no sign-up.")
 BOT_DESCRIPTION = ("Medical Toolkit: your study and clinical companion.\n\n"
                    "📖 Read and highlight medical books\n"
-                   "🔎 Ask your library questions and get answers from the books\n"
+                   "🔎 Ask your books questions and get answers with the page\n"
                    "💊 Check drug interactions and doses\n"
                    "📝 Summaries, quizzes and flashcards\n\n"
                    f"🎁 Try it free: {TRIAL_DAYS} days of Basic, no payment and no sign-up. Tap Start.")
@@ -136,18 +143,20 @@ def start_text(tg_id) -> str | None:
         if _paying_now(tg_id):
             return None
         info = promo_info(tg_id)
+        tries = START_TRY
         if info:
             left = "1 day" if info["days_left"] == 1 else f"{info['days_left']} days"
             head = f"🎁 Your free Medical Toolkit Basic is on: {left} left."
         elif trial_eligible(tg_id):
             head = f"🎁 You get {TRIAL_DAYS} days of Medical Toolkit Basic free: no payment, no sign-up."
         else:
-            head = (f"Guest mode is free: a few AI questions a day and the specialty library. A plan from "
-                    f"@{SALES_BOT_USERNAME} unlocks everything.")
+            tries = START_TRY_GUEST
+            head = (f"Guest mode is free: a few drug questions and interaction checks, and the calculators. A plan from "
+                    f"@{SALES_BOT_USERNAME} opens your books, the specialty books and everything else.")
     except Exception:
         logger.exception("promo: start text for %s failed", tg_id)
         return None
-    return f"Welcome to Medical Toolkit 👋\n\n{head}\n\n{START_TRY}"
+    return f"Welcome to Medical Toolkit 👋\n\n{head}\n\n{tries}"
 
 
 def trial_reminder_text(ends_at: float) -> str:

@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=96" />
+  <link rel="stylesheet" href="style.css?v=98" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -65,15 +65,16 @@
       </div></div>
     <div id="shelf-pane-mine">
       <button id="btn-request-book" class="link-btn shelf-request-btn"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Request a Book</button>
-      <div id="shelf-empty" class="empty-state" hidden>
-        <p>No books yet.</p>
-        <p class="muted">Tap + to upload your first PDF.</p>
-      </div>
+      <div id="shelf-empty" class="empty-state" hidden></div>
       <div id="shelf-grid" class="shelf-grid"></div>
     </div>
     <div id="shelf-pane-spec" hidden>
       <div class="shelf-spec-bar">
         <select id="shelf-specialty" class="ask-select"></select>
+      </div>
+      <div id="shelf-spec-lock" class="guest-banner" hidden>
+        <span><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> The specialty books come with a plan</span>
+        <button class="mini-btn" data-library-plans="1">See plans</button>
       </div>
       <p id="shelf-spec-empty" class="empty-state" hidden>No books in this specialty yet.</p>
       <div id="shelf-spec-grid" class="shelf-grid"></div>
@@ -230,6 +231,10 @@
       <div class="book-search"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="ask-book-search" type="search" placeholder="Search books to tick"
            autocomplete="off" enterkeyhint="search" dir="auto" /></div>
       <p class="ask-heading"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg> Specialty library</p>
+      <div id="ask-spec-lock" class="guest-banner lock-note" hidden>
+        <span><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> The specialty books come with a plan</span>
+        <button class="mini-btn" data-library-plans="1">See plans</button>
+      </div>
       <select id="ask-specialty" class="ask-select"></select>
       <div class="ask-spec-actions">
         <button id="ask-tick-all" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-square-check"/></svg> Tick all</button>
@@ -300,6 +305,7 @@
       <div id="ask-topics-list"></div>
     </div>
 
+    <div id="ask-start" class="ask-start" hidden></div>
     <div id="ask-thread" class="qa-thread"></div>
 
     <div class="panel ask-compose">
@@ -679,11 +685,11 @@
         <div class="guest-limits">
           <p id="guest-free-head"><strong>Guest mode</strong> is free and includes:</p>
           <ul>
-            <li id="guest-limit-q">3 AI questions a day (Ask, Drug LookUp, Explain)</li>
+            <li id="guest-limit-q">3 AI questions a day (Drug LookUp, and books still on your shelf)</li>
             <li id="guest-limit-ix">3 drug interaction checks a week</li>
-            <li>The specialty library, open to read</li>
+            <li>The drug look-up and the clinical calculators</li>
           </ul>
-          <p class="muted">Uploads, summaries, quizzes, flashcards and saving come with a plan.</p>
+          <p class="muted">The specialty books, uploads, summaries, quizzes, flashcards and saving come with a plan.</p>
           <p class="muted" id="guest-login-note">Logging in links the account to this Telegram account and unlocks everything.</p>
         </div>
         <button class="btn secondary" data-feedback><svg class="ic" aria-hidden="true"><use href="#i-lightbulb"/></svg> Send feedback / suggestion</button>
@@ -839,6 +845,6 @@
     <button class="tab" data-tab="view-accounts" id="tab-users" hidden><span><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg></span><small>Users</small></button>
   </nav>
 
-  <script src="app.js?v=97"></script>
+  <script src="app.js?v=98"></script>
 </body>
 </html>

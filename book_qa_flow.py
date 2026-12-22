@@ -68,7 +68,7 @@ async def show_book_picker(answer_fn, user_id: int) -> None:
     is the BOT (sender of the message the inline keyboard is attached to),
     not the tapping user.
     """
-    all_books = library.list_books(user_id)
+    all_books = library.usable_books(user_id)
     # Every uploaded book has a registry entry now (see library.py), but only
     # ones that have actually been indexed are answerable -- filter here
     # rather than in library.list_books itself, since the Book Shelf mini
@@ -79,19 +79,22 @@ async def show_book_picker(answer_fn, user_id: int) -> None:
     # mini app's 💬 Ask your books tab: a checklist of books is a screen, not a chat
     # exchange. This button opens that tab directly.
     multi_url = f"{WEBAPP_URL}?tab=ask" if WEBAPP_URL else None
+    library_open = subscriptions.library_access(user_id)  # the specialty libraries come with a plan
     if not books:
         text = (
             "You don't have any searchable books of your own yet. Open 📚 Book Shelf, pick a book, and tap "
             "'Ask questions using AI' to index it -- or upload one via chat and tap "
             "'🔍 Make this book searchable' on the result."
         )
+        if not library_open:
+            multi_url = None
         if multi_url:
             text += "\n\nYou can still ask the specialty libraries:"
         await answer_fn(text, reply_markup=book_picker_kb({}, multi_url) if multi_url else None)
         return
     await answer_fn(
         "Which book do you want to ask about? One book here, or tap the last button to tick several "
-        "books (and specialty libraries) and ask them together.",
+        + ("books (and specialty libraries)" if library_open else "books") + " and ask them together.",
         reply_markup=book_picker_kb(books, multi_url),
     )
 
@@ -110,9 +113,9 @@ async def cmd_cancel_ask(message: Message, state: FSMContext):
 @router.callback_query(F.data.startswith("askbook:"))
 async def handle_book_pick(callback: CallbackQuery, state: FSMContext):
     book_id = callback.data.split(":", 1)[1]
-    book = library.get_book(accounts.data_uid(callback.from_user.id), book_id)
+    book = library.usable_book(accounts.data_uid(callback.from_user.id), book_id)
     if book is None:
-        await callback.answer("That book isn't available anymore.", show_alert=True)
+        await callback.answer(library.unusable_text(accounts.data_uid(callback.from_user.id), book_id), show_alert=True)
         return
 
     await state.set_state(BookQAStates.awaiting_question)
@@ -132,6 +135,11 @@ async def handle_book_question(message: Message, state: FSMContext):
     if not book_id:
         await state.clear()
         await message.answer("This session expired. Use /ask to pick a book again.")
+        return
+
+    if library.usable_book(accounts.data_uid(message.from_user.id), book_id) is None:
+        await state.clear()   # removed, or a specialty book and the plan has ended
+        await message.answer(library.unusable_text(accounts.data_uid(message.from_user.id), book_id))
         return
 
     question = (message.text or "").strip()
@@ -197,7 +205,7 @@ async def handle_index_request(callback: CallbackQuery):
 
     user_id = accounts.data_uid(callback.from_user.id)
     book_id = pending.get("book_id")
-    book = library.get_book(user_id, book_id) if book_id else None
+    book = library.usable_book(user_id, book_id) if book_id else None
     if book is None:
         await callback.answer("This book is no longer available.", show_alert=True)
         return

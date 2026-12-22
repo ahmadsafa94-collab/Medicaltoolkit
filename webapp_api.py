@@ -527,6 +527,12 @@ async def _reuse_put(kind: str, key, value) -> None:
         await asyncio.to_thread(ai_reuse.put, kind, key, value)
 
 
+def _require_library(user_id: int) -> None:
+    """The specialty library needs a plan (subscriptions.library_access): 402, and the app shows the plans."""
+    if not subscriptions.library_access(user_id):
+        raise ApiError(status_code=402, detail=subscriptions.LIBRARY_LOCKED, limit="plan")
+
+
 def _book_or_404(user_id: int, book_id: str) -> dict:
     """
     A book this user may use: one of their own, or a specialty-library book.
@@ -541,6 +547,7 @@ def _book_or_404(user_id: int, book_id: str) -> dict:
             # reference (never the file -- it's already gone).
             library.remove_book(user_id, book_id, delete_file=False)
             raise ApiError(status_code=404, detail="This book was removed from the library.")
+        _require_library(user_id)
         return library.upsert_shared_ref(user_id, book_id, shared)
     book = library.get_book(user_id, book_id)
     if book is None:
@@ -809,9 +816,8 @@ async def get_book_file(request: Request):
     """
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    if shared_library.is_shared_id(book_id) and not (has_full_access(user["id"]) or subscriptions.is_admin(user["id"])):
-        # the specialty library's books are the admin's: a guest can't download them
-        raise ApiError(status_code=402, detail="Reading the specialty library's books needs a plan.", limit="plan")
+    if shared_library.is_shared_id(book_id):
+        _require_library(user["id"])  # the specialty library's books are the admin's: a plan only
     book = _book_or_404(user["id"], book_id)
     path = book["pdf_path"]
     await asyncio.to_thread(book_store.ensure_local, path)  # back from the bucket if it was evicted
@@ -1551,6 +1557,8 @@ async def _case_call(user_id: int, case_id: str, fn, *args):
         subscriptions.require_credits(user_id)  # a case already started still stops when the credits run out
     except subscriptions.QuotaExceeded as e:
         raise ApiError(status_code=402, detail=str(e))
+    if shared_library.is_shared_id((case_practice.load(user_id, case_id) or {}).get("book_id") or ""):
+        _require_library(user_id)
     if not (has_full_access(user_id) or subscriptions.is_admin(user_id)):
         # Without a plan (a guest, or a plan that ended): only today's free cases go on, not the ones started while a
         # plan ran (each up to MAX_TURNS AI turns)
@@ -2927,6 +2935,8 @@ async def shared_book_library_toggle(request: Request):
     if shared is None:
         raise ApiError(status_code=404, detail="This book isn't in the library anymore.")
     body = await _json_body(request)
+    if body.get("on"):
+        _require_library(user["id"])
     entry = library.set_in_library(user["id"], book_id, shared, bool(body.get("on")))
     return JSONResponse({"book_id": book_id, "in_library": bool(entry.get("in_library"))})
 
@@ -2996,6 +3006,7 @@ async def ask_library(request: Request):
             "my_books": my_books,
             "specialties": _shared_catalog(),
             "is_admin": subscriptions.is_admin(user["id"]),
+            "library_access": subscriptions.library_access(user["id"]),  # False: shown locked (a plan opens them)
             "in_library": library.library_shared_ids(user["id"]),  # specialty books added to My books
             # Admin only: the standard books per specialty, to upload into the library.
             "recommended": recommended_books.RECOMMENDED if subscriptions.is_admin(user["id"]) else None,
@@ -3028,6 +3039,8 @@ async def ask_multi(request: Request):
         if not isinstance(bid, str) or bid in seen:
             continue
         seen.add(bid)
+        if shared_library.is_shared_id(bid):
+            _require_library(user["id"])
         if bid.startswith("web:"):
             continue  # websites moved to Drug LookUp; an old saved selection just drops them
         book = shared_library.get_book(bid) if shared_library.is_shared_id(bid) else library.get_book(user["id"], bid)
@@ -3546,7 +3559,9 @@ async def upload_complete_direct(request: Request):
     return await _accept_upload(user, up)
 
 
-async def _refuse_if_in_library(up: dict, titles: list[str], with_file: bool) -> None:
+async def _refuse_if_in_library(user_id: int, up: dict, titles: list[str], with_file: bool) -> None:
+    if not subscriptions.library_access(user_id):
+        return  # the library's copy is locked for them: they may upload their own
     dup = await asyncio.to_thread(book_dupes.find, titles, up["path"] if with_file else None)
     if dup is None:
         return
@@ -3588,7 +3603,7 @@ async def _accept_upload(user: dict, up: dict):
     if up["target"] == "shelf" and not subscriptions.is_admin(user["id"]):
         # Already in the specialty library (same file, or same title)? Then it
         # isn't added: everyone can already read that copy.
-        await _refuse_if_in_library(up, [up["title"], up["filename"]], with_file=True)
+        await _refuse_if_in_library(user["id"], up, [up["title"], up["filename"]], with_file=True)
         try:
             subscriptions.require_credits(user["id"])   # the check is an AI call: only while credits are left
         except subscriptions.QuotaExceeded as e:
@@ -3596,7 +3611,7 @@ async def _accept_upload(user: dict, up: dict):
             raise ApiError(status_code=402, detail=str(e))
         verdict = await asyncio.to_thread(book_check.check, up["path"], up["filename"], up["title"])
         if verdict.get("book_title"):
-            await _refuse_if_in_library(up, [verdict["book_title"]], with_file=False)
+            await _refuse_if_in_library(user["id"], up, [verdict["book_title"]], with_file=False)
         if verdict["medical"] is False:
             try:
                 record = await asyncio.to_thread(
@@ -3711,6 +3726,8 @@ async def _cover_response(book_id: str, pdf_path: str, request: Request):
 async def book_cover(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
+    if shared_library.is_shared_id(book_id):
+        return await shared_book_cover(request)  # a specialty book's cover shows even while the book is locked
     book = _book_or_404(user["id"], book_id)
     return await _cover_response(book_id, book["pdf_path"], request)
 
@@ -4236,6 +4253,7 @@ async def me_endpoint(request: Request):
     else:
         tier = "premium" if full else "guest"
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
+           "library_access": subscriptions.library_access(uid),   # the specialty books: a plan, not a guest or the trial
            "web": bool(user.get("web")), "web_guest": bool(user.get("guest")),
            "shop_url": panel_link.shop_url(),
            "access": _access_details(uid, admin, username),

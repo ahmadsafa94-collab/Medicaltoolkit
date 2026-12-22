@@ -62,7 +62,7 @@ together. Use it as a quick, sourced check alongside your own judgement and your
 """,
         "faq": [
             ("How many drugs can I check at once?", "Up to 15. Every pair among them is checked."),
-            ("Is it free?", "Yes, to try: the first 3 days include everything. After that, guests get 3 interaction "
+            ("Is it free?", "Yes, to try: for the first 3 days checks are free and unlimited. After that, guests get 3 interaction "
              "checks a week for free, and plans include more."),
             ("Does it use AI?", "The interaction check itself doesn't: it is a fixed lookup in label text, so it "
              "gives the same answer every time. Questions about a single drug's label are answered by AI from that "
@@ -154,7 +154,7 @@ prescriber decides.</p>
         "body": """
 <h2>How it works</h2>
 <ol>
-  <li>Upload your own medical PDFs, or add one of the ready-made specialty libraries.</li>
+  <li>Upload your own medical PDFs, or, with a plan, open the ready-made specialty books.</li>
   <li>Pick the book or books to search, and ask your question.</li>
   <li>The app finds the passages that answer it and writes the answer from them only, citing the book and page.</li>
   <li>Tap a citation to open the passage, so you can check it yourself.</li>
@@ -171,8 +171,9 @@ clinical judgement.</p>
             ("Can I ask several books at once?", "Yes, on the Pro and Max plans. Basic asks one book at a time."),
             ("Which books can I upload?", "Medical books in PDF that you have the right to use. The number of books "
              "depends on your plan: 5 on Basic, 30 on Pro and unlimited on Max."),
-            ("Is it free?", "The first 3 days include everything, with no sign-up. After that, guests get 3 AI "
-             "questions a day."),
+            ("Is it free?", "Yes, to try: for the first 3 days you can upload up to 5 of your own books and ask "
+             "them, with 50 AI credits and no sign-up. After that, asking books needs a plan, which also opens "
+             "the specialty books."),
         ],
     },
     {

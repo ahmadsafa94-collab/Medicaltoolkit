@@ -439,7 +439,7 @@ async def cmd_help(message: Message):
         "chapters, summarize the whole book or one chapter, ask it AI questions, and build a custom quiz "
         "(pick chapters, difficulty, and up to 30 questions) -- all without leaving Telegram.\n\n"
         "💬 Ask (tab inside Book Shelf) - tick several books at once -- your own, plus the specialty "
-        "libraries (e.g. Psychiatry) provided for everyone -- and ask one question across all of them. "
+        "libraries (e.g. Psychiatry) that come with a plan -- and ask one question across all of them. "
         "Each answer names the book and page it came from.\n\n"
         "/ask - pick one of your previously-indexed books and ask it "
         "questions freely, one after another, until /cancel. Answers are "
@@ -1196,7 +1196,7 @@ async def _report_shared_index(status_msg, book_id: str, title: str, specialty: 
             book = shared_library.get_book(book_id) or {}
             text = (
                 f"✅ {title} is ready in {specialty} ({book.get('num_chunks', 0)} passages). "
-                "Every user can now tick it in the 💬 Ask your books tab."
+                "Everyone on a plan can now tick it in the 💬 Ask your books tab."
             )
         elif job.get("status") == "error":
             text = f"❌ {title}: indexing failed ({job.get('error')}). Retry from the mini app's 💬 Ask your books tab."
@@ -1554,8 +1554,10 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
     if not subscriptions.is_admin(uid):
         await status_msg.edit_text("Downloaded. Checking the book...")
         book_title = os.path.splitext(file_name)[0].strip() or "Untitled book"
-        # Already in the specialty library? Then it isn't added (everyone can read that copy).
-        dup = await asyncio.to_thread(book_dupes.find, [book_title, file_name], local_pdf_path)
+        # Already in the specialty library? Then it isn't added (everyone on a plan can read
+        # that copy; for the others it is locked, so they may add their own).
+        library_open = await asyncio.to_thread(subscriptions.library_access, uid)
+        dup = library_open and await asyncio.to_thread(book_dupes.find, [book_title, file_name], local_pdf_path)
         if not dup:
             try:
                 subscriptions.require_credits(uid)   # the check is an AI call: only while credits are left
@@ -1565,7 +1567,7 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
                 await status_msg.edit_text(str(e))
                 return
         verdict = None if dup else await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
-        if verdict and verdict.get("book_title"):
+        if library_open and verdict and verdict.get("book_title"):
             dup = await asyncio.to_thread(book_dupes.find, [verdict["book_title"]])
         if dup:
             subscriptions.refund(uid, "books")
@@ -1754,7 +1756,7 @@ async def _daily_flashcard_reminder_loop():
                         continue  # an account used only on the website
                     if not flashcards.should_send_reminder_today(user_id):
                         continue
-                    books = library.list_books(user_id)
+                    books = library.usable_books(user_id)
                     if not books:
                         continue
                     due = flashcards.count_due_all_books(user_id, list(books.keys()))

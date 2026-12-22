@@ -50,7 +50,7 @@ def _notes_list_kb(book_id: str, note_ids: list[str]) -> InlineKeyboardMarkup:
 @router.callback_query(F.data == "study:notes")
 async def handle_study_notes(callback: CallbackQuery):
     await callback.answer()
-    books = library.list_books(accounts.data_uid(callback.from_user.id))
+    books = library.usable_books(accounts.data_uid(callback.from_user.id))
     if not books:
         await callback.message.answer("Upload a book first, then come back here.")
         return
@@ -62,9 +62,9 @@ async def handle_pick_book(callback: CallbackQuery):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
     user_id = accounts.data_uid(callback.from_user.id)
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
 
     book_notes = notes.list_notes(user_id, book_id)
@@ -98,9 +98,9 @@ async def handle_add_prompt(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
     user_id = accounts.data_uid(callback.from_user.id)
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
 
     await state.set_state(NotesStates.awaiting_note_text)
@@ -157,7 +157,7 @@ async def handle_delete(callback: CallbackQuery):
         await callback.answer()
         return
     # Button data can be forged: only the presser's own book, by a plain id.
-    if not book_id.isalnum() or library.get_book(accounts.data_uid(callback.from_user.id), book_id) is None:
+    if not book_id.isalnum() or library.usable_book(accounts.data_uid(callback.from_user.id), book_id) is None:
         await callback.answer("That book isn't available anymore.")
         return
     deleted = notes.delete_note(accounts.data_uid(callback.from_user.id), book_id, note_id)

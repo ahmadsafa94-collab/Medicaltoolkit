@@ -410,6 +410,21 @@ def is_premium(user_id: int) -> bool:
     return tier_of(user_id) is not None
 
 
+def library_access(user_id: int) -> bool:
+    """
+    May this user use the specialty library's books (owner, 22 Dec 2026: "Users need to have a plan to use them")?
+    The admin and anyone on a plan; not a guest, and not the free trial (their own uploads work as before). The free
+    days that come with an iMD purchase (premium_source "imd_gift") count as a plan.
+    """
+    tier, owner = _plan(user_id)
+    if tier is None:
+        return False
+    return not (owner and owner[0] == "sub" and _load(owner[1]).get("premium_source") == "trial")
+
+
+LIBRARY_LOCKED = "The specialty books come with a plan: Basic, Pro or Max."
+
+
 def has_feature(user_id: int, feature: str) -> bool:
     """A tier on/off feature (multi_book, export). The admin has all; guests none."""
     tier = tier_of(user_id)

@@ -436,6 +436,7 @@ function titleMatches(title, words) {
   return words.every((w) => t.includes(w));
 }
 
+let shelfLoaded = false;
 let shelfBooks = [];   // the user's own books, as last loaded (the search filters these)
 let shelfQuery = "";
 
@@ -453,6 +454,7 @@ async function loadShelf() {
     // shelf but don't count toward the free cap.
     shelfCount = shelf_used ?? books.length;
     shelfBooks = books;
+    shelfLoaded = true;
     renderMyShelf();
   } catch (e) {
     // TEMPORARY diagnostics appended to the error itself -- this specific
@@ -541,6 +543,15 @@ function preferredSpecialty(names) {
 }
 let shelfCatalog = null;
 
+// The specialty books come with a plan (owner, 22 Dec 2026): a guest and the free trial see them locked. The server
+// refuses them too; this only decides what is drawn.
+let libraryAccess = true;
+function libraryLocked() { return !(me ? me.library_access !== false : libraryAccess); }
+function canUpload() { return !me || !(me.tier === "guest" || me.tier === "expired"); }
+function showLibraryPlans() {
+  showPlansSheet("The specialty books come with a plan. Choose one below to read them, ask them questions and study from them.", "plan");
+}
+
 function setShelfTab(tab) {
   shelfTab = tab;
   document.querySelectorAll("#view-shelf .subtab").forEach((t) => t.classList.toggle("is-active", t.dataset.shelftab === tab));
@@ -586,6 +597,7 @@ async function loadSpecialtyShelf() {
   try {
     const lib = await api("/api/ask/library");
     shelfCatalog = lib.specialties;
+    libraryAccess = lib.library_access !== false;
     shelfInLibrary = new Set(lib.in_library || []);
   } catch (e) {
     return alertMsg("Couldn't load the specialty books: " + e.message);
@@ -608,9 +620,52 @@ function renderMyShelf() {
   empty.hidden = books.length > 0;
   empty.innerHTML = shelfBooks.length && words.length
     ? `<p>No book on your shelf matches “${escapeHtml(shelfQuery)}”.</p>`
-    : `<p>No books yet.</p><p class="muted">Tap + to upload your first PDF.</p>`;
+    : startCardsHtml();
+  empty.classList.toggle("is-start", !shelfBooks.length);
   renderShelf(grid, books);
 }
+
+// The first screen, on a shelf with no books yet: things that work right now, each one tap away.
+function startCardsHtml() {
+  const card = (key, icon, title, text, cls = "") =>
+    `<button class="start-card${cls}" data-start="${key}"><span class="start-ic">${ic(icon)}</span>` +
+    `<span class="start-txt"><strong>${title}</strong><small>${text}</small></span></button>`;
+  const locked = libraryLocked();
+  const cards = [];
+  if (canUpload()) cards.push(card("upload", "upload", "Upload your first book", "Read it, ask it questions, make summaries, quizzes and flashcards", " is-main"));
+  if (!locked) cards.push(card("spec", "hospital", "Open the specialty books", "Ready to read and to ask, included in your plan"));
+  cards.push(card("ix", "arrow-left-right", "Check two drugs", "Example: warfarin with ibuprofen"));
+  cards.push(card("drug", "pill", "Look up a drug", "Example: metformin, its doses and warnings"));
+  cards.push(card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more"));
+  if (locked) cards.push(card("spec", "lock", "See the specialty books", "They come with a plan"));
+  if (!canUpload()) cards.push(card("plans", "sparkles", "Add your own books", "Uploading comes with a plan"));
+  return `<p class="start-title">Start here</p><div class="start-cards">${cards.join("")}</div>`;
+}
+
+function openTab(id) {
+  const tab = document.querySelector(`#tabbar .tab[data-tab="${id}"]`);
+  if (tab) tab.click();
+}
+
+document.getElementById("shelf-empty").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-start]");
+  if (!b) return;
+  const what = b.dataset.start;
+  if (what === "upload") return document.getElementById("btn-add-book").click();
+  if (what === "plans") return showPlansSheet("Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
+  if (what === "spec") return setShelfTab("spec");
+  if (what === "calc") return openTab("view-calc");
+  openTab("view-drugs");
+  if (what === "drug") {
+    drugsTab("lookup");
+    if (!lookupDrug) setLookupDrug("Metformin");
+    return;
+  }
+  drugsTab("interactions");
+  if (interactionDrugs.length) return;   // their own list is not touched
+  await addInteractionDrug("Warfarin");
+  await addInteractionDrug("Ibuprofen");
+});
 
 function renderSpecialtyShelf() {
   const grid = document.getElementById("shelf-spec-grid");
@@ -631,6 +686,7 @@ function renderSpecialtyShelf() {
     books = spec ? spec.books : [];
   }
   document.getElementById("shelf-specialty").disabled = words.length > 0;
+  document.getElementById("shelf-spec-lock").hidden = !libraryLocked();
   empty.hidden = books.length > 0;
   if (!words.length && shelfSpecialty) empty.innerHTML = comingSoonHtml(shelfSpecialty);
   else empty.textContent = words.length ? `No specialty book matches “${shelfQuery}”.` : "No specialty libraries yet.";
@@ -661,7 +717,14 @@ function bookTile(book, { shared = false, list = false } = {}) {
   // The real cover (page 1) replaces the 📘 placeholder once it loads --
   // see loadCoverThumbs. A chosen cover colour still shows until then.
   btn.innerHTML = `<div class="book-cover"${coverStyle} data-cover="${book.book_id}" data-shared="${shared ? 1 : 0}">${ic("book", " cover-ic")}${dot}</div>`;
-  btn.addEventListener("click", () => openBook(book.book_id));
+  const locked = shared && libraryLocked();
+  const open = () => (locked ? showLibraryPlans() : openBook(book.book_id));
+  if (locked) {
+    wrap.classList.add("is-locked");
+    btn.setAttribute("aria-label", `${book.title}: comes with a plan`);
+    btn.insertAdjacentHTML("beforeend", `<span class="lock-badge">${ic("lock")}</span>`);
+  }
+  btn.addEventListener("click", open);
 
   // The title is its own control: in the grid a long one is cut to two
   // lines, and a tap shows it whole (a tap on the cover opens the book).
@@ -673,7 +736,7 @@ function bookTile(book, { shared = false, list = false } = {}) {
     title.classList.add("book-row-title");
     const pages = book.page_count ? `<span class="book-row-meta">${Number(book.page_count)} pages</span>` : "";
     title.innerHTML = `<span>${escapeHtml(book.title)}</span>${pages}`;
-    title.addEventListener("click", () => openBook(book.book_id));
+    title.addEventListener("click", open);
   } else {
     title.setAttribute("role", "button");
     title.tabIndex = 0;
@@ -681,6 +744,7 @@ function bookTile(book, { shared = false, list = false } = {}) {
   }
   wrap.appendChild(btn);
   wrap.appendChild(title);
+  if (locked && !book.in_library) return wrap;
   if (shared) {
     // Specialty books are the library's: no rename/colour/delete menu, but a
     // toggle that shows the book in My books as well (or takes it off).
@@ -1565,7 +1629,7 @@ async function openBook(bookId) {
   try {
     book = await api(`/api/books/${bookId}`);
   } catch (e) {
-    alertMsg("Couldn't open that book: " + e.message);
+    if (!e.limit) alertMsg("Couldn't open that book: " + e.message);   // e.limit: the plans are already shown
     return false;
   }
   currentBook = book;
@@ -4486,6 +4550,100 @@ let askBusy = false;
 let askPollTimer = null;
 let askIndexingOwn = new Set();  // own books whose index job this tab started
 
+// The books that can be ticked now: indexed, and not a specialty book this user has no plan for.
+function askUsableBooks() {
+  if (!askLib) return [];
+  return (libraryLocked() ? askLib.my_books : askAllBooks()).filter((b) => b.qa_indexed);
+}
+
+// Ask opens ready to use: the user's specialty library (their only indexed book without one) is chosen for them once
+// per visit; whatever they tick or clear after that stays.
+let askPreselected = false;
+function askPreselect() {
+  if (askPreselected || !askLib || !me || askSelected.size || askThread.length) return;
+  askPreselected = true;
+  const mine = askLib.my_books.filter((b) => b.qa_indexed);
+  const spec = !libraryLocked() && me.specialty && askLib.specialties.find((s) => s.name === me.specialty);
+  const ready = spec ? spec.books.filter((b) => b.qa_indexed) : [];
+  const many = me.is_admin || !!(me.plan && me.plan.features && me.plan.features.multi_book);  // Basic asks one book at a time
+  if (ready.length) ready.slice(0, many ? askLib.max_books : 1).forEach((b) => askSelected.add(b.book_id));
+  else if (mine.length === 1) askSelected.add(mine[0].book_id);
+}
+
+const ASK_EXAMPLES = {
+  "Psychiatry": ["First-line treatment for bipolar depression?", "How is lithium monitored?", "Criteria for major depressive disorder?"],
+  "Internal Medicine": ["How is DKA managed in the first hours?", "Causes of hyponatremia and the approach to it?", "When is anticoagulation started in atrial fibrillation?"],
+  "Cardiology": ["Initial treatment of acute heart failure?", "When is anticoagulation started in atrial fibrillation?", "ECG signs of pericarditis?"],
+  "Pediatrics": ["How is dehydration graded in a child?", "Treatment of croup by severity?", "Red flags in a febrile infant?"],
+  "Surgery": ["Signs and workup of acute appendicitis?", "Management of small bowel obstruction?", "How is acute cholecystitis graded?"],
+  "Obstetrics and Gynecology": ["Management of severe preeclampsia?", "Causes of postpartum hemorrhage and first steps?", "Workup of a suspected ectopic pregnancy?"],
+  "Emergency Medicine": ["First steps in anaphylaxis?", "Initial management of septic shock?", "When is a head CT needed after minor head injury?"],
+  "Neurology": ["Who can have thrombolysis for ischemic stroke?", "Treatment of status epilepticus, step by step?", "Red flags in a new headache?"],
+};
+
+// Above an empty conversation: example questions when books are chosen, or the quickest way to choose some.
+function renderAskStart() {
+  const box = document.getElementById("ask-start");
+  if (!askLib || askThread.length) { box.hidden = true; return; }
+  let html = "";
+  if (askSelected.size) {
+    const spec = libraryLocked() ? null : askLib.specialties.find((s) => ASK_EXAMPLES[s.name] && s.books.some((b) => askSelected.has(b.book_id)));
+    if (spec) {
+      html = `<p class="start-title">Try a question</p><div class="ask-examples">` +
+        ASK_EXAMPLES[spec.name].map((q) => `<button class="ask-example" data-ask-example="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join("") + `</div>`;
+    }
+  } else if (!libraryLocked()) {
+    const stocked = askLib.specialties.filter((s) => s.books.some((b) => b.qa_indexed));
+    if (stocked.length && !(me && me.specialty && stocked.some((s) => s.name === me.specialty))) {
+      html = `<p class="start-title">What is your specialty?</p><p class="muted">Ask opens on its books, now and next time.</p><div class="ask-examples">` +
+        stocked.map((s) => `<button class="ask-example" data-ask-specialty="${escapeHtml(s.name)}">${escapeHtml(s.name)}</button>`).join("") + `</div>`;
+    }
+  } else if (!askLib.my_books.length) {
+    html = `<p class="start-title">Cited answers from your books</p><div class="start-cards">` +
+      (canUpload()
+        ? `<button class="start-card is-main" data-ask-go="upload"><span class="start-ic">${ic("upload")}</span><span class="start-txt"><strong>Upload a book to ask</strong><small>Your own medical PDF</small></span></button>`
+        : "") +
+      `<button class="start-card" data-ask-go="drug"><span class="start-ic">${ic("pill")}</span><span class="start-txt"><strong>Ask about a drug</strong><small>Answers from its official label</small></span></button>` +
+      `<button class="start-card" data-ask-go="plans"><span class="start-ic">${ic("lock")}</span><span class="start-txt"><strong>Ask the specialty books</strong><small>They come with a plan</small></span></button></div>`;
+  }
+  box.innerHTML = html;
+  box.hidden = !html;
+}
+
+document.getElementById("ask-start").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.askExample) {
+    const input = document.getElementById("ask-question");
+    input.value = b.dataset.askExample;
+    input.focus();
+    return;
+  }
+  if (b.dataset.askSpecialty) {
+    b.disabled = true;
+    try {
+      const r = await api("/api/me/specialty", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ specialty: b.dataset.askSpecialty }),
+      });
+      me.specialty = r.specialty;
+    } catch (err) {
+      b.disabled = false;
+      return alertMsg(err.message);
+    }
+    askSpecialty = me.specialty;
+    askPreselected = false;
+    askPreselect();
+    applyPreferredSpecialty();
+    renderAskLibrary();
+    return;
+  }
+  if (b.dataset.askGo === "plans") return showLibraryPlans();
+  if (b.dataset.askGo === "drug") { openTab("view-drugs"); return drugsTab("lookup"); }
+  openTab("view-shelf");
+  setShelfTab("mine");
+  document.getElementById("btn-add-book").click();
+});
+
 function askAllBooks() {
   if (!askLib) return [];
   return askLib.my_books.concat(...askLib.specialties.map((s) => s.books));
@@ -4499,13 +4657,15 @@ async function loadAskLibrary({ quiet = false } = {}) {
     return;
   }
   if (askLib.max_upload_mb) maxUploadMb = askLib.max_upload_mb;
+  libraryAccess = askLib.library_access !== false;
   // A tick on a book that has since been removed (or lost its index) would
   // make the next question fail, so it is dropped here.
-  const askable = new Set(askAllBooks().filter((b) => b.qa_indexed).map((b) => b.book_id));
+  const askable = new Set(askUsableBooks().map((b) => b.book_id));
   askSelected.forEach((id) => { if (!askable.has(id)) askSelected.delete(id); });
   const names = askLib.specialties.map((s) => s.name);
   if (!askSpecChosen && preferredSpecialty(names)) askSpecialty = preferredSpecialty(names);
   if (!names.includes(askSpecialty)) askSpecialty = firstStocked(askLib.specialties);
+  askPreselect();
   // A background refresh must not rebuild the list under a title being typed.
   if (!(quiet && askEditingId)) renderAskLibrary();
 
@@ -4526,6 +4686,13 @@ function askRowHtml(b, { shared, label }) {
   const edit = admin ? `<button class="mini-btn" data-rename="${b.book_id}" title="Edit title">${ic("pencil")}</button>` : "";
   const open = `<button class="mini-btn" data-open="${b.book_id}" title="Open the book">${ic("book-open")}</button>`;
   const cover = coverButtonHtml(b.book_id, shared);
+  if (shared && libraryLocked()) {
+    return (
+      `<div class="check-row is-disabled is-locked">${cover}` +
+      `<span class="check-title">${shown}${pages ? `<span class="check-sub">${pages}</span>` : ""}</span>` +
+      `<button class="mini-btn" data-library-plans="1" title="Comes with a plan" aria-label="Comes with a plan">${ic("lock")}</button></div>`
+    );
+  }
   if (admin && askEditingId === b.book_id) {
     // Inline title editor (window.prompt is unreliable inside Telegram).
     return (
@@ -4593,9 +4760,9 @@ function askListHtml(books, { shared }) {
     .map((o) => {
       if (o.book) return askRowHtml(o.book, { shared });
       const vols = groups.get(o.key).slice().sort((a, b) => a.volume - b.volume);
-      const ready = vols.filter((b) => b.qa_indexed).map((b) => b.book_id);
+      const ready = shared && libraryLocked() ? [] : vols.filter((b) => b.qa_indexed).map((b) => b.book_id);
       const n = vols.length;
-      const sub = `${n} volume${n === 1 ? "" : "s"}` + (ready.length < n ? ` · ${ready.length} ready` : "");
+      const sub = `${n} volume${n === 1 ? "" : "s"}` + (ready.length < n && !(shared && libraryLocked()) ? ` · ${ready.length} ready` : "");
       const head =
         `<label class="check-row vol-head${ready.length ? "" : " is-disabled"}">` +
         `<input type="checkbox" data-group="${ready.join(",")}" ${ready.length ? "" : "disabled"} />` +
@@ -4675,7 +4842,7 @@ function renderAskLibrary() {
 
 function renderAskSpecActions() {
   const spec = askLib && askLib.specialties.find((x) => x.name === askSpecialty);
-  const ready = spec ? spec.books.filter((b) => b.qa_indexed) : [];
+  const ready = spec && !libraryLocked() ? spec.books.filter((b) => b.qa_indexed) : [];
   const btn = document.getElementById("ask-tick-all");
   btn.hidden = ready.length === 0 || bookQueryWords(askQuery).length > 0;  // ticks one specialty: not while searching
   btn.innerHTML = ready.length && ready.every((b) => askSelected.has(b.book_id)) ? `${ic("square")} Untick all` : `${ic("square-check")} Tick all`;
@@ -4684,15 +4851,18 @@ function renderAskSpecActions() {
 
 function renderAskSelection() {
   renderAskSpecActions();
+  renderAskStart();
+  document.getElementById("ask-spec-lock").hidden = !libraryLocked();
   const n = askSelected.size;
   const titles = askAllBooks().filter((b) => askSelected.has(b.book_id)).map((b) => b.title);
   document.getElementById("ask-res-list").innerHTML = n
     ? `<b>Answering from ${n} resource${n === 1 ? "" : "s"}:</b> ${titles.map(escapeHtml).join(" · ")}`
     : "No resources chosen yet.";
   const hint = document.getElementById("ask-selected");
-  hint.hidden = n > 0;
+  const nothing = libraryLocked() && !!askLib && !askLib.my_books.length;  // no book to choose yet: the cards above say what to do
+  hint.hidden = n > 0 || nothing;
   hint.textContent = "Tap “Choose resources” above to pick the books to answer from.";
-  document.getElementById("ask-choose").classList.toggle("secondary", n > 0);
+  document.getElementById("ask-choose").classList.toggle("secondary", n > 0 || nothing);
   document.getElementById("ask-add-more").hidden = n === 0;
   document.getElementById("ask-send").disabled = n === 0 || askBusy;
   document.getElementById("ask-clear").hidden = n === 0;
@@ -4726,6 +4896,7 @@ function askAnswerHtml(text, sources) {
 }
 
 function renderAskThread() {
+  renderAskStart();
   const box = document.getElementById("ask-thread");
   box.innerHTML = askThread
     .map(
@@ -4813,7 +4984,7 @@ async function askOpenTopic(topicId) {
   }
   askTopicId = topicId;
   askThread = (topic.turns || []).map((t) => ({ q: t.q, a: t.a, sources: t.sources || [] }));
-  const available = new Set(askAllBooks().filter((b) => b.qa_indexed).map((b) => b.book_id));
+  const available = new Set(askUsableBooks().map((b) => b.book_id));
   askSelected.clear();
   (topic.books || []).forEach((b) => { if (available.has(b.book_id)) askSelected.add(b.book_id); });
   document.getElementById("ask-topics").hidden = true;
@@ -5293,6 +5464,7 @@ function wireAskTab() {
         })
         .catch((err) => alertMsg(err.message));
     }
+    if (btn.dataset.libraryPlans) return showLibraryPlans();
     if (btn.dataset.open) return openBook(btn.dataset.open);
     if (btn.id === "ask-tick-all") return askTickAll();
     if (btn.id === "ask-suggest") {
@@ -6681,6 +6853,15 @@ async function loadMe({ prompt = false } = {}) {
   }
   renderAccountUI();
   applyPreferredSpecialty();
+  // What the shelf and Ask draw depends on the plan, and may have been drawn before it was known
+  if (shelfLoaded) renderMyShelf();
+  if (shelfCatalog) renderSpecialtyShelf();
+  if (askLib) {
+    const usable = new Set(askUsableBooks().map((b) => b.book_id));
+    askSelected.forEach((id) => { if (!usable.has(id)) askSelected.delete(id); });
+    askPreselect();
+    if (!askEditingId) renderAskLibrary();
+  }
   if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
   // 🎁 a website guest's free trial: its start (once), or its end with the plans and where to buy (once)
   if (me.promo_message) appDialog(me.promo_message, false);   // the whole text (alertMsg cuts at 250)
@@ -6733,12 +6914,13 @@ function planTableHtml() {
   return plans.map((p) => {
     const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
     const lines = [
+      "All the specialty books, to read and to ask",
       `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
       `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
       "Unlimited drug interaction checks",
     ];
-    if (p.daily_cases) lines.splice(1, 0, `${p.daily_cases} patient practice case${p.daily_cases === 1 ? "" : "s"} a day`);
+    if (p.daily_cases) lines.splice(2, 0, `${p.daily_cases} patient practice case${p.daily_cases === 1 ? "" : "s"} a day`);
     if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
     return `<div class="plan-card${p.tier === current ? " is-current" : ""}">` +
       `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
@@ -6985,7 +7167,7 @@ function renderAccountUI() {
     document.getElementById("guest-banner-text").textContent =
       `${q.questions_left} of ${q.questions_per_day} AI questions left today · no uploads or saving`;
     document.getElementById("guest-limit-q").textContent =
-      `${q.questions_per_day} AI questions a day (Ask, Drug LookUp, Explain)`;
+      `${q.questions_per_day} AI questions a day (Drug LookUp, and books still on your shelf)`;
     if (q.interactions_per_week != null) {
       document.getElementById("guest-limit-ix").textContent = `${q.interactions_per_week} drug interaction checks a week`;
     }
@@ -7084,7 +7266,7 @@ function showWebLogin(note) {
   guestBtn.innerHTML = "🎁 Start free · 3 days of Basic, no sign-up";
   guestBtn.classList.remove("secondary");
   document.getElementById("guest-free-head").innerHTML =
-    "<strong>3 days of Basic free — no sign-up.</strong> Read and highlight books, ask the library, check drug interactions. After that it stays free with:";
+    "<strong>3 days of Basic free — no sign-up.</strong> Read and highlight your own books, ask them questions, check drug interactions. After that it stays free with:";
   pane.insertBefore(guestBtn, document.getElementById("login-user"));
   pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("login-user"));
   document.getElementById("login-leave-guest").hidden = true;
@@ -7145,6 +7327,7 @@ async function doLogin() {
 
 document.querySelectorAll("[data-account]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
 document.querySelectorAll("[data-open-login]").forEach((b) => b.addEventListener("click", () => openLoginSheet()));
+document.querySelector("#shelf-spec-lock [data-library-plans]").addEventListener("click", showLibraryPlans);
 document.querySelectorAll("[data-open-plans]").forEach((b) => b.addEventListener("click", () => showPlansSheet("Keep everything after your free days with a plan.")));
 document.getElementById("login-go").addEventListener("click", doLogin);
 document.getElementById("login-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); doLogin(); } });

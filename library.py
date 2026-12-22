@@ -153,6 +153,28 @@ def is_shared_ref(entry: dict | None) -> bool:
     return bool(entry) and entry.get("source") == SHARED_SOURCE
 
 
+def usable_books(user_id: int) -> dict:
+    """list_books without the specialty books when this user has no plan for them (subscriptions.library_access)."""
+    import subscriptions  # lazy: keeps the import graph flat
+    books = _load(user_id)
+    if not any(is_shared_ref(b) for b in books.values()) or subscriptions.library_access(user_id):
+        return books
+    return {bid: b for bid, b in books.items() if not is_shared_ref(b)}
+
+
+def usable_book(user_id: int, book_id: str) -> dict | None:
+    """get_book, or None for a specialty book this user has no plan for."""
+    import subscriptions
+    book = _load(user_id).get(book_id)
+    return None if is_shared_ref(book) and not subscriptions.library_access(user_id) else book
+
+
+def unusable_text(user_id: int, book_id: str) -> str:
+    """Why usable_book gave None, for the chat."""
+    import subscriptions
+    return subscriptions.LIBRARY_LOCKED if is_shared_ref(_load(user_id).get(book_id)) else "That book isn't available anymore."
+
+
 def own_books(user_id: int) -> dict:
     """The user's own uploads/deliveries (no specialty references) -- what counts toward the shelf limit."""
     return {bid: b for bid, b in _load(user_id).items() if not is_shared_ref(b)}

@@ -90,7 +90,7 @@ def test_start_text():
         # A new person: the free days, three real things to try, an "Open app" Web App button; the trial then starts.
         welcome, buttons, sent = _start(5101)
         assert f"{TRIAL_DAYS} days of Medical Toolkit Basic free" in welcome and "no sign-up" in welcome, welcome
-        for thing in ("highlight", "Ask the library", "interactions"):
+        for thing in ("highlight", "Ask your book", "interactions"):
             assert thing in welcome, (thing, welcome)
         assert buttons and buttons[0].text == "📚 Open app" and buttons[0].web_app is not None
         assert subscriptions.get_status(5101).get("trial", {}).get("started_at")
@@ -112,6 +112,7 @@ def test_start_text():
         promos._mark_trial(5104, {"refused": "test"})
         welcome, buttons, _ = _start(5104)
         assert "Guest mode is free" in welcome and "days of Medical Toolkit Basic free" not in welcome, welcome
+        assert "Upload" not in welcome and "calculators" in welcome, welcome     # only what a guest can use
         assert buttons[0].text == "📚 Open app"
 
         # A paying user and the admin: the usual welcome and button.

@@ -63,7 +63,7 @@ class FlashcardStates(StatesGroup):
 @router.callback_query(F.data == "study:flashcards")
 async def handle_study_flashcards(callback: CallbackQuery):
     await callback.answer()
-    books = library.list_books(accounts.data_uid(callback.from_user.id))
+    books = library.usable_books(accounts.data_uid(callback.from_user.id))
     if not books:
         await callback.message.answer("Upload a book first (✂️ PDF Splitter or 📚 Book Shelf), then come back here.")
         return
@@ -92,9 +92,9 @@ async def handle_pick_book(callback: CallbackQuery):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
     user_id = accounts.data_uid(callback.from_user.id)
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
     await _send_book_menu(callback.message.answer, user_id, book_id, book["title"])
 
@@ -103,9 +103,9 @@ async def handle_pick_book(callback: CallbackQuery):
 async def handle_gen_pick(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
-    book = library.get_book(accounts.data_uid(callback.from_user.id), book_id)
+    book = library.usable_book(accounts.data_uid(callback.from_user.id), book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(accounts.data_uid(callback.from_user.id), book_id))
         return
     chapters = book.get("chapters") or []
     if not chapters:
@@ -128,7 +128,7 @@ async def handle_chapter_toggle(callback: CallbackQuery, state: FSMContext):
         await callback.answer()
         return
 
-    book = library.get_book(accounts.data_uid(callback.from_user.id), book_id)
+    book = library.usable_book(accounts.data_uid(callback.from_user.id), book_id)
     chapters = (book or {}).get("chapters") or []
     if book is None or not (0 <= index < len(chapters)):
         await callback.answer("That chapter isn't available anymore.", show_alert=True)
@@ -236,9 +236,9 @@ async def _generate(answer_fn, user_id: int, book_id: str, chapter_indices: list
 
 
 async def _generate_cards(answer_fn, user_id: int, book_id: str, chapter_indices: list[int], num_cards: int):
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await answer_fn("That book isn't available anymore.")
+        await answer_fn(library.unusable_text(user_id, book_id))
         return
     all_chapters = book.get("chapters") or []
     try:
@@ -315,7 +315,7 @@ def _own_book(user_id: int, book_id: str):
     """The presser's own book, or None. Button data can be forged, so every book id from it is checked."""
     if not isinstance(book_id, str) or not book_id.isalnum():
         return None
-    return library.get_book(user_id, book_id)
+    return library.usable_book(user_id, book_id)
 
 
 @router.callback_query(F.data.startswith("flash:review:"))
@@ -328,7 +328,7 @@ async def handle_start_review(callback: CallbackQuery, state: FSMContext):
         return
     user_id = accounts.data_uid(callback.from_user.id)
     if _own_book(user_id, book_id) is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
     queue = _REVIEW_QUEUE_FN.get(mode, _REVIEW_QUEUE_FN["due"])(user_id, book_id, chapter_index)
     if not queue:
@@ -344,9 +344,9 @@ async def handle_chapter_filter_menu(callback: CallbackQuery):
     await callback.answer()
     book_id = callback.data.split(":", 2)[2]
     user_id = accounts.data_uid(callback.from_user.id)
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
 
     breakdown = flashcards.chapter_breakdown(user_id, book_id)
@@ -373,7 +373,7 @@ async def handle_chapter_filter_pick(callback: CallbackQuery):
         return
     user_id = accounts.data_uid(callback.from_user.id)
     if _own_book(user_id, book_id) is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
 
     await callback.message.answer(
@@ -462,9 +462,9 @@ async def handle_export(callback: CallbackQuery):
         await callback.message.answer(str(e))
         return
     await callback.answer("Building .apkg...")
-    book = library.get_book(user_id, book_id)
+    book = library.usable_book(user_id, book_id)
     if book is None:
-        await callback.message.answer("That book isn't available anymore.")
+        await callback.message.answer(library.unusable_text(user_id, book_id))
         return
 
     cards = flashcards.get_deck(user_id, book_id)
