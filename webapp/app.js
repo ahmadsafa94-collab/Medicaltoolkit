@@ -7247,7 +7247,7 @@ function openLoginSheet(note) {
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.free_account
-        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, choose Renewal in the shop and give the username ${me.username}.`
+        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, choose Existing account (or Renewal) in the shop and give the username ${me.username}.`
       : me.tier === "expired"
         ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
         : me.username

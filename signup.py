@@ -273,7 +273,9 @@ def _bring_guest(gid: int, name: str, created: bool) -> None:
     until = subscriptions.get_status(gid).get("premium_until")
     promos._set_trial(gid, keep="signup")               # first: from here on nothing deletes the guest's files
     data_migration.merge_user_data(gid, uid)
-    if created and status and until and until > time.time():
+    # once per account; also when it was made earlier, as after a first try at moving that failed
+    first = created or not subscriptions.get_status(uid).get("trial")
+    if first and (accounts.account(name) or {}).get("access") == "free" and status and until and until > time.time():
         subscriptions.carry_trial(uid, until, int(status["remaining"]))
     subscriptions.end_trial(gid)
     logger.info("sign-up: guest %s is now account %s", gid, name)

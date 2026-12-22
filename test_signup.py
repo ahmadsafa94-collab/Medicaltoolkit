@@ -199,6 +199,7 @@ def check_existing():
     uid = accounts.account_data_id(out["username"])
     assert not out["guest_moved"] and not library.list_books(uid)
     assert signup.sign_in("retry@example.com", "email", gid, "6.6.6.2")["guest_moved"] and len(library.list_books(uid)) == 1
+    assert subscriptions.tier_of(uid) == "basic"                 # with the rest of its trial
     # refused requests take no memory
     before = len(signup._hits)
     for i in range(50):
