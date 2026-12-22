@@ -439,7 +439,9 @@ def create_free(email, how: str) -> str:
     """A free account for the proven owner of this email address (signup.py). Returns its username. The password is
     random and never shown: they sign in the same way again."""
     with _lock:
-        name = free_username_for_email(clean_email(email))
+        # with digits, so it can't take a username someone is just buying
+        base = free_username_for_email(clean_email(email))[:24].rstrip("._-")
+        name = next(n for n in (f"{base}.{secrets.randbelow(9000) + 1000}" for _ in range(1000)) if n not in _load())
         create_account(name, note=f"Signed up on the website ({how})", email=email, days=1, tier="basic")
         now = time.time()
         _update(name, lambda a: a.update(access="free", signup=how, access_days=0, expires_at=now))
@@ -583,10 +585,9 @@ def shop_renew_problem(acct: dict | None, tier: str, days, now: float | None = N
     return None
 
 
-def email_in_use(email, free_too: bool = True) -> bool:
-    """free_too=False: not counting a free account, which a purchase with its email takes over (shop_create)."""
+def email_in_use(email) -> bool:
     email = clean_email(email)
-    return bool(email) and any(a.get("email") == email and (free_too or a.get("access") != "free") for a in _load().values())
+    return bool(email) and any(a.get("email") == email for a in _load().values())
 
 
 def _first_plan(a: dict, now: float) -> None:
@@ -596,28 +597,6 @@ def _first_plan(a: dict, now: float) -> None:
     a["access"] = "full"
     a["spend_from"] = now
     a["spend_before"] = cost_ledger.spend_between([a.get("web_id"), a.get("telegram_id")], now)
-
-
-def _take_over_free(name: str, email) -> None:
-    """A new account is bought with the email of a free account: that account becomes it, with everything in it, under
-    the bought username (the caller sets its password and plan). Hold _lock."""
-    email = clean_email(email)
-    data = _load()
-    old = next((n for n, a in data.items() if email and a.get("email") == email and a.get("access") == "free"), None)
-    if old is None or (old != name and name in data):
-        return
-    if data[old].get("disabled"):
-        raise AccountError("Another account already uses that email address.")
-    end_web_sessions(old)                       # the buyer signs in again, with what they bought
-    data[name] = data.pop(old)
-    _save(data)
-    if old != name:
-        try:
-            if os.path.exists(os.path.join(_LOG_DIR, f"{old}.jsonl")) and not os.path.exists(os.path.join(_LOG_DIR, f"{name}.jsonl")):
-                os.replace(os.path.join(_LOG_DIR, f"{old}.jsonl"), os.path.join(_LOG_DIR, f"{name}.jsonl"))
-        except OSError:
-            pass
-    log_event(name, {"kind": "created", "detail": f"free account {old} became this bought one"})
 
 
 def username_by_email(email) -> str | None:
@@ -668,18 +647,12 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
                 reset_password(name, str(password or ""))
             return {"username": name, "tier": clean_tier(acct.get("tier")), "expires_at": acct.get("expires_at"),
                     "again": True}
-        _take_over_free(name, email)
-        if (_load().get(name) or {}).get("access") == "free" and _load()[name].get("email") == clean_email(email):
-            reset_password(name, str(password or ""))
-            now = time.time()
-
-            def start(a):
-                _first_plan(a, now)
-                a.update(tier=tier, note=note, access_start=now, access_days=clean_days(days),
-                         expires_at=now + clean_days(days) * 86400)
-            _update(name, start)
-        else:
-            create_account(name, password, note, email, days, tier)
+        # The email of a free account (signup.py), made after the check before payment: the order isn't refused, the new
+        # account just goes without it. A bought email is only typed, never proven, so it can't open that account.
+        holder = username_by_email(email)
+        if holder and (_load().get(holder) or {}).get("access") == "free":
+            email = None
+        create_account(name, password, note, email, days, tier)
         _set_shop_note(note, name, "done")
         acct = _load().get(name) or {}
     return {"username": name, "tier": tier, "expires_at": acct.get("expires_at"), "again": False}
@@ -776,6 +749,8 @@ def set_email(username, email) -> None:
             raise AccountError("No such account.")
         if email and any(a.get("email") == email for n, a in data.items() if n != name):
             raise AccountError("Another account already uses that email address.")
+        if data[name].get("email") != email:
+            data[name].pop("signup", None)      # the new address isn't proven: no Google or email sign-in (signup.py)
         data[name]["email"] = email
         _save(data)
 

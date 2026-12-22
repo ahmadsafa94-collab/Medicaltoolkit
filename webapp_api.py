@@ -257,6 +257,8 @@ def require_user(request: Request) -> dict:
         if session is None:
             raise ApiError(status_code=401, detail="Your sign-in has expired. Please log in again.")
         user = {"id": session["uid"], "username": session["username"], "web": True, "tg_id": session.get("tg")}
+        if (accounts.account(session["username"]) or {}).get("access") == "free":
+            web_guest.current_ip.set(_client_ip(request))   # a free account's AI also counts for its network
     elif not request.headers.get("x-telegram-init-data") and request.headers.get(web_guest.HEADER) == "1":
         # The website in guest mode (web_guest.py): an anonymous guest id from a signed cookie, guest tier only.
         gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
@@ -4356,8 +4358,10 @@ async def signin_options(request: Request):
 async def _signed_in(request: Request, email: str, how: str) -> JSONResponse:
     gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
     out = await asyncio.to_thread(signup.sign_in, email, how, gid, _client_ip(request), request.headers.get("user-agent", ""))
+    guest_moved = out.pop("guest_moved")
     response = JSONResponse(out)
-    response.delete_cookie(**web_guest.cookie_settings())  # the guest visit is over: its work is in the account
+    if guest_moved:
+        response.delete_cookie(**web_guest.cookie_settings())  # the guest visit is over: its work is in the account
     return response
 
 
@@ -4673,7 +4677,7 @@ async def shop_account_check(request: Request):
     if body.get("email"):
         try:
             email = accounts.clean_email(body.get("email"))
-            out["email_taken"] = accounts.email_in_use(email, free_too=False)
+            out["email_taken"] = accounts.email_in_use(email)
         except accounts.AccountError as e:
             out["email_problem"] = str(e)
     return JSONResponse(out)

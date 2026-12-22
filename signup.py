@@ -7,10 +7,12 @@ Nothing shows until the owner adds the keys (Railway variables):
 Both prove who owns the email address, and the address is what an account is found by:
   * no account with it: a free account (accounts.create_free: access "free", so guest limits), and a guest's work moves
     in: their books, notes and cards, and what is left of their 3 free days (promos). No new trial comes with it.
-  * an account with it (a free one, or one bought with this email): signed in to it, like with its password. A guest's
-    work joins a free account; a bought account works as with a password login (promos.web_guest_left).
-  * an account the admin uses, or a disabled one: refused; the password is the only way in for an admin.
-A plan bought later goes on the same account, with everything in it (accounts.shop_create / shop_renew).
+  * an account that was made this way (also once it has a plan): signed in to it, and a guest's work joins it.
+  * any other account with it is refused: its username and password are the way in. The email on a bought account was
+    only typed at the shop, never proven, so its owner and the owner of the address may be two people.
+  * an account the admin uses, or a disabled one: refused.
+A plan is bought for the free account by its username (shop: Renewal, accounts.shop_renew) and keeps
+everything in it. A new account can't be bought with its email: that would let anyone who types it in.
 
 Codes and Google sign-ins in progress are kept in memory only (minutes; a restart means asking again). A code is stored as
 a hash, works once, for 10 minutes and 5 tries, and only together with the random ticket its own browser was given.
@@ -80,14 +82,13 @@ def _allowed(checks) -> bool:
     now = time.time()
     with _lock:
         for key, limit, secs in checks:
-            _hits[key] = [t for t in _hits.get(key, []) if t > now - secs]
-            if len(_hits[key]) >= limit:
+            if sum(1 for t in _hits.get(key, ()) if t > now - secs) >= limit:
                 return False
-        for key, _, _ in checks:
-            _hits[key].append(now)
         if len(_hits) > 20000:
-            for key in [k for k, v in _hits.items() if not v or v[-1] < now - 86400]:
+            for key in [k for k, v in _hits.items() if v[-1] < now - 86400]:
                 _hits.pop(key, None)
+        for key, _, secs in checks:
+            _hits[key] = [t for t in _hits.get(key, ()) if t > now - secs] + [now]
     return True
 
 
@@ -240,7 +241,7 @@ def google_finish(key) -> str:
 # ---------------------------------------------------------------------------
 
 def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "") -> dict:
-    """The proven owner of `email` is signed in: {token, username, created}. `guest_id`: this browser's guest, if any."""
+    """The proven owner of `email` is signed in: {token, username, created, guest_moved}. `guest_id`: this browser's guest, if any."""
     created = False
     with _lock:
         name = accounts.username_by_email(email)
@@ -251,22 +252,22 @@ def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "
                 raise SignupError("Too many new accounts from this network today. Please try again tomorrow.")
             name = accounts.create_free(email, how)
             created = True
-    if accounts.is_admin_account(name):
-        raise SignupError("Log in to this account with its username and password.")
+    acct = accounts.account(name) or {}
+    if accounts.is_admin_account(name) or not acct.get("signup"):
+        raise SignupError("This email belongs to an account with a username and password. Log in with those.")
+    moved = True
     if guest_id is not None and accounts.is_guest_id(guest_id):
         try:
-            _bring_guest(int(guest_id), name, created)
+            with _lock:                         # one at a time: two sign-ins with the same guest
+                _bring_guest(int(guest_id), name, created)
         except Exception:
+            moved = False                       # the browser keeps its guest cookie: the next sign-in tries again
             logger.exception("sign-up: guest %s couldn't be brought into %s", guest_id, name)   # never fails the sign-in
-    return {"token": accounts.start_session(name, device, f"website, {how}"), "username": name, "created": created}
+    return {"token": accounts.start_session(name, device, f"website, {how}"), "username": name, "created": created,
+            "guest_moved": moved}
 
 
 def _bring_guest(gid: int, name: str, created: bool) -> None:
-    acct = accounts.account(name) or {}
-    if acct.get("access") != "free":
-        exp = acct.get("expires_at")
-        promos.web_guest_left(gid, (acct.get("access") or "full") == "full" and (not exp or exp > time.time()))
-        return
     uid = accounts.account_data_id(name)
     status = subscriptions.credit_status(gid)          # its running trial, or None
     until = subscriptions.get_status(gid).get("premium_until")

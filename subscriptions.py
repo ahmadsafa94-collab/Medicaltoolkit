@@ -976,8 +976,9 @@ def consume(user_id: int, feature: str, units: int = 1, _probe: bool = False) ->
 
 
 def _is_web_guest(user_id: int) -> bool:
+    """...or a free account (signup.py), which has the same allowance."""
     import accounts
-    return accounts.is_guest_id(user_id)
+    return accounts.is_guest_id(user_id) or (accounts.linked_account(int(user_id)) or {}).get("access") == "free"
 
 
 def refund(user_id: int, feature: str, units: int = 1) -> None:

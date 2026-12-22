@@ -3,9 +3,9 @@ Free accounts with Google or an emailed code (signup.py; owner, 22 Dec 2026).
   1. nothing is offered without keys; codes: right one once, wrong ones, expiry, tries, another browser's ticket, limits;
   2. a guest on the trial signs up: their book, cards and the rest of the trial move in, the specialty library stays
      locked, the hourly cleanup never deletes their files; signing in again finds the same account, no second trial;
-  3. a bought account is found by its email; an admin's or a disabled one is refused;
-  4. buying: with the free account's email under another username, or renewing it, keeps everything in it, and trial use
-     isn't charged to the plan; the shop's check says the email is free; a username of someone else stays refused;
+  3. bought, admin and disabled accounts are refused; a failed move is tried again; network limits;
+  4. buying with a free account's email never opens it; a plan bought for the free account keeps everything in it, and
+     trial use isn't charged to the plan;
   5. Google: state, cookie, nonce, audience, expiry, unverified email, one use;
   6. in the browser: email and Google sign-up from the trial, the free account after its trial, a cancelled Google.
 Run: python test_signup.py  (prints "SIGNUP OK"). SIGNUP_SHOTS=dir saves screenshots.
@@ -14,6 +14,7 @@ import base64
 import http.server
 import json
 import os
+import re
 import shutil
 import threading
 import time
@@ -137,7 +138,8 @@ def check_guest_moves_in():
     end = subscriptions.get_status(gid)["premium_until"]
     assert end > time.time()
     out = signup.sign_in("ann.lee@example.com", "email", gid, "5.5.5.1")
-    assert out["created"] and out["username"] == "ann.lee"
+    name = out["username"]
+    assert out["created"] and out["guest_moved"] and re.fullmatch(r"ann\.lee\.\d{4}", name)
     s = accounts.web_session(out["token"])
     uid = s["uid"]
     assert not accounts.is_guest_id(uid) and accounts.is_data_id(uid)
@@ -155,12 +157,12 @@ def check_guest_moves_in():
     # another browser, another guest's trial: the same account, its work joins, the trial isn't longer
     gid2, path2 = _guest("5.5.5.2")
     again = signup.sign_in("ann.lee@example.com", "google", gid2, "5.5.5.2")
-    assert not again["created"] and again["username"] == "ann.lee" and len(library.list_books(uid)) == 2 and os.path.exists(path2)
+    assert not again["created"] and again["username"] == name and len(library.list_books(uid)) == 2 and os.path.exists(path2)
     assert abs(subscriptions.get_status(uid)["premium_until"] - end) < 1
     # after the trial: guest limits, the books are still there
     subscriptions.end_trial(uid)
     assert subscriptions.tier_of(uid) is None and len(library.list_books(uid)) == 2
-    assert ws.webapp_api._access_details(uid, False, "ann.lee")["kind"] == "free"
+    assert ws.webapp_api._access_details(uid, False, name)["kind"] == "free"
     # no guest at all, and a guest without a trial (its network had one)
     assert subscriptions.tier_of(accounts.account_data_id(signup.sign_in("solo@example.com", "email", None, "5.5.5.3")["username"])) is None
     gid3, _ = _guest("5.5.5.1", book=False)
@@ -175,59 +177,79 @@ def check_guest_moves_in():
 
 
 def check_existing():
-    accounts.create_account("buyer", "Pw-12345", "", "buyer@example.com", 30, "pro")
-    out = signup.sign_in("buyer@example.com", "email", None, "6.6.6.1")
-    assert out["username"] == "buyer" and not out["created"] and subscriptions.tier_of(accounts.web_session(out["token"])["uid"]) == "pro"
-    assert accounts.web_login("buyer", "Pw-12345", "6.6.6.1")[1] == "buyer"                      # its password still works
-    assert accounts.web_session(out["token"]) is None                                         # one device, as before
-    accounts.set_disabled("buyer", True)
-    _fails(signup.sign_in, "buyer@example.com", "email", None, "6.6.6.1", text="disabled")
+    # a bought account's email was only typed at the shop: the owner of the address doesn't get in, nor does its buyer
+    accounts.shop_create("buyer", "Pw-12345", "buyer@example.com", "pro", 30, "Order #9 unit 1")
     accounts.create_account("boss", "Pw-12345", "", "boss@example.com", None, "max")
-    accounts._update("boss", lambda a: a.update(telegram_id=999001))
-    _fails(signup.sign_in, "boss@example.com", "google", None, "6.6.6.1", text="username and password")
+    accounts._update("boss", lambda a: a.update(telegram_id=999001, signup="email"))
+    for mail in ("buyer@example.com", "boss@example.com"):
+        _fails(signup.sign_in, mail, "email", None, "6.6.6.1", text="username and password")
+    n = signup.sign_in("gone@example.com", "email", None, "6.6.6.1")["username"]
+    accounts.set_disabled(n, True)
+    _fails(signup.sign_in, "gone@example.com", "email", None, "6.6.6.1", text="disabled")
+    # the admin puts another address on a free account: not proven
+    n = signup.sign_in("first@example.com", "email", None, "6.6.6.1")["username"]
+    accounts.set_email(n, "second@example.com")
+    _fails(signup.sign_in, "second@example.com", "email", None, "6.6.6.1", text="username and password")
+    # a failed move keeps the guest cookie, and the next sign-in brings the work
+    gid, _ = _guest("6.6.6.2")
+    real = signup.data_migration.merge_user_data
+    signup.data_migration.merge_user_data = lambda *a: 1 / 0
+    out = signup.sign_in("retry@example.com", "email", gid, "6.6.6.2")
+    signup.data_migration.merge_user_data = real
+    uid = accounts.account_data_id(out["username"])
+    assert not out["guest_moved"] and not library.list_books(uid)
+    assert signup.sign_in("retry@example.com", "email", gid, "6.6.6.2")["guest_moved"] and len(library.list_books(uid)) == 1
+    # refused requests take no memory
+    before = len(signup._hits)
+    for i in range(50):
+        signup._allowed([("full", 0, 60), (f"x{i}", 5, 60)])
+    assert len(signup._hits) == before
+    # the network's AI allowance also counts for free accounts
+    ws.web_guest.current_ip.set("6.6.6.7")
+    asked = 0
+    for i in range(5):
+        u = accounts.account_data_id(signup.sign_in(f"net{i}@example.com", "email", None, "6.6.6.7")["username"])
+        try:
+            for _ in range(3):
+                subscriptions.consume(u, "questions")
+                asked += 1
+        except subscriptions.QuotaExceeded:
+            pass
+    ws.web_guest.current_ip.set(None)
+    assert asked == ws.web_guest.ip_limit("questions"), asked
     _reset()
 
 
 def check_buying():
     gid, _ = _guest("7.7.7.1")
     old = signup.sign_in("kim@example.com", "email", gid, "7.7.7.1")
-    uid = accounts.account_data_id("kim")
+    name, uid = old["username"], accounts.account_data_id(old["username"])
     cost_ledger.record_carried(uid, 0.2, 1)
-    assert subscriptions.credit_status(uid)["used"] == 20
-    assert accounts.email_in_use("kim@example.com") and not accounts.email_in_use("kim@example.com", free_too=False)
-    # someone else's username is still refused, and nothing changes
-    accounts.create_account("taken", "Pw-12345", "", "t@example.com", 30, "pro")
-    _fails(accounts.shop_create, "taken", "Pw-99999", "kim@example.com", "basic", 30, "Order #1 unit 1", text="already exists")
-    assert accounts.account("kim")["access"] == "free"
-    r = accounts.shop_create("doctor.kim", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")
-    assert r["tier"] == "pro" and not r["again"] and accounts.account("kim") is None
-    assert accounts.account_data_id("doctor.kim") == uid and len(library.list_books(uid)) == 1
-    assert accounts.web_session(old["token"]) is None and accounts.web_login("doctor.kim", "Pw-99999", "7.7.7.1")
-    assert subscriptions.tier_of(uid) == "pro" and subscriptions.library_access(uid)
-    assert subscriptions.account_credit_status("doctor.kim")["used"] == 0          # the trial's use isn't charged to it
-    assert accounts.shop_create("doctor.kim", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")["again"]
-    assert signup.sign_in("kim@example.com", "google", None, "7.7.7.1")["username"] == "doctor.kim"
-    # the same username as the free account's
-    signup.sign_in("same@example.com", "email", None, "7.7.7.2")
-    uid = accounts.account_data_id("same")
-    cost_ledger.record_carried(uid, 0.1, 1)
-    accounts.shop_create("same", "Pw-99999", "same@example.com", "basic", 90, "Order #2 unit 1")
-    assert accounts.account_data_id("same") == uid and subscriptions.tier_of(uid) == "basic" and accounts.web_login("same", "Pw-99999", "7.7.7.2")
-    assert subscriptions.account_credit_status("same")["used"] == 0
+    assert subscriptions.credit_status(uid)["used"] == 20 and accounts.email_in_use("kim@example.com")
+    # a new account bought with that email (typed by anyone) never opens the free one; the paid order still goes through
+    accounts.shop_create("thief", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")
+    thief = accounts.web_session(accounts.web_login("thief", "Pw-99999", "7.7.7.9")[0])["uid"]
+    assert thief != uid and not library.list_books(thief) and accounts.account("thief")["email"] is None
+    assert accounts.account(name)["access"] == "free" and accounts.web_session(old["token"])["uid"] == uid
+    assert accounts.shop_create("thief", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")["again"]
+    # a plan for the free account itself: everything stays, the trial's use isn't charged, Google still opens it
+    assert accounts.shop_renew_problem(accounts.account(name), "max", 30) is None
+    assert accounts.shop_renew(name, "max", 30, "Order #2 unit 1")["changed"]
+    a = accounts.account(name)
+    assert a["access"] == "full" and 29 < (a["expires_at"] - time.time()) / 86400 <= 30
+    assert subscriptions.tier_of(uid) == "max" and subscriptions.library_access(uid) and len(library.list_books(uid)) == 1
+    assert subscriptions.account_credit_status(name)["used"] == 0
     cost_ledger.record_carried(uid, 0.05, 2)
-    assert subscriptions.account_credit_status("same")["used"] == 5               # use after it is
-    # a stranger buying under a free account's username with another email doesn't get into it
-    signup.sign_in("victim@example.com", "email", None, "7.7.7.3")
-    _fails(accounts.shop_create, "victim", "Pw-99999", "thief@example.com", "basic", 30, "Order #3 unit 1", text="already exists")
-    # a renewal of the free account
-    assert accounts.shop_renew_problem(accounts.account("victim"), "max", 30) is None
-    assert accounts.shop_renew("victim", "max", 30, "Order #4 unit 1")["changed"]
-    a = accounts.account("victim")
-    assert a["access"] == "full" and subscriptions.tier_of(accounts.account_data_id("victim")) == "max" and 29 < (a["expires_at"] - time.time()) / 86400 <= 30
+    assert subscriptions.account_credit_status(name)["used"] == 5
+    assert not accounts.shop_renew(name, "max", 30, "Order #2 unit 1")["changed"]
+    gid2, path2 = _guest("7.7.7.5")
+    assert signup.sign_in("kim@example.com", "google", gid2, "7.7.7.1")["username"] == name
+    promos.purge_ended_guests(time.time() + 90 * 86400)
+    assert len(library.list_books(uid)) == 2 and os.path.exists(path2)           # a guest's work joins a paid one too
     # the admin gives one days
-    signup.sign_in("gift@example.com", "email", None, "7.7.7.4")
-    accounts.set_access("gift", 10)
-    assert subscriptions.tier_of(accounts.account_data_id("gift")) == "basic"
+    n = signup.sign_in("gift@example.com", "email", None, "7.7.7.4")["username"]
+    accounts.set_access(n, 10)
+    assert subscriptions.tier_of(accounts.account_data_id(n)) == "basic"
     _reset()
 
 
@@ -295,10 +317,10 @@ def check_browser(base, url):
         _shot(page, "code")
         page.fill("#signin-code", code)
         page.click("#signin-go")
-        ws._wait_for(page, "me && me.username === 'browser.mail' && me.promo && me.promo.kind === 'trial'")
+        ws._wait_for(page, "me && me.username.startsWith('browser.mail.') && me.promo && me.promo.kind === 'trial'")
         assert page.is_hidden("#save-work") and page.is_visible("#promo-banner") and page.is_hidden("#guest-banner")
         assert not [c for c in ctx.cookies() if c["name"] == ws.web_guest.COOKIE_NAME]
-        subscriptions.end_trial(accounts.account_data_id("browser.mail"))
+        subscriptions.end_trial(accounts.account_data_id(page.evaluate("me.username")))
         page.reload()
         ws._wait_for(page, "me && me.free_account && me.tier === 'expired'")
         assert "Free account" in page.inner_text("#guest-banner")
@@ -317,9 +339,10 @@ def check_browser(base, url):
         ANSWER["cancel"] = True
         page.click("#signin-google")
         ws._wait_for(page, "document.getElementById('signin-error').textContent.includes('cancelled')")
+        assert "google_error" not in page.url and "login" not in page.url, page.url       # a reload starts clean
         ANSWER["cancel"] = False
         page.click("#signin-google")
-        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.google'")
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username.startsWith('browser.google.')")
         assert "google" not in page.url and not errors, (page.url, errors)
         browser.close()
 

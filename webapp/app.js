@@ -5672,7 +5672,9 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
     loadSigninOptions();
     // The landing page's Log in (?login=1): the login screen, even for a guest visit already going.
     const loginAsked = new URLSearchParams(location.search).get("login") === "1";
-    if (!WEB_TOKEN && new URLSearchParams(location.search).get("google") === "1" && (await finishGoogle())) return;
+    const fromGoogle = new URLSearchParams(location.search).get("google") === "1";
+    if (loginAsked || fromGoogle) history.replaceState(null, "", location.pathname);   // once: a reload starts the app
+    if (!WEB_TOKEN && fromGoogle && (await finishGoogle())) return;
     if (!WEB_TOKEN && (!WEB_GUEST || loginAsked)) {
       // No login wall (owner, 20 Dec 2026): a first visit starts as a guest at once, and /api/me then starts its
       // free trial (promos.on_web_visit: once per guest and per network). Only someone who chose to log in, or
@@ -7244,7 +7246,7 @@ function openLoginSheet(note) {
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.free_account
-        ? "Your free account: your books and work are saved here. Sign in the same way on any device."
+        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, choose Renewal in the shop and give the username ${me.username}.`
       : me.tier === "expired"
         ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
         : me.username
@@ -7342,6 +7344,7 @@ const GOOGLE_ERRORS = {
 };
 
 async function loadSigninOptions() {
+  const code = new URLSearchParams(location.search).get("google_error");   // before the wait: init cleans the address
   try {
     const res = await fetch("/api/web/signin");
     if (res.ok) signinOptions = await res.json();
@@ -7352,7 +7355,6 @@ async function loadSigninOptions() {
   }
   document.getElementById("signin-google").hidden = !signinOptions.google;
   document.getElementById("signin-email-box").hidden = !signinOptions.email;
-  const code = new URLSearchParams(location.search).get("google_error");
   if (code) signinError(GOOGLE_ERRORS[code] || GOOGLE_ERRORS.failed);
   renderSaveWork();
 }

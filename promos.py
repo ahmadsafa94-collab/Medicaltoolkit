@@ -544,7 +544,7 @@ def _apply(gift: dict, key: str) -> tuple[str, float | None, str]:
     if tg:
         tg = int(tg)
         acct = accounts.linked_account(tg)
-        if acct and (acct.get("access") or "full") == "full":
+        if acct and (acct.get("access") or "full") in ("full", "free"):
             state, until, detail = _apply_to_account(acct["username"], key, days)
         else:
             result, until = subscriptions.grant_promo(tg, days, GIFT, IMD_GIFT_CREDITS)
