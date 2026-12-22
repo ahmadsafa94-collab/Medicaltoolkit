@@ -875,7 +875,7 @@ score("apgar", "APGAR score", "Pediatrics", "Newborn condition at 1 and 5 minute
 def _edd(v):
     lmp = v["lmp"]
     today = datetime.date.today()
-    cycle = v.get("cycle") or 28
+    cycle = round(v.get("cycle") or 28)   # whole days: a typed 28 arrives as 28.0
     edd = lmp + datetime.timedelta(days=280 + (cycle - 28))
     days = (today - lmp).days - (cycle - 28)
     if days < 0 or days > 310:

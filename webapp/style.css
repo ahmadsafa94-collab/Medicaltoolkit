@@ -1598,3 +1598,8 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .today { margin: 10px 16px 6px; }
 .today .start-card { min-height: 56px; }
 .today .start-txt small { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* ---------- The offline page (offline.html) ---------- */
+.offline-note { display: flex; align-items: center; gap: 12px; }
+.offline-note p { flex: 1; margin: 0; }
+.offline-note .btn { width: auto; flex: none; margin: 0; }

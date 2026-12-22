@@ -99,6 +99,9 @@ certain groups) and use your clinical judgement.</p>
 """,
         "faq": [
             ("Do the calculators use AI credits?", "No. The calculators are worked out by fixed formulas."),
+            ("Do the calculators work without internet?", "Yes, on the website and the home-screen app. Open the app once "
+             "while you are connected; after that all 53 calculators also open with no connection. Inside Telegram you "
+             "need a connection to open the app."),
             ("Which eGFR formula is used?", "CKD-EPI 2021, the race-free equation. Creatinine clearance uses "
              "Cockcroft-Gault."),
             ("Can I use it on my phone on the ward?", "Yes. It works in any browser, can be added to your home screen "
@@ -410,7 +413,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=8">
+<link rel="stylesheet" href="/site/landing.css?v=9">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>
