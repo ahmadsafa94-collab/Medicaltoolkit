@@ -32,6 +32,7 @@ import book_dupes
 import calculators
 import patients
 import case_practice
+import case_voice
 import book_store
 import cost_ledger
 import asyncio
@@ -1613,6 +1614,47 @@ async def case_message(request: Request):
     if not isinstance(text, str):
         raise ApiError(status_code=400, detail="Type a question, an examination or a test.")
     return JSONResponse(await _case_call(user["id"], case["id"], case_practice.reply, case, text))
+
+
+def _voice_case(request: Request) -> tuple[dict, dict]:
+    """🎙 Voice is a private trial: the admin's own cases, in English (case_voice.py)."""
+    user = require_user(request)
+    if not subscriptions.is_admin(user["id"]):
+        raise ApiError(status_code=403, detail="Voice isn't available yet.")
+    _panel_lock_check(user)
+    case = _case_or_404(user["id"], request.path_params["case_id"])
+    if (case.get("language") or "English") != "English":
+        raise ApiError(status_code=400, detail="Voice works in English cases only.")
+    if case.get("feedback"):
+        raise ApiError(status_code=400, detail="This case is finished.")
+    return user, case
+
+
+async def _voice_call(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except case_voice.VoiceError as e:
+        raise ApiError(status_code=400, detail=str(e))
+
+
+async def case_hear(request: Request):
+    """A recording (WAV) -> {text}: what the student said, for them to check before it is sent."""
+    user, case = _voice_case(request)
+    sound = bytearray()
+    async for chunk in request.stream():
+        sound += chunk
+        if len(sound) > case_voice.MAX_AUDIO_BYTES:
+            raise ApiError(status_code=413, detail=f"Keep each recording under {case_voice.MAX_SECONDS} seconds.")
+    text = await _voice_call(case_voice.listen, user["id"], case["id"], bytes(sound))
+    return JSONResponse({"text": text[:case_practice.MAX_MESSAGE_CHARS]}, headers={"X-Voice-Cost": str(case_voice.cost(case["id"]))})
+
+
+async def case_say(request: Request):
+    """The patient's opening words (0) or message n-1 as MP3."""
+    user, case = _voice_case(request)
+    sound = await _voice_call(case_voice.speak, user["id"], case, request.path_params["index"])
+    return Response(sound, media_type="audio/mpeg",
+                    headers={"Cache-Control": "no-store", "X-Voice-Cost": str(case_voice.cost(case["id"]))})
 
 
 async def case_finish(request: Request):
@@ -4259,7 +4301,7 @@ async def me_endpoint(request: Request):
         tier = "account" if full else "expired"  # a paid account whose Premium has ended
     else:
         tier = "premium" if full else "guest"
-    out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
+    out = {"tier": tier, "username": username, "is_admin": admin, "voice_cases": case_voice.state(admin), "full_access": full,
            "library_access": subscriptions.library_access(uid),   # the specialty books: a plan, not a guest or the trial
            "web": bool(user.get("web")), "web_guest": bool(user.get("guest")),
            "shop_url": panel_link.shop_url(),
@@ -4808,6 +4850,8 @@ routes = [
     Route("/api/cases/{case_id}", get_case, methods=["GET"]),
     Route("/api/cases/{case_id}", delete_case, methods=["DELETE"]),
     Route("/api/cases/{case_id}/message", case_message, methods=["POST"]),
+    Route("/api/cases/{case_id}/hear", case_hear, methods=["POST"]),
+    Route("/api/cases/{case_id}/say/{index:int}", case_say, methods=["GET"]),
     Route("/api/cases/{case_id}/finish", case_finish, methods=["POST"]),
     Route("/api/cases/{case_id}/export", _plan_only(case_export, "export"), methods=["POST"]),
     Route("/api/calculators", calc_catalog, methods=["GET"]),
@@ -5123,6 +5167,7 @@ _WEBAPP_CSP = "; ".join([
     "font-src 'self'",
     # The book bucket too: uploads go from the phone straight to it (book_store).
     "connect-src " + " ".join(["'self'"] + book_store.bucket_origins()),
+    "media-src 'self' blob: data:",      # the patient's voice (voice.js)
     "worker-src 'self' blob:",
     "frame-src 'none'",
     "object-src 'none'",
