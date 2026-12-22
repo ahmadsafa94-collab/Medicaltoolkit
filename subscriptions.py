@@ -545,6 +545,15 @@ def _status_for(tier: str, owner: tuple) -> dict:
     plan_end = _owner_end(owner, rec)
     start, end, refills = _plan_month(anchor, plan_end)
     extra = float(rec.get("extra_credits") or 0.0)
+    # A signed-up account's free use before its first plan isn't charged to the plan (accounts._first_plan).
+    paid_from, before = float(rec.get("spend_from") or 0), float(rec.get("spend_before") or 0)
+
+    def spent(first: float, last: float | None = None) -> float:
+        usd = cost_ledger.spend_between(ids, max(first, paid_from), last)
+        key = cost_ledger.day_key
+        counted = paid_from and key(first) <= key(paid_from) and (last is None or key(paid_from) < key(last))
+        return max(0.0, usd - before) if counted else usd
+
     settled = rec.get("credits_cycle_start")
     if settled is None or settled > start:
         _owner_update(owner, {"credits_cycle_start": start})
@@ -554,12 +563,12 @@ def _status_for(tier: str, owner: tuple) -> dict:
         c_start, guard = settled, 0
         while c_start < start and guard < 36:
             c_end = min(credit_month(anchor, c_start)[1], start)
-            over = cost_ledger.spend_between(ids, c_start, c_end) / CREDIT_USD - monthly
+            over = spent(c_start, c_end) / CREDIT_USD - monthly
             if over > 0:
                 extra = max(0.0, extra - over)
             c_start, guard = c_end, guard + 1
         _owner_update(owner, {"credits_cycle_start": start, "extra_credits": round(extra, 2)})
-    used = cost_ledger.spend_between(ids, start) / CREDIT_USD
+    used = spent(start) / CREDIT_USD
     total = monthly + extra
     remaining = max(0.0, total - used)
     return {
@@ -797,6 +806,18 @@ def grant_promo(user_id: int, days: int, source: str, credits: int) -> tuple[str
             sub.pop("credits_cycle_start", None)
         _save(user_id, sub)
         return "applied", sub["premium_until"]
+
+
+def carry_trial(user_id: int, until: float, credits: int) -> None:
+    """A website guest on its trial made a free account (signup.py): the account's data id gets what is left of it, the
+    same end and the credits not used yet."""
+    with _usage_lock:
+        sub = _load(user_id)
+        now = time.time()
+        sub.update(plan="premium", premium_since=now, premium_until=until, premium_source="trial", premium_tier="basic",
+                   promo_credits=max(0, int(credits)), trial={"started_at": now, "ends_at": until, "web": True, "carried": True})
+        sub.pop("credits_cycle_start", None)
+        _save(user_id, sub)
 
 
 def end_trial(user_id: int) -> bool:

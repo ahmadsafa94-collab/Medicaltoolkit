@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=100" />
+  <link rel="stylesheet" href="style.css?v=101" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -50,11 +50,12 @@
       <button class="subtab" data-shelftab="spec"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg> Specialty books</button>
     </div>
     <div id="guest-banner" class="guest-banner" hidden>
-      <span><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> <strong>Guest mode</strong> · <span id="guest-banner-text">3 AI questions a day, no uploads or saving</span></span>
+      <span><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> <strong id="guest-banner-kind">Guest mode</strong> · <span id="guest-banner-text">3 AI questions a day, no uploads or saving</span></span>
       <button class="mini-btn" data-open-login><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> Log in</button>
     </div>
     <div id="promo-banner" class="guest-banner promo-banner" hidden>
       <span>🎁 <strong id="promo-banner-text">Free Basic trial</strong></span>
+      <button id="save-work" class="mini-btn" data-open-login hidden>Save my work</button>
       <button class="mini-btn" data-open-plans>See plans</button>
     </div>
     <div class="shelf-tools"><div class="book-search"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="shelf-search" type="search" placeholder="Find a book on the shelf"
@@ -668,7 +669,25 @@
     <div class="login-card">
       <div id="login-pane">
         <h2>Welcome to Medical Toolkit</h2>
-        <p class="muted">Log in with the username and password you were given, or continue as a guest.</p>
+        <p id="login-intro" class="muted">Log in with the username and password you were given, or continue as a guest.</p>
+        <!-- Free accounts (signup.py; owner, 22 Dec 2026): shown on the website for each way that is set up -->
+        <div id="signin-free" class="signin-free" hidden>
+          <p><strong>Create a free account or sign in</strong><br><span class="muted">Your books and work are saved and open on any device.</span></p>
+          <a id="signin-google" class="btn secondary" href="/api/web/google/start" hidden><svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.7 1.2 9.2 3.6l6.900-6.900C35.900 2.400 30.500 0 24 0 14.600 0 6.500 5.400 2.600 13.200l8 6.200C12.400 13.700 17.700 9.500 24 9.500z"/><path fill="#4285F4" d="M47 24.600c0-1.600-.2-3.100-.4-4.600H24v9h12.900c-.6 3-2.300 5.500-4.800 7.200l7.700 6C44.400 38 47 31.900 47 24.600z"/><path fill="#FBBC05" d="M10.500 28.600a14.500 14.500 0 0 1 0-9.200l-8-6.200a24 24 0 0 0 0 21.600l8-6.200z"/><path fill="#34A853" d="M24 48c6.500 0 11.900-2.100 15.900-5.800l-7.700-6c-2.200 1.500-4.900 2.300-8.200 2.300-6.300 0-11.600-4.200-13.500-9.900l-8 6.200C6.500 42.600 14.600 48 24 48z"/></svg> Continue with Google</a>
+          <div id="signin-email-box" hidden>
+            <input id="signin-email" class="drug-input" type="email" autocomplete="email" placeholder="Your email address" />
+            <button id="signin-send" class="btn ask-send-btn">Email me a code</button>
+          </div>
+          <div id="signin-code-box" hidden>
+            <p id="signin-sent" class="muted"></p>
+            <input id="signin-code" class="drug-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6-digit code" />
+            <button id="signin-go" class="btn ask-send-btn">Continue</button>
+            <button id="signin-again" class="link-btn">Use another email or get a new code</button>
+          </div>
+          <p id="signin-error" class="error-text" role="alert" hidden></p>
+          <p class="muted signin-terms">By continuing you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
+          <p class="signin-or">or log in with a username</p>
+        </div>
         <input id="login-user" class="drug-input" type="text" autocomplete="username" autocapitalize="off"
                spellcheck="false" placeholder="Username" />
         <input id="login-pass" class="drug-input" type="password" autocomplete="current-password" placeholder="Password" />
@@ -847,7 +866,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=100"></script>
+  <script src="app.js?v=101"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>

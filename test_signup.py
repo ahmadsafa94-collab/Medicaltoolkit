@@ -1,0 +1,350 @@
+"""
+Free accounts with Google or an emailed code (signup.py; owner, 22 Dec 2026).
+  1. nothing is offered without keys; codes: right one once, wrong ones, expiry, tries, another browser's ticket, limits;
+  2. a guest on the trial signs up: their book, cards and the rest of the trial move in, the specialty library stays
+     locked, the hourly cleanup never deletes their files; signing in again finds the same account, no second trial;
+  3. a bought account is found by its email; an admin's or a disabled one is refused;
+  4. buying: with the free account's email under another username, or renewing it, keeps everything in it, and trial use
+     isn't charged to the plan; the shop's check says the email is free; a username of someone else stays refused;
+  5. Google: state, cookie, nonce, audience, expiry, unverified email, one use;
+  6. in the browser: email and Google sign-up from the trial, the free account after its trial, a cancelled Google.
+Run: python test_signup.py  (prints "SIGNUP OK"). SIGNUP_SHOTS=dir saves screenshots.
+"""
+import base64
+import http.server
+import json
+import os
+import shutil
+import threading
+import time
+from urllib.parse import parse_qs, urlparse
+
+import test_web_start as ws
+
+import accounts
+import config
+import cost_ledger
+import flashcards
+import library
+import promos
+import signup
+import subscriptions
+
+SHOTS = os.environ.get("SIGNUP_SHOTS")
+SENT, CLAIMS, TOKEN_FORMS, ANSWER = [], {}, [], {"cancel": False}
+
+
+class _Stub(http.server.BaseHTTPRequestHandler):
+    """The email service and Google's token address."""
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        if self.path == "/emails":
+            SENT.append(json.loads(body))
+            out = {"id": "1"}
+        else:
+            TOKEN_FORMS.append({k: v[0] for k, v in parse_qs(body).items()})
+            out = {"id_token": "x." + base64.urlsafe_b64encode(json.dumps(CLAIMS).encode()).decode().rstrip("=") + ".y"}
+        raw = json.dumps(out).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        """Google's sign-in page: straight back, signed in or cancelled."""
+        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+        CLAIMS.clear()
+        CLAIMS.update({"aud": "cid", "iss": "accounts.google.com", "exp": time.time() + 600, "nonce": q["nonce"],
+                       "email": "browser.google@gmail.com", "email_verified": True})
+        self.send_response(302)
+        self.send_header("Location", f"{q['redirect_uri']}?state={q['state']}&" + ("error=access_denied" if ANSWER["cancel"] else "code=abc"))
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def _fails(fn, *args, text=None):
+    try:
+        fn(*args)
+    except (signup.SignupError, accounts.AccountError) as e:
+        assert text is None or text in str(e), str(e)
+        return str(e)
+    raise AssertionError(f"{fn.__name__}{args} should have been refused")
+
+
+def _code():
+    return SENT[-1]["subject"].split()[0]
+
+
+def _reset():
+    signup._hits.clear()
+
+
+def _guest(ip, book=True):
+    gid = ws.web_guest.new_guest(ip)
+    promos.on_web_visit(gid, ip)
+    path = None
+    if book:
+        folder = os.path.join(ws._tmp, str(gid), "library")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "Mine.pdf")
+        with open(path, "wb") as f:
+            f.write(ws._pdf_bytes())
+        bid = library.add_book(gid, "My textbook", path, 1)
+        flashcards.add_cards(gid, bid, "My textbook", "One", [0], [{"front": "Q", "back": "A"}])
+    return gid, path
+
+
+def check_codes():
+    for k in ("RESEND_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
+        os.environ.pop(k, None)
+    assert signup.options() == {"google": False, "email": False}
+    _fails(signup.email_start, "a@b.com", "1.1.1.1", text="isn't available")
+    _fails(signup.google_start, "1.1.1.1", text="isn't available")
+    os.environ.update(RESEND_API_KEY="re_test", GOOGLE_CLIENT_ID="cid", GOOGLE_CLIENT_SECRET="sec")
+    assert signup.options() == {"google": True, "email": True}
+    _fails(signup.email_start, "nope", "1.1.1.1")
+    _fails(signup.email_start, "", "1.1.1.1")
+    t = signup.email_start(" Someone@Example.com ", "1.1.1.1")
+    assert SENT[-1]["to"] == ["someone@example.com"] and _code() in SENT[-1]["text"] and len(_code()) == 6
+    good = _code()
+    assert good not in json.dumps(signup._codes)                      # kept as a hash
+    other = signup.email_start("other@example.com", "1.1.1.2")
+    _fails(signup.email_check, other, good if good != _code() else "x")       # another ticket's code
+    assert signup.email_check(t, f" {good[:3]} {good[3:]} ") == "someone@example.com"
+    _fails(signup.email_check, t, good, text="expired")               # once
+    t = signup.email_start("someone@example.com", "1.1.1.1")
+    good, bad = _code(), "000000" if _code() != "000000" else "111111"
+    for _ in range(signup.CODE_TRIES - 1):
+        _fails(signup.email_check, t, bad, text="isn't right")
+    _fails(signup.email_check, t, bad, text="Too many")
+    _fails(signup.email_check, t, good, text="expired")
+    t = signup.email_start("someone@example.com", "1.1.1.1")
+    signup._codes[t]["until"] = time.time() - 1
+    _fails(signup.email_check, t, _code(), text="expired")
+    _fails(signup.email_start, "someone@example.com", "9.9.9.9", text="Too many")       # 3 an hour for one address
+    _reset()
+    for n in range(10):
+        signup.email_start(f"p{n}@example.com", "1.1.1.1")
+    _fails(signup.email_start, "p11@example.com", "1.1.1.1", text="Too many")          # 10 an hour for one network
+    _reset()
+
+
+def check_guest_moves_in():
+    gid, path = _guest("5.5.5.1")
+    end = subscriptions.get_status(gid)["premium_until"]
+    assert end > time.time()
+    out = signup.sign_in("ann.lee@example.com", "email", gid, "5.5.5.1")
+    assert out["created"] and out["username"] == "ann.lee"
+    s = accounts.web_session(out["token"])
+    uid = s["uid"]
+    assert not accounts.is_guest_id(uid) and accounts.is_data_id(uid)
+    books = library.list_books(uid)
+    assert [b["title"] for b in books.values()] == ["My textbook"] and flashcards.count_due(uid, next(iter(books))) == 1
+    sub = subscriptions.get_status(uid)
+    assert abs(sub["premium_until"] - end) < 1 and sub["promo_credits"] == config.TRIAL_CREDITS
+    assert subscriptions.tier_of(uid) == "basic" and not subscriptions.library_access(uid)
+    assert subscriptions.tier_of(gid) is None and promos.promo_info(uid)["kind"] == "trial"
+    assert ws.webapp_api._upload_limit(uid) == config.WEB_TRIAL_MAX_UPLOAD_MB * 1024 * 1024
+    # the cleanup, long after: the files stay
+    promos.purge_guest_books(gid)
+    promos.purge_ended_guests(time.time() + 90 * 86400)
+    assert os.path.exists(path) and library.list_books(uid)
+    # another browser, another guest's trial: the same account, its work joins, the trial isn't longer
+    gid2, path2 = _guest("5.5.5.2")
+    again = signup.sign_in("ann.lee@example.com", "google", gid2, "5.5.5.2")
+    assert not again["created"] and again["username"] == "ann.lee" and len(library.list_books(uid)) == 2 and os.path.exists(path2)
+    assert abs(subscriptions.get_status(uid)["premium_until"] - end) < 1
+    # after the trial: guest limits, the books are still there
+    subscriptions.end_trial(uid)
+    assert subscriptions.tier_of(uid) is None and len(library.list_books(uid)) == 2
+    assert ws.webapp_api._access_details(uid, False, "ann.lee")["kind"] == "free"
+    # no guest at all, and a guest without a trial (its network had one)
+    assert subscriptions.tier_of(accounts.account_data_id(signup.sign_in("solo@example.com", "email", None, "5.5.5.3")["username"])) is None
+    gid3, _ = _guest("5.5.5.1", book=False)
+    assert subscriptions.tier_of(gid3) is None
+    n = signup.sign_in("late@example.com", "email", gid3, "5.5.5.1")["username"]
+    assert subscriptions.tier_of(accounts.account_data_id(n)) is None
+    for i in range(signup.NEW_ACCOUNTS_PER_NETWORK):
+        signup.sign_in(f"many{i}@example.com", "email", None, "5.5.5.9")
+    _fails(signup.sign_in, "many9@example.com", "email", None, "5.5.5.9", text="Too many new accounts")
+    assert not signup.sign_in("many0@example.com", "email", None, "5.5.5.9")["created"]       # an old one still gets in
+    _reset()
+
+
+def check_existing():
+    accounts.create_account("buyer", "Pw-12345", "", "buyer@example.com", 30, "pro")
+    out = signup.sign_in("buyer@example.com", "email", None, "6.6.6.1")
+    assert out["username"] == "buyer" and not out["created"] and subscriptions.tier_of(accounts.web_session(out["token"])["uid"]) == "pro"
+    assert accounts.web_login("buyer", "Pw-12345", "6.6.6.1")[1] == "buyer"                      # its password still works
+    assert accounts.web_session(out["token"]) is None                                         # one device, as before
+    accounts.set_disabled("buyer", True)
+    _fails(signup.sign_in, "buyer@example.com", "email", None, "6.6.6.1", text="disabled")
+    accounts.create_account("boss", "Pw-12345", "", "boss@example.com", None, "max")
+    accounts._update("boss", lambda a: a.update(telegram_id=999001))
+    _fails(signup.sign_in, "boss@example.com", "google", None, "6.6.6.1", text="username and password")
+    _reset()
+
+
+def check_buying():
+    gid, _ = _guest("7.7.7.1")
+    old = signup.sign_in("kim@example.com", "email", gid, "7.7.7.1")
+    uid = accounts.account_data_id("kim")
+    cost_ledger.record_carried(uid, 0.2, 1)
+    assert subscriptions.credit_status(uid)["used"] == 20
+    assert accounts.email_in_use("kim@example.com") and not accounts.email_in_use("kim@example.com", free_too=False)
+    # someone else's username is still refused, and nothing changes
+    accounts.create_account("taken", "Pw-12345", "", "t@example.com", 30, "pro")
+    _fails(accounts.shop_create, "taken", "Pw-99999", "kim@example.com", "basic", 30, "Order #1 unit 1", text="already exists")
+    assert accounts.account("kim")["access"] == "free"
+    r = accounts.shop_create("doctor.kim", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")
+    assert r["tier"] == "pro" and not r["again"] and accounts.account("kim") is None
+    assert accounts.account_data_id("doctor.kim") == uid and len(library.list_books(uid)) == 1
+    assert accounts.web_session(old["token"]) is None and accounts.web_login("doctor.kim", "Pw-99999", "7.7.7.1")
+    assert subscriptions.tier_of(uid) == "pro" and subscriptions.library_access(uid)
+    assert subscriptions.account_credit_status("doctor.kim")["used"] == 0          # the trial's use isn't charged to it
+    assert accounts.shop_create("doctor.kim", "Pw-99999", "kim@example.com", "pro", 30, "Order #1 unit 1")["again"]
+    assert signup.sign_in("kim@example.com", "google", None, "7.7.7.1")["username"] == "doctor.kim"
+    # the same username as the free account's
+    signup.sign_in("same@example.com", "email", None, "7.7.7.2")
+    uid = accounts.account_data_id("same")
+    cost_ledger.record_carried(uid, 0.1, 1)
+    accounts.shop_create("same", "Pw-99999", "same@example.com", "basic", 90, "Order #2 unit 1")
+    assert accounts.account_data_id("same") == uid and subscriptions.tier_of(uid) == "basic" and accounts.web_login("same", "Pw-99999", "7.7.7.2")
+    assert subscriptions.account_credit_status("same")["used"] == 0
+    cost_ledger.record_carried(uid, 0.05, 2)
+    assert subscriptions.account_credit_status("same")["used"] == 5               # use after it is
+    # a stranger buying under a free account's username with another email doesn't get into it
+    signup.sign_in("victim@example.com", "email", None, "7.7.7.3")
+    _fails(accounts.shop_create, "victim", "Pw-99999", "thief@example.com", "basic", 30, "Order #3 unit 1", text="already exists")
+    # a renewal of the free account
+    assert accounts.shop_renew_problem(accounts.account("victim"), "max", 30) is None
+    assert accounts.shop_renew("victim", "max", 30, "Order #4 unit 1")["changed"]
+    a = accounts.account("victim")
+    assert a["access"] == "full" and subscriptions.tier_of(accounts.account_data_id("victim")) == "max" and 29 < (a["expires_at"] - time.time()) / 86400 <= 30
+    # the admin gives one days
+    signup.sign_in("gift@example.com", "email", None, "7.7.7.4")
+    accounts.set_access("gift", 10)
+    assert subscriptions.tier_of(accounts.account_data_id("gift")) == "basic"
+    _reset()
+
+
+def _google(**claims):
+    key, url = signup.google_start("8.8.8.1")
+    q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    assert q["redirect_uri"].endswith("/api/web/google/callback") and q["scope"] == "openid email" and "sec" != q.get("client_secret")
+    CLAIMS.clear()
+    CLAIMS.update({"aud": "cid", "iss": "https://accounts.google.com", "exp": time.time() + 600, "nonce": q["nonce"],
+                   "email": "G.User@gmail.com", "email_verified": True, **claims})
+    return key, q["state"]
+
+
+def check_google():
+    key, state = _google()
+    signup.google_callback(key, state, "c1")
+    form = TOKEN_FORMS[-1]
+    assert form["code"] == "c1" and form["client_secret"] == "sec" and len(form["code_verifier"]) > 40
+    assert signup.google_finish(key) == "g.user@gmail.com"
+    _fails(signup.google_finish, key, text="expired")
+    key, state = _google()
+    _fails(signup.google_finish, key)                                             # before Google answered
+    key, state = _google()
+    _fails(signup.google_callback, "another-browser", state, "c")
+    _fails(signup.google_callback, None, state, "c")
+    _fails(signup.google_callback, key, "wrong", "c")
+    _fails(signup.google_callback, key, state, "c")                              # used up by the wrong try
+    for bad in ({"aud": "other"}, {"iss": "https://evil.example"}, {"nonce": "x"}, {"nonce": None}, {"exp": time.time() - 5},
+                {"email_verified": False}, {"email_verified": "true"}, {"email": None}, {"email": "nope"}):
+        key, state = _google(**bad)
+        _fails(signup.google_callback, key, state, "c")
+        _fails(signup.google_finish, key)
+    _reset()
+
+
+def _shot(page, name):
+    if SHOTS:
+        page.wait_for_timeout(250)
+        page.screenshot(path=os.path.join(SHOTS, f"signup-{name}.png"))
+
+
+def check_browser(base, url):
+    from playwright.sync_api import sync_playwright
+    os.environ["WEB_ORIGIN"] = base
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=ws._chromium())
+        ctx, page, errors = ws._new_page(browser)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(url)                                                          # a guest, its trial starts
+        page.wait_for_selector(".app-dialog-msg")
+        page.click(".app-dialog-actions button")
+        ws._wait_for(page, "!document.getElementById('splash')")
+        page.wait_for_selector("#save-work")
+        _shot(page, "banner")
+        page.click("#save-work")
+        page.wait_for_selector("#signin-google")
+        _shot(page, "sheet")
+        page.fill("#signin-email", "browser.mail@example.com")
+        page.click("#signin-send")
+        page.wait_for_selector("#signin-code")
+        code = _code()
+        page.fill("#signin-code", "000000" if code != "000000" else "111111")
+        page.click("#signin-go")
+        page.wait_for_selector("#signin-error:not([hidden])")
+        _shot(page, "code")
+        page.fill("#signin-code", code)
+        page.click("#signin-go")
+        ws._wait_for(page, "me && me.username === 'browser.mail' && me.promo && me.promo.kind === 'trial'")
+        assert page.is_hidden("#save-work") and page.is_visible("#promo-banner") and page.is_hidden("#guest-banner")
+        assert not [c for c in ctx.cookies() if c["name"] == ws.web_guest.COOKIE_NAME]
+        subscriptions.end_trial(accounts.account_data_id("browser.mail"))
+        page.reload()
+        ws._wait_for(page, "me && me.free_account && me.tier === 'expired'")
+        assert "Free account" in page.inner_text("#guest-banner")
+        page.evaluate("openLoginSheet()")
+        assert "Your free account" in page.inner_text("#account-pane") and "Free account" in page.inner_text("#account-access")
+        _shot(page, "account")
+        assert not errors, errors
+        ctx.close()
+        # Google, from the login screen: cancelled, then done
+        ctx, page, errors = ws._new_page(browser)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(url + "?login=1")
+        page.wait_for_selector("#signin-google")
+        ws._wait_for(page, "!document.getElementById('splash')")
+        _shot(page, "login")
+        ANSWER["cancel"] = True
+        page.click("#signin-google")
+        ws._wait_for(page, "document.getElementById('signin-error').textContent.includes('cancelled')")
+        ANSWER["cancel"] = False
+        page.click("#signin-google")
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.google'")
+        assert "google" not in page.url and not errors, (page.url, errors)
+        browser.close()
+
+
+def main():
+    promos.WEB_TRIALS_PER_DAY = 50
+    ws.web_guest.IDS_PER_IP_PER_DAY = 20
+    stub = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    os.environ["RESEND_API_URL"] = f"http://127.0.0.1:{stub.server_port}/emails"
+    signup.GOOGLE_AUTH = f"http://127.0.0.1:{stub.server_port}/auth"
+    os.environ["GOOGLE_TOKEN_URL"] = f"http://127.0.0.1:{stub.server_port}/token"
+    server, url = ws._serve()
+    try:
+        check_codes()
+        check_guest_moves_in()
+        check_existing()
+        check_buying()
+        check_google()
+        check_browser(url.replace("/webapp/", ""), url)
+    finally:
+        server.should_exit = True
+        shutil.rmtree(ws._tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()
+    print("SIGNUP OK")

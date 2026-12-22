@@ -1,0 +1,278 @@
+"""
+Free accounts on the website (owner, 22 Dec 2026): sign up or sign in with Google, or with a 6-digit code sent by email.
+Nothing shows until the owner adds the keys (Railway variables):
+  Google  GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (redirect address: WEB_ORIGIN + /api/web/google/callback)
+  email   RESEND_API_KEY (the same service the shop uses) and, if wanted, EMAIL_FROM
+
+Both prove who owns the email address, and the address is what an account is found by:
+  * no account with it: a free account (accounts.create_free: access "free", so guest limits), and a guest's work moves
+    in: their books, notes and cards, and what is left of their 3 free days (promos). No new trial comes with it.
+  * an account with it (a free one, or one bought with this email): signed in to it, like with its password. A guest's
+    work joins a free account; a bought account works as with a password login (promos.web_guest_left).
+  * an account the admin uses, or a disabled one: refused; the password is the only way in for an admin.
+A plan bought later goes on the same account, with everything in it (accounts.shop_create / shop_renew).
+
+Codes and Google sign-ins in progress are kept in memory only (minutes; a restart means asking again). A code is stored as
+a hash, works once, for 10 minutes and 5 tries, and only together with the random ticket its own browser was given.
+"""
+
+import base64
+import hashlib
+import hmac
+import html
+import json
+import logging
+import os
+import secrets
+import threading
+import time
+from urllib.parse import urlencode
+
+import httpx
+
+import accounts
+import data_migration
+import promos
+import subscriptions
+
+logger = logging.getLogger(__name__)
+
+CODE_SECONDS = 600
+CODE_TRIES = 5
+GOOGLE_SECONDS = 600
+NEW_ACCOUNTS_PER_NETWORK = 5      # a day
+EMAIL_FROM_DEFAULT = "Medical Toolkit <login@mail.medicaccounts.app>"   # the domain the shop already sends from
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+GOOGLE_COOKIE = "mtk_google"
+GOOGLE_COOKIE_PATH = "/api/web/google"
+
+_lock = threading.RLock()
+_codes: dict[str, dict] = {}      # ticket -> {email, hash, until, tries}
+_google: dict[str, dict] = {}     # cookie value -> {state, nonce, verifier, until, email}
+_hits: dict[str, list] = {}       # rate limits: key -> times
+_MAX_PENDING = 5000
+
+
+class SignupError(Exception):
+    """Shown to the person. `code`: for the way back from Google, where the app has its own text for each."""
+
+    def __init__(self, text: str, code: str = "failed"):
+        super().__init__(text)
+        self.code = code
+
+
+def _env(name: str) -> str:
+    return (os.environ.get(name) or "").strip()
+
+
+def origin() -> str:
+    return (_env("WEB_ORIGIN") or "https://medicaltoolkit.app").rstrip("/")
+
+
+def options() -> dict:
+    """What the login screen offers."""
+    return {"google": bool(_env("GOOGLE_CLIENT_ID") and _env("GOOGLE_CLIENT_SECRET")), "email": bool(_env("RESEND_API_KEY"))}
+
+
+def _allowed(checks) -> bool:
+    """checks: [(key, limit, seconds)]. Counts one use of each only when all have room."""
+    now = time.time()
+    with _lock:
+        for key, limit, secs in checks:
+            _hits[key] = [t for t in _hits.get(key, []) if t > now - secs]
+            if len(_hits[key]) >= limit:
+                return False
+        for key, _, _ in checks:
+            _hits[key].append(now)
+        if len(_hits) > 20000:
+            for key in [k for k, v in _hits.items() if not v or v[-1] < now - 86400]:
+                _hits.pop(key, None)
+    return True
+
+
+def _trim(table: dict) -> None:
+    now = time.time()
+    for key in [k for k, v in table.items() if v["until"] < now]:
+        table.pop(key, None)
+    while len(table) >= _MAX_PENDING:
+        table.pop(next(iter(table)))
+
+
+# ---------------------------------------------------------------------------
+# Email
+# ---------------------------------------------------------------------------
+
+def _hash(ticket: str, code: str) -> str:
+    return hashlib.sha256(f"{ticket}:{code}".encode()).hexdigest()
+
+
+def _send_code(email: str, code: str) -> None:
+    text = (f"Your Medical Toolkit code is {code}\n\nIt works for 10 minutes. Enter it on medicaltoolkit.app to continue.\n\n"
+            "If you didn't ask for it, you can ignore this email: nobody can get in without the code.")
+    body = "".join(f"<p style=\"font:16px/1.5 sans-serif;color:#16283a\">{html.escape(p)}</p>" for p in text.split("\n\n")[1:])
+    payload = {"from": _env("EMAIL_FROM") or EMAIL_FROM_DEFAULT, "to": [email], "subject": f"{code} is your Medical Toolkit code",
+               "text": text, "html": f"<p style=\"font:16px/1.5 sans-serif;color:#16283a\">Your Medical Toolkit code is</p>"
+               f"<p style=\"font:700 32px/1.2 sans-serif;letter-spacing:6px;color:#16283a\">{code}</p>{body}"}
+    try:
+        r = httpx.post(_env("RESEND_API_URL") or "https://api.resend.com/emails", json=payload, timeout=20,
+                       headers={"Authorization": f"Bearer {_env('RESEND_API_KEY')}"})
+    except httpx.HTTPError as e:
+        logger.warning("sign-up: code to %s not sent (%s)", promos._mask(email), type(e).__name__)
+        raise SignupError("The email couldn't be sent. Please try again in a minute.")
+    if r.status_code >= 300:
+        logger.error("sign-up: code to %s refused by the email service (HTTP %s)", promos._mask(email), r.status_code)
+        raise SignupError("The email couldn't be sent. Please check the address, or try again later.")
+
+
+def email_start(raw_email, ip: str) -> str:
+    """Sends a code; returns the ticket the browser sends back with it. Says the same whether or not an account exists."""
+    if not options()["email"]:
+        raise SignupError("Signing in by email isn't available.")
+    try:
+        email = accounts.clean_email(raw_email)
+    except accounts.AccountError as e:
+        raise SignupError(str(e))
+    if not email:
+        raise SignupError("Enter your email address.")
+    if not _allowed([(f"mail:{email}", 3, 3600), (f"mailday:{email}", 8, 86400), (f"mailnet:{promos._net_key(ip)}", 10, 3600),
+                     ("mailall", 300, 3600)]):
+        raise SignupError("Too many codes were asked for. Please try again in an hour.")
+    ticket, code = secrets.token_urlsafe(24), f"{secrets.randbelow(10 ** 6):06d}"
+    _send_code(email, code)
+    with _lock:
+        _trim(_codes)
+        _codes[ticket] = {"email": email, "hash": _hash(ticket, code), "until": time.time() + CODE_SECONDS, "tries": 0}
+    return ticket
+
+
+def email_check(ticket, code) -> str:
+    """The email address this code proves. Raises SignupError."""
+    ticket, code = str(ticket or ""), "".join(c for c in str(code or "") if c in "0123456789")
+    with _lock:
+        _trim(_codes)
+        entry = _codes.get(ticket)
+        if entry is None:
+            raise SignupError("This code has expired. Ask for a new one.")
+        entry["tries"] += 1
+        if hmac.compare_digest(entry["hash"], _hash(ticket, code)):
+            _codes.pop(ticket)
+            return entry["email"]
+        if entry["tries"] >= CODE_TRIES:
+            _codes.pop(ticket)
+            raise SignupError("Too many wrong codes. Ask for a new one.")
+    raise SignupError("That code isn't right. Check the email and try again.")
+
+
+# ---------------------------------------------------------------------------
+# Google (OpenID Connect, code flow with PKCE; no Google script on the page)
+# ---------------------------------------------------------------------------
+
+def _redirect_uri() -> str:
+    return origin() + "/api/web/google/callback"
+
+
+def google_start(ip: str) -> tuple[str, str]:
+    """(cookie value, Google's address to go to)."""
+    if not options()["google"]:
+        raise SignupError("Signing in with Google isn't available.")
+    if not _allowed([(f"google:{promos._net_key(ip)}", 60, 3600)]):
+        raise SignupError("Too many attempts. Please try again in an hour.")
+    key, state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(4))
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    with _lock:
+        _trim(_google)
+        _google[key] = {"state": state, "nonce": nonce, "verifier": verifier, "until": time.time() + GOOGLE_SECONDS, "email": None}
+    return key, GOOGLE_AUTH + "?" + urlencode({
+        "client_id": _env("GOOGLE_CLIENT_ID"), "redirect_uri": _redirect_uri(), "response_type": "code", "scope": "openid email",
+        "state": state, "nonce": nonce, "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account"})
+
+
+def google_callback(key, state, code) -> None:
+    """Google sent the person back: its answer is checked and the proven email kept for google_finish."""
+    with _lock:
+        _trim(_google)
+        entry = _google.get(str(key or ""))
+        # one try per sign-in: the state is used up here
+        expected = entry.pop("state", None) if entry else None
+    if not expected or not code or not hmac.compare_digest(expected.encode(), str(state or "").encode()):
+        raise SignupError("The Google sign-in expired. Please try again.", "expired")
+    try:
+        r = httpx.post(_env("GOOGLE_TOKEN_URL") or GOOGLE_TOKEN, timeout=20, data={
+            "code": str(code), "client_id": _env("GOOGLE_CLIENT_ID"), "client_secret": _env("GOOGLE_CLIENT_SECRET"),
+            "redirect_uri": _redirect_uri(), "grant_type": "authorization_code", "code_verifier": entry["verifier"]})
+        # The ID token comes straight from Google over HTTPS, so its signature needn't be checked again (OpenID Connect
+        # Core 3.1.3.7); who it is for, from whom, its age and the nonce are.
+        part = r.json()["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
+        logger.warning("sign-up: Google's answer couldn't be used (%s)", type(e).__name__)
+        raise SignupError("Google couldn't confirm the sign-in. Please try again.")
+    ok = (isinstance(claims, dict) and claims.get("aud") == _env("GOOGLE_CLIENT_ID")
+          and claims.get("iss") in ("https://accounts.google.com", "accounts.google.com")
+          and hmac.compare_digest(str(claims.get("nonce") or "").encode(), entry["nonce"].encode())
+          and isinstance(claims.get("exp"), (int, float)) and claims["exp"] > time.time())
+    if not ok:
+        logger.warning("sign-up: Google's answer failed the checks")
+        raise SignupError("Google couldn't confirm the sign-in. Please try again.")
+    if claims.get("email_verified") is not True:
+        raise SignupError("Google hasn't verified that email address. Use another way to sign in.", "unverified")
+    try:
+        entry["email"] = accounts.clean_email(claims.get("email"))
+    except accounts.AccountError:
+        entry["email"] = None
+    if not entry["email"]:
+        raise SignupError("Google didn't give an email address. Use another way to sign in.", "unverified")
+
+
+def google_finish(key) -> str:
+    """The email a completed Google sign-in proved, once."""
+    with _lock:
+        _trim(_google)
+        entry = _google.pop(str(key or ""), None)
+    if not entry or not entry.get("email"):
+        raise SignupError("The Google sign-in expired. Please try again.", "expired")
+    return entry["email"]
+
+
+# ---------------------------------------------------------------------------
+# The account
+# ---------------------------------------------------------------------------
+
+def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "") -> dict:
+    """The proven owner of `email` is signed in: {token, username, created}. `guest_id`: this browser's guest, if any."""
+    created = False
+    with _lock:
+        name = accounts.username_by_email(email)
+        if name is None:
+            if accounts.email_in_use(email):
+                raise SignupError("This account is disabled. Contact the admin.")
+            if not _allowed([(f"new:{promos._net_key(ip)}", NEW_ACCOUNTS_PER_NETWORK, 86400)]):
+                raise SignupError("Too many new accounts from this network today. Please try again tomorrow.")
+            name = accounts.create_free(email, how)
+            created = True
+    if accounts.is_admin_account(name):
+        raise SignupError("Log in to this account with its username and password.")
+    if guest_id is not None and accounts.is_guest_id(guest_id):
+        try:
+            _bring_guest(int(guest_id), name, created)
+        except Exception:
+            logger.exception("sign-up: guest %s couldn't be brought into %s", guest_id, name)   # never fails the sign-in
+    return {"token": accounts.start_session(name, device, f"website, {how}"), "username": name, "created": created}
+
+
+def _bring_guest(gid: int, name: str, created: bool) -> None:
+    acct = accounts.account(name) or {}
+    if acct.get("access") != "free":
+        exp = acct.get("expires_at")
+        promos.web_guest_left(gid, (acct.get("access") or "full") == "full" and (not exp or exp > time.time()))
+        return
+    uid = accounts.account_data_id(name)
+    status = subscriptions.credit_status(gid)          # its running trial, or None
+    until = subscriptions.get_status(gid).get("premium_until")
+    promos._set_trial(gid, keep="signup")               # first: from here on nothing deletes the guest's files
+    data_migration.merge_user_data(gid, uid)
+    if created and status and until and until > time.time():
+        subscriptions.carry_trial(uid, until, int(status["remaining"]))
+    subscriptions.end_trial(gid)
+    logger.info("sign-up: guest %s is now account %s", gid, name)

@@ -1603,3 +1603,15 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .offline-note { display: flex; align-items: center; gap: 12px; }
 .offline-note p { flex: 1; margin: 0; }
 .offline-note .btn { width: auto; flex: none; margin: 0; }
+
+/* ---------- Free accounts on the login screen (signup.py) ---------- */
+.signin-free { margin: 6px 0 14px; }
+.signin-free .btn { width: 100%; margin: 6px 0 0; }
+.signin-free a.btn { display: flex; align-items: center; justify-content: center; gap: 10px; text-decoration: none; }
+.signin-free .drug-input { margin-top: 10px; }
+.g-logo { width: 20px; height: 20px; flex: none; }
+.signin-terms { font-size: 13px; margin: 10px 0 0; }
+.signin-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 4px; font-size: 14px; opacity: .75; }
+.signin-or::before, .signin-or::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .4; }
+.signin-free .link-btn { background: none; padding: 10px 0; color: var(--accent, #1a6fc4); text-decoration: underline; }
+.signin-free a:not(.btn) { color: inherit; }

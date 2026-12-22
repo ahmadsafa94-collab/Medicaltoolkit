@@ -296,6 +296,8 @@ def promo_info(user_id) -> dict | None:
     account is in use)."""
     if accounts.is_guest_id(user_id):
         pass                                   # a website guest on its trial
+    elif (accounts.linked_account(int(user_id)) or {}).get("access") == "free":
+        pass                                   # a free account with the rest of its trial
     elif not _plain_tg(user_id) or accounts.linked_account(int(user_id)):
         return None
     sub = subscriptions.get_status(int(user_id))

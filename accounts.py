@@ -13,7 +13,10 @@ Each account keeps an activity log: every mini app API call it makes (the
 endpoint, status, time taken), its errors with their message, and logins.
 The admin sees it, with statistics, in Accounts.
 
-Two kinds of account ("access"):
+Kinds of account ("access"):
+  free   made by its owner on the website with Google or an emailed code
+         (signup.py): guest limits, plus what was left of their free trial,
+         kept as the data id's own Premium days; a purchase makes it "full"
   full   created by the admin: its tier's access until its end date
   paid   an older account its owner registered after buying Premium inside
          this bot: access while that payer's Premium days last
@@ -432,6 +435,24 @@ def create_account(username, password: str | None = None, note: str = "", email=
     return name, password
 
 
+def create_free(email, how: str) -> str:
+    """A free account for the proven owner of this email address (signup.py). Returns its username. The password is
+    random and never shown: they sign in the same way again."""
+    with _lock:
+        name = free_username_for_email(clean_email(email))
+        create_account(name, note=f"Signed up on the website ({how})", email=email, days=1, tier="basic")
+        now = time.time()
+        _update(name, lambda a: a.update(access="free", signup=how, access_days=0, expires_at=now))
+    return name
+
+
+def is_admin_account(username) -> bool:
+    """Does the admin's own Telegram account use this account, or may it act as the admin on the website?"""
+    name = str(username or "").strip().lower()
+    tg = (_load().get(name) or {}).get("telegram_id")
+    return name in ADMIN_WEB_USERNAMES or bool(tg and int(tg) in ADMIN_USER_IDS)
+
+
 def set_tier(username, tier) -> str:
     """Move an account to another plan. Signs out devices past the new plan's limit."""
     tier = _checked_tier(tier)
@@ -451,6 +472,8 @@ def set_access(username, days=None, mode: str = "extend") -> dict:
     now = time.time()
 
     def apply(a):
+        if a.get("access") == "free":
+            _first_plan(a, now)            # the admin gives a signed-up account a plan
         if mode == "unlimited":
             a["expires_at"] = None
             a["access_days"] = None
@@ -537,7 +560,7 @@ def shop_renew_problem(acct: dict | None, tier: str, days, now: float | None = N
     now = time.time() if now is None else now
     if not acct:
         return "There is no Medical Toolkit account with that username."
-    if (acct.get("access") or "full") != "full":
+    if (acct.get("access") or "full") not in ("full", "free"):
         return "That account can't be renewed here."
     if acct.get("disabled"):
         return "That account is disabled."
@@ -560,9 +583,41 @@ def shop_renew_problem(acct: dict | None, tier: str, days, now: float | None = N
     return None
 
 
-def email_in_use(email) -> bool:
+def email_in_use(email, free_too: bool = True) -> bool:
+    """free_too=False: not counting a free account, which a purchase with its email takes over (shop_create)."""
     email = clean_email(email)
-    return bool(email) and any(a.get("email") == email for a in _load().values())
+    return bool(email) and any(a.get("email") == email and (free_too or a.get("access") != "free") for a in _load().values())
+
+
+def _first_plan(a: dict, now: float) -> None:
+    """A free account gets its first plan. What it used before isn't charged to the plan's credits: spending is counted
+    by whole days, so today's use so far is kept to be taken off (subscriptions._status_for)."""
+    import cost_ledger
+    a["access"] = "full"
+    a["spend_from"] = now
+    a["spend_before"] = cost_ledger.spend_between([a.get("web_id"), a.get("telegram_id")], now)
+
+
+def _take_over_free(name: str, email) -> None:
+    """A new account is bought with the email of a free account: that account becomes it, with everything in it, under
+    the bought username (the caller sets its password and plan). Hold _lock."""
+    email = clean_email(email)
+    data = _load()
+    old = next((n for n, a in data.items() if email and a.get("email") == email and a.get("access") == "free"), None)
+    if old is None or (old != name and name in data):
+        return
+    if data[old].get("disabled"):
+        raise AccountError("Another account already uses that email address.")
+    end_web_sessions(old)                       # the buyer signs in again, with what they bought
+    data[name] = data.pop(old)
+    _save(data)
+    if old != name:
+        try:
+            if os.path.exists(os.path.join(_LOG_DIR, f"{old}.jsonl")) and not os.path.exists(os.path.join(_LOG_DIR, f"{name}.jsonl")):
+                os.replace(os.path.join(_LOG_DIR, f"{old}.jsonl"), os.path.join(_LOG_DIR, f"{name}.jsonl"))
+        except OSError:
+            pass
+    log_event(name, {"kind": "created", "detail": f"free account {old} became this bought one"})
 
 
 def username_by_email(email) -> str | None:
@@ -613,7 +668,18 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
                 reset_password(name, str(password or ""))
             return {"username": name, "tier": clean_tier(acct.get("tier")), "expires_at": acct.get("expires_at"),
                     "again": True}
-        create_account(name, password, note, email, days, tier)
+        _take_over_free(name, email)
+        if (_load().get(name) or {}).get("access") == "free" and _load()[name].get("email") == clean_email(email):
+            reset_password(name, str(password or ""))
+            now = time.time()
+
+            def start(a):
+                _first_plan(a, now)
+                a.update(tier=tier, note=note, access_start=now, access_days=clean_days(days),
+                         expires_at=now + clean_days(days) * 86400)
+            _update(name, start)
+        else:
+            create_account(name, password, note, email, days, tier)
         _set_shop_note(note, name, "done")
         acct = _load().get(name) or {}
     return {"username": name, "tier": tier, "expires_at": acct.get("expires_at"), "again": False}
@@ -651,6 +717,8 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
                 a["expires_at"] = now + d * 86400
                 a["access_days"] = d
             a["tier"] = tier
+            if a.get("access") == "free":        # a signed-up account's first plan
+                _first_plan(a, now)
             if note:
                 a["shop_orders"] = ((a.get("shop_orders") or []) + [note])[-SHOP_ORDERS_KEPT:]
             return {"tier": tier, "expires_at": a["expires_at"], "changed": True}
@@ -936,6 +1004,12 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
             raise AccountError("This account is disabled. Contact the admin.")
     _fails_client.pop(client, None)
     _fails_user.pop(name, None)
+    return start_session(name, device), name
+
+
+def start_session(name: str, device: str = "", detail: str = "website") -> str:
+    """A new website session for this account, its owner checked by the caller. Returns the token."""
+    now = time.time()
     token = secrets.token_urlsafe(32)
     with _sessions_lock:
         sessions = _load_sessions()
@@ -945,8 +1019,8 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
         sessions[_token_hash(token)] = {"username": name, "created": now, "last_used": now, "device": str(device or "")[:120]}
         _save_sessions(sessions)
     _enforce_devices(name, keep=_token_hash(token))
-    log_event(name, {"kind": "login", "detail": "website"})
-    return token, name
+    log_event(name, {"kind": "login", "detail": detail})
+    return token
 
 
 def web_session(token: str) -> dict | None:

@@ -76,6 +76,7 @@ import pdf_qa
 import quiz_ai
 import shared_library
 import subscriptions
+import signup
 import web_guest
 import panel_link  # 🔐 the owner's admin panel: dashboard numbers and the Telegram-admin lock
 import drug_lookup
@@ -722,9 +723,9 @@ async def _receive_upload(request: Request, user_id: int):
 
 
 def _upload_limit(user_id) -> int:
-    """The most bytes one book upload may have: MAX_SHELF_UPLOAD_BYTES, or for a website guest (its free trial)
+    """The most bytes one book upload may have: MAX_SHELF_UPLOAD_BYTES, or for a website guest or a free account (their free trial)
     WEB_TRIAL_MAX_UPLOAD_MB, whichever is lower."""
-    if accounts.is_guest_id(user_id):
+    if accounts.is_guest_id(user_id) or (accounts.linked_account(int(user_id)) or {}).get("access") == "free":
         return min(MAX_SHELF_UPLOAD_BYTES, WEB_TRIAL_MAX_UPLOAD_MB * 1024 * 1024)
     return MAX_SHELF_UPLOAD_BYTES
 
@@ -4179,7 +4180,11 @@ def _access_details(uid: int, admin: bool, username: str | None) -> dict:
     until = sub.get("premium_until") if sub.get("plan") == "premium" else None
     if until and until > time.time():
         label = subscriptions.tier_label(subscriptions.clean_tier(sub.get("premium_tier")))
+        if acct and acct.get("access") == "free":
+            return {"kind": "premium", "label": f"Free {label} trial", "until": until, "start": None, "days": None}
         return {"kind": "premium", "label": f"{label} plan", "until": until, "start": None, "days": None}
+    if acct and acct.get("access") == "free":
+        return {"kind": "free", "label": "Free account", "until": None, "start": None, "days": None}
     if acct:
         return {"kind": "expired", "label": "Your plan has ended", "until": until, "start": None, "days": None}
     return {"kind": "guest", "label": "Guest: free daily limits", "until": None, "start": None, "days": None}
@@ -4261,6 +4266,7 @@ async def me_endpoint(request: Request):
         tier = "premium" if full else "guest"
     out = {"tier": tier, "username": username, "is_admin": admin, "full_access": full,
            "library_access": subscriptions.library_access(uid),   # the specialty books: a plan, not a guest or the trial
+           "free_account": bool(username) and (accounts.account(username) or {}).get("access") == "free",
            "web": bool(user.get("web")), "web_guest": bool(user.get("guest")),
            "shop_url": panel_link.shop_url(),
            "access": _access_details(uid, admin, username),
@@ -4271,6 +4277,9 @@ async def me_endpoint(request: Request):
     if tg_id and uid == tg_id and not admin:
         import promos
         out["promo"] = await asyncio.to_thread(promos.promo_info, tg_id)   # 🎁 the banner: free Basic, days left
+    elif username and not tg_id and out["access"]["kind"] == "premium":
+        import promos
+        out["promo"] = await asyncio.to_thread(promos.promo_info, uid)      # 🎁 a free account's rest of the trial
     elif user.get("guest"):
         import promos
         out["promo"] = await asyncio.to_thread(promos.promo_info, uid)      # 🎁 a website guest's trial banner
@@ -4336,6 +4345,77 @@ async def web_login_endpoint(request: Request):
             logger.exception("promo: after a website login")   # never fails the login
     response = JSONResponse({"token": token, "username": name})
     response.delete_cookie(**web_guest.cookie_settings())  # logged in: the guest visit (if any) is over
+    return response
+
+
+async def signin_options(request: Request):
+    """The website's login screen: which ways to make a free account or sign in are set up (signup.py)."""
+    return JSONResponse(signup.options())
+
+
+async def _signed_in(request: Request, email: str, how: str) -> JSONResponse:
+    gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
+    out = await asyncio.to_thread(signup.sign_in, email, how, gid, _client_ip(request), request.headers.get("user-agent", ""))
+    response = JSONResponse(out)
+    response.delete_cookie(**web_guest.cookie_settings())  # the guest visit is over: its work is in the account
+    return response
+
+
+def _signup_error(e: Exception) -> ApiError:
+    return ApiError(status_code=400, detail=str(e))
+
+
+async def email_signin_start(request: Request):
+    """{email} -> a 6-digit code is sent; {ticket} goes back with it."""
+    body = await _json_body(request)
+    try:
+        return JSONResponse({"ticket": await asyncio.to_thread(signup.email_start, body.get("email"), _client_ip(request))})
+    except signup.SignupError as e:
+        raise _signup_error(e)
+
+
+async def email_signin_finish(request: Request):
+    """{ticket, code} -> {token, username, created}."""
+    body = await _json_body(request)
+    try:
+        return await _signed_in(request, signup.email_check(body.get("ticket"), body.get("code")), "email")
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+
+
+_GOOGLE_COOKIE = {"key": signup.GOOGLE_COOKIE, "path": signup.GOOGLE_COOKIE_PATH, "httponly": True, "samesite": "lax",
+                  "secure": web_guest.cookie_settings()["secure"]}
+
+
+async def google_signin_start(request: Request):
+    """Off to Google's sign-in page, with a short-lived cookie that ties the answer to this browser."""
+    try:
+        key, url = await asyncio.to_thread(signup.google_start, _client_ip(request))
+    except signup.SignupError as e:
+        return RedirectResponse("/webapp/?login=1&google_error=" + e.code, status_code=302)
+    response = RedirectResponse(url, status_code=302)
+    response.set_cookie(value=key, max_age=signup.GOOGLE_SECONDS, **_GOOGLE_COOKIE)
+    return response
+
+
+async def google_signin_callback(request: Request):
+    """Back from Google. The app then asks for the session itself (google_signin_finish): no token in any address."""
+    try:
+        if request.query_params.get("error"):
+            raise signup.SignupError("The Google sign-in was cancelled.", "cancelled")
+        await asyncio.to_thread(signup.google_callback, request.cookies.get(signup.GOOGLE_COOKIE),
+                                request.query_params.get("state"), request.query_params.get("code"))
+    except signup.SignupError as e:
+        return RedirectResponse("/webapp/?login=1&google_error=" + e.code, status_code=302)
+    return RedirectResponse("/webapp/?google=1", status_code=302)
+
+
+async def google_signin_finish(request: Request):
+    try:
+        response = await _signed_in(request, signup.google_finish(request.cookies.get(signup.GOOGLE_COOKIE)), "google")
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+    response.delete_cookie(**_GOOGLE_COOKIE)
     return response
 
 
@@ -4582,7 +4662,7 @@ async def shop_account_check(request: Request):
     except accounts.AccountError as e:
         return JSONResponse({"valid": False, "exists": False, "detail": str(e)})
     a = accounts.account(name)
-    renewable = bool(a) and (a.get("access") or "full") == "full" and not a.get("disabled") and a.get("expires_at") is not None
+    renewable = bool(a) and (a.get("access") or "full") in ("full", "free") and not a.get("disabled") and a.get("expires_at") is not None
     out = {"valid": True, "exists": bool(a), "renewable": renewable, "username": name, "tier": accounts.clean_tier(a.get("tier")) if a else None,
            "expires_at": a.get("expires_at") if a else None}
     if body.get("tier"):
@@ -4593,7 +4673,7 @@ async def shop_account_check(request: Request):
     if body.get("email"):
         try:
             email = accounts.clean_email(body.get("email"))
-            out["email_taken"] = accounts.email_in_use(email)
+            out["email_taken"] = accounts.email_in_use(email, free_too=False)
         except accounts.AccountError as e:
             out["email_problem"] = str(e)
     return JSONResponse(out)
@@ -4853,6 +4933,12 @@ routes = [
     Route("/api/account/login", login_endpoint, methods=["POST"]),
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),
     Route("/api/web/guest", web_guest_endpoint, methods=["POST"]),
+    Route("/api/web/signin", signin_options, methods=["GET"]),
+    Route("/api/web/email/start", email_signin_start, methods=["POST"]),
+    Route("/api/web/email/finish", email_signin_finish, methods=["POST"]),
+    Route("/api/web/google/start", google_signin_start, methods=["GET"]),
+    Route("/api/web/google/callback", google_signin_callback, methods=["GET"]),
+    Route("/api/web/google/finish", google_signin_finish, methods=["POST"]),
     Route("/api/plans", plans_endpoint, methods=["GET"]),
     Route("/api/me/specialty", set_my_specialty, methods=["POST"]),
     Route("/api/me/language", set_my_language, methods=["POST"]),

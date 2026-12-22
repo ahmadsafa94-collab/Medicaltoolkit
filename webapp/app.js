@@ -5669,8 +5669,10 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {});
     }
+    loadSigninOptions();
     // The landing page's Log in (?login=1): the login screen, even for a guest visit already going.
     const loginAsked = new URLSearchParams(location.search).get("login") === "1";
+    if (!WEB_TOKEN && new URLSearchParams(location.search).get("google") === "1" && (await finishGoogle())) return;
     if (!WEB_TOKEN && (!WEB_GUEST || loginAsked)) {
       // No login wall (owner, 20 Dec 2026): a first visit starts as a guest at once, and /api/me then starts its
       // free trial (promos.on_web_visit: once per guest and per network). Only someone who chose to log in, or
@@ -7200,6 +7202,9 @@ function renderAccountUI() {
         ? `Free Basic with your subscription · ${left}` : `Free Basic trial · ${left}`;
     }
   }
+  renderSaveWork();
+  document.getElementById("guest-banner-kind").textContent = me.free_account ? "Free account" : "Guest mode";
+  document.querySelector("#guest-banner [data-open-login]").hidden = !!me.free_account;   // already signed in
   if (me.tier === "expired") {
     document.getElementById("guest-banner-text").textContent = me.access && me.access.kind === "account"
       ? "your access period has ended, so guest limits apply. Contact the admin to extend it"
@@ -7238,6 +7243,8 @@ function openLoginSheet(note) {
     const planLabel = (me.plan && me.plan.label) || "";
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
+      : me.free_account
+        ? "Your free account: your books and work are saved here. Sign in the same way on any device."
       : me.tier === "expired"
         ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
         : me.username
@@ -7248,7 +7255,7 @@ function openLoginSheet(note) {
     planBox.innerHTML = planUsageHtml(me.plan);
     planBox.hidden = !planBox.innerHTML;
     // Renewing and upgrading both happen in the sales bot.
-    const ended = me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0);
+    const ended = !me.free_account && (me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0));
     document.getElementById("account-renew").hidden = !!me.is_admin;
     document.getElementById("account-renew-title").textContent = ended ? "Renew your plan:" : "Buy or upgrade your plan:";
     renderSpecialtyChoice();
@@ -7256,7 +7263,7 @@ function openLoginSheet(note) {
     document.getElementById("account-logout").hidden = !me.username;
   }
   sheet.hidden = false;
-  if (!loggedIn) setTimeout(() => document.getElementById("login-user").focus(), 50);
+  if (!loggedIn) setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
 }
 
 function closeLoginSheet() {
@@ -7310,8 +7317,8 @@ function showWebLogin(note) {
   guestBtn.classList.remove("secondary");
   document.getElementById("guest-free-head").innerHTML =
     "<strong>3 days of Basic free — no sign-up.</strong> Read and highlight your own books, ask them questions, check drug interactions. After that it stays free with:";
-  pane.insertBefore(guestBtn, document.getElementById("login-user"));
-  pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("login-user"));
+  pane.insertBefore(guestBtn, document.getElementById("signin-free"));
+  pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("signin-free"));
   document.getElementById("login-leave-guest").hidden = true;
   document.getElementById("login-buy").hidden = false;   // Buy a subscription: medicaccounts.app's Toolkit page
   renderBuyButtons();
@@ -7321,8 +7328,112 @@ function showWebLogin(note) {
   err.hidden = !note;
   err.textContent = note || "";
   sheet.hidden = false;
-  setTimeout(() => document.getElementById("login-user").focus(), 50);
+  setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
 }
+
+// Free accounts (signup.py): sign up or in with Google or an emailed code. Each way shows once its keys are set.
+let signinOptions = { google: false, email: false };
+let signinTicket = null;
+const GOOGLE_ERRORS = {
+  cancelled: "The Google sign-in was cancelled.",
+  expired: "The Google sign-in expired. Please try again.",
+  unverified: "Google hasn't confirmed that email address. Use another way to sign in.",
+  failed: "Google couldn't confirm the sign-in. Please try again.",
+};
+
+async function loadSigninOptions() {
+  try {
+    const res = await fetch("/api/web/signin");
+    if (res.ok) signinOptions = await res.json();
+  } catch (_) { /* the username login still works */ }
+  document.getElementById("signin-free").hidden = !(signinOptions.google || signinOptions.email);
+  if (signinOptions.google || signinOptions.email) {
+    document.getElementById("login-intro").textContent = "Create a free account, log in, or continue as a guest.";
+  }
+  document.getElementById("signin-google").hidden = !signinOptions.google;
+  document.getElementById("signin-email-box").hidden = !signinOptions.email;
+  const code = new URLSearchParams(location.search).get("google_error");
+  if (code) signinError(GOOGLE_ERRORS[code] || GOOGLE_ERRORS.failed);
+  renderSaveWork();
+}
+
+// A guest on the free trial: the way to keep what they made.
+function renderSaveWork() {
+  document.getElementById("save-work").hidden = !(me && me.web_guest && (signinOptions.google || signinOptions.email));
+}
+
+function signinError(text) {
+  const err = document.getElementById("signin-error");
+  err.hidden = !text;
+  err.textContent = text || "";
+  if (text) err.scrollIntoView({ block: "center" });
+}
+
+function signedIn(data) {
+  setWebGuest(false);  // the server moved the guest visit's work into the account and dropped its cookie
+  setWebLoginWanted(false);
+  setWebToken(data.token);
+  window.location.replace("/webapp/");
+}
+
+const signinPost = (path, body) => api(path, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}),
+});
+
+async function finishGoogle() {
+  try {
+    signedIn(await signinPost("/api/web/google/finish"));
+    return true;
+  } catch (e) {
+    showWebLogin();
+    signinError(e.message);
+    return true;
+  }
+}
+
+async function signinSend() {
+  const email = document.getElementById("signin-email").value.trim();
+  if (!email) return signinError("Enter your email address.");
+  const btn = document.getElementById("signin-send");
+  btn.disabled = true;
+  signinError("");
+  try {
+    signinTicket = (await signinPost("/api/web/email/start", { email })).ticket;
+    document.getElementById("signin-sent").textContent = `We sent a code to ${email}. It works for 10 minutes. If it isn't there, look in the spam folder.`;
+    document.getElementById("signin-email-box").hidden = true;
+    document.getElementById("signin-code-box").hidden = false;
+    document.getElementById("signin-code").value = "";
+    document.getElementById("signin-code").focus();
+  } catch (e) {
+    signinError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function signinFinish() {
+  const btn = document.getElementById("signin-go");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  signinError("");
+  try {
+    signedIn(await signinPost("/api/web/email/finish", { ticket: signinTicket, code: document.getElementById("signin-code").value }));
+  } catch (e) {
+    signinError(e.message);
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("signin-send").addEventListener("click", signinSend);
+document.getElementById("signin-go").addEventListener("click", signinFinish);
+document.getElementById("signin-email").addEventListener("keydown", (e) => { if (e.key === "Enter") signinSend(); });
+document.getElementById("signin-code").addEventListener("keydown", (e) => { if (e.key === "Enter") signinFinish(); });
+document.getElementById("signin-again").addEventListener("click", () => {
+  signinError("");
+  document.getElementById("signin-code-box").hidden = true;
+  document.getElementById("signin-email-box").hidden = false;
+  document.getElementById("signin-email").focus();
+});
 
 async function doWebLogin(user, pass) {
   const data = await api("/api/web/login", {
@@ -7586,6 +7697,7 @@ function renderAccountList() {
         .map((a) => {
           const kind = a.access === "paid"
             ? `<span class="acc-tag paid">Premium (self-registered)</span>`
+            : a.access === "free" ? `<span class="acc-tag">Free sign-up, no plan</span>`
             : `<span class="acc-tag tier-tag tier-${escapeHtml(a.tier)}">${escapeHtml(tierLabel(a.tier))} · ${a.devices} device${a.devices === 1 ? "" : "s"}</span>`;
           const status = a.disabled
             ? `<span class="acc-tag off">${ic("ban")} Disabled</span>`
@@ -7594,7 +7706,7 @@ function renderAccountList() {
               : `<span class="acc-tag">Not logged in yet</span>`;
           const u = escapeHtml(a.username);
           const ended = a.access !== "paid" && a.expires_at && daysLeft(a.expires_at) <= 0;
-          const accessLine = a.access === "paid" ? "" :
+          const accessLine = a.access === "paid" || a.access === "free" ? "" :
             `<div class="acc-access${ended ? " is-ended" : ""}">${ic("key-round")} ${escapeHtml(validityText(a.expires_at))}${a.access_days ? ` (${escapeHtml(fmtDays(a.access_days))})` : ""}</div>`;
           return `<div class="acc-row" data-acc-open="${u}">
             <div class="acc-head"><strong>${u}</strong>${status}</div>${kind}
@@ -7810,6 +7922,7 @@ async function openAccountLog(username) {
   const isPaid = acct.access === "paid";
   document.getElementById("acc-access-info").innerHTML = isPaid
     ? `<p class="muted">Registered by its owner after an older in-bot purchase: access follows that purchase.</p>`
+    : acct.access === "free" ? `<p class="muted">Signed up on the website: no plan yet (guest limits after the free days). Adding days gives it one.</p>`
     : accessDetailsHtml({ kind: "account", label: `${tierLabel(acct.tier)} plan (given by you)`, until: acct.expires_at, start: acct.access_start || acct.created, days: acct.access_days });
   document.querySelectorAll("#acc-log-pane [data-access-mode]").forEach((b) => (b.hidden = isPaid));
   document.getElementById("acc-access-days").parentElement.hidden = isPaid;
