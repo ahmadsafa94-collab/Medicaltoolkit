@@ -223,3 +223,10 @@ details p { padding: 0 22px 18px; margin: 0; }
 @media (max-width: 720px) { .price-strip { flex-direction: column; align-items: flex-start; } }
 .subpage .sec h1 { font-size: clamp(30px, 4.4vw, 44px); }
 .nav a[aria-current="page"] { color: var(--blue); font-weight: 600; }
+
+/* Calculator pages and the Beta mark (owner, 22 Dec 2026) */
+.calc-t { width: 100%; border-collapse: collapse; margin: 10px 0 18px; font-size: 16px; }
+.calc-t th, .calc-t td { text-align: left; vertical-align: top; padding: 9px 12px 9px 0; border-bottom: 1px solid #d8e4ef; }
+.calc-t th { font: 600 14px/1.4 'Poppins', sans-serif; }
+.calc-t td:first-child { overflow-wrap: anywhere; }
+.beta { display: inline-block; margin-left: 6px; padding: 3px 9px; border-radius: 999px; background: #e2f0fd; color: #17609f; font: 600 12px/1.3 'Poppins', sans-serif; vertical-align: middle; }

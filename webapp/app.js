@@ -456,6 +456,7 @@ async function loadShelf() {
     shelfBooks = books;
     shelfLoaded = true;
     renderMyShelf();
+    loadToday();
   } catch (e) {
     // TEMPORARY diagnostics appended to the error itself -- this specific
     // failure (401 "missing sign-in data") has resisted two rounds of
@@ -622,6 +623,7 @@ function renderMyShelf() {
     ? `<p>No book on your shelf matches “${escapeHtml(shelfQuery)}”.</p>`
     : startCardsHtml();
   empty.classList.toggle("is-start", !shelfBooks.length);
+  renderToday();
   renderShelf(grid, books);
 }
 
@@ -665,6 +667,41 @@ document.getElementById("shelf-empty").addEventListener("click", async (e) => {
   if (interactionDrugs.length) return;   // their own list is not touched
   await addInteractionDrug("Warfarin");
   await addInteractionDrug("Ibuprofen");
+});
+
+// Today, above the books: flashcards due, the book to go on with, and what the last quizzes showed as weak.
+let todayData = null;
+async function loadToday() {
+  if (!shelfBooks.length) { todayData = null; return renderToday(); }
+  try { todayData = await api("/api/today"); } catch (_) { todayData = null; }  // an extra: the shelf works without it
+  renderToday();
+}
+
+function renderToday() {
+  const box = document.getElementById("today");
+  const t = todayData;
+  const rows = [];
+  const row = (what, b, icon, title, text) =>
+    rows.push(`<button class="start-card" data-today="${what}" data-book="${escapeHtml(b.book_id)}"><span class="start-ic">${ic(icon)}</span>` +
+      `<span class="start-txt"><strong>${escapeHtml(title)}</strong><small dir="auto">${escapeHtml(text)}</small></span></button>`);
+  if (t && !shelfQuery) {
+    t.due.forEach((d) => row("flashcards", d, "layers", `${d.count} flashcard${d.count === 1 ? "" : "s"} to review`, d.title));
+    if (t.last_book) row("read", t.last_book, "book-open", "Continue reading", t.last_book.title + (t.last_book.page ? `, page ${t.last_book.page}` : ""));
+    t.weak.forEach((w) => row("quiz", w, "repeat", `Revise: ${w.percentage}% on your last quiz`, `${w.chapter} · ${w.title}`));
+  }
+  box.innerHTML = rows.length ? `<p class="start-title">Today</p><div class="start-cards">${rows.join("")}</div>` : "";
+  box.hidden = !rows.length;
+}
+
+document.getElementById("today").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-today]");
+  if (!b || b.disabled) return;
+  b.disabled = true;
+  try {
+    if (await openBook(b.dataset.book)) document.querySelector(`#view-book .action-btn[data-action="${b.dataset.today}"]`).click();
+  } finally {
+    b.disabled = false;
+  }
 });
 
 function renderSpecialtyShelf() {
@@ -5664,6 +5701,12 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
   } else {
     syncTabBar("view-shelf");
     loadShelf();
+    // "?calc=curb65" is how the website's calculator pages open their calculator.
+    const calcId = new URLSearchParams(window.location.search).get("calc");
+    if (calcId) {
+      showView("view-calc");
+      openCalculators().then(() => { if (calcCatalog) openCalc(calcId); });
+    }
   }
 })();
 

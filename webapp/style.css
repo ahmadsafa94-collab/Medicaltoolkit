@@ -1593,3 +1593,8 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .lock-badge { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   background: rgba(10, 25, 45, 0.78); color: #fff; font-size: 14px; }
 .lock-note { margin: 0 0 10px; }
+
+/* ---------- Today, above the books ---------- */
+.today { margin: 10px 16px 6px; }
+.today .start-card { min-height: 56px; }
+.today .start-txt small { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }

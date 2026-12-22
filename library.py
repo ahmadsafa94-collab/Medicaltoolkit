@@ -401,6 +401,53 @@ def delete_qa_sessions_for_book(user_id: int, book_id: str) -> None:
 MAX_QUIZ_ATTEMPTS_PER_BOOK = 50  # oldest attempts are dropped past this
 
 
+def touch_opened(user_id: int, book_id: str) -> None:
+    """Remember when a book was last opened (at most one write every 10 minutes)."""
+    entry = _load(user_id).get(book_id)
+    if entry is not None and time.time() - (entry.get("last_opened") or 0) > 600:
+        _update(user_id, book_id, last_opened=time.time())
+
+
+WEAK_PERCENT = 60        # a quiz below this asks for another look at its chapters
+WEAK_MIN_QUESTIONS = 3
+WEAK_DAYS = 30
+
+
+def today(user_id: int) -> dict:
+    """
+    {"due": [{book_id, title, count}], "due_total", "last_book": {book_id, title, page} | None,
+     "weak": [{book_id, title, chapter, percentage}]} over the books this user can use. "weak": chapters whose LATEST quiz
+    in the last WEAK_DAYS days was below WEAK_PERCENT (a better quiz on the same chapters takes them off).
+    """
+    import flashcards  # lazy: keeps the import graph flat
+    books = usable_books(user_id)
+    due, weak, last = [], [], None
+    since = time.time() - WEAK_DAYS * 86400
+    for bid, b in books.items():
+        n = flashcards.count_due(user_id, bid)
+        if n:
+            due.append({"book_id": bid, "title": b["title"], "count": n})
+        if b.get("last_opened") and (last is None or b["last_opened"] > last[0]):
+            last = (b["last_opened"], {"book_id": bid, "title": b["title"], "page": b.get("bookmark_page")})
+        seen = set()
+        for a in list_quiz_attempts(user_id, bid):       # newest first
+            if (a["created_at"] or 0) < since:
+                break
+            if a["total"] < WEAK_MIN_QUESTIONS or not a["chapter_titles"]:
+                continue
+            chapters = tuple(sorted(a["chapter_titles"]))
+            if chapters in seen:
+                continue
+            seen.add(chapters)
+            if a["percentage"] < WEAK_PERCENT:
+                more = len(chapters) - 1
+                weak.append({"book_id": bid, "title": b["title"], "percentage": round(a["percentage"]),
+                             "chapter": a["chapter_titles"][0] + (f" and {more} more" if more else "")})
+    due.sort(key=lambda d: -d["count"])
+    weak.sort(key=lambda w: w["percentage"])
+    return {"due": due[:3], "due_total": sum(d["count"] for d in due), "last_book": last and last[1], "weak": weak[:2]}
+
+
 def _quiz_attempts_path(user_id: int, book_id: str) -> str:
     return os.path.join(STORAGE_DIR, str(user_id), "quiz_attempts", f"{book_id}.json")
 

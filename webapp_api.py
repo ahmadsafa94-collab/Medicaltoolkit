@@ -591,7 +591,14 @@ async def get_book(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
     book = _book_or_404(user["id"], book_id)
+    library.touch_opened(user["id"], book_id)
     return JSONResponse(_public_book(book_id, book))
+
+
+async def today(request: Request):
+    """The shelf's Today section: flashcards due, the book to go on with, and chapters the last quizzes went badly on."""
+    user = require_user(request)
+    return JSONResponse(await asyncio.to_thread(library.today, user["id"]))
 
 
 async def rename_book(request: Request):
@@ -4743,6 +4750,12 @@ def _legal_page(name):
 # Topic pages, one per search people make (owner, 21 Dec 2026); built by site/build_topics.py.
 _TOPIC_SLUGS = ("drug-interaction-checker", "clinical-calculators", "renal-dose-adjustment",
                 "ask-medical-textbooks-ai", "medical-flashcards-anki", "medical-case-practice")
+# One page per popular calculator (build_topics.CALC_PAGES), in site/topics/ too
+_CALC_SLUGS = ("curb-65-calculator", "cha2ds2-vasc-calculator", "has-bled-calculator", "heart-score-calculator",
+               "wells-score-pe-calculator", "wells-score-dvt-calculator", "glasgow-coma-scale-calculator",
+               "alvarado-score-calculator", "child-pugh-score-calculator", "centor-score-calculator", "phq-9-calculator",
+               "gad-7-calculator")
+_TOPIC_SLUGS += _CALC_SLUGS
 # The home page's tabs, each its own page (owner, 21 Dec 2026: keep the home page short), in site/pages/.
 _TAB_SLUGS = ("features", "how-to-download", "plans", "guides", "faq")
 _SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
@@ -4766,6 +4779,7 @@ async def _sitemap(request):
 
 routes = [
     Route("/api/books", list_books, methods=["GET"]),
+    Route("/api/today", today, methods=["GET"]),
     Route("/api/version", app_version, methods=["GET"]),
     Route("/api/uploads", upload_start, methods=["POST"]),
     Route("/api/uploads/{upload_id}/chunk", upload_chunk, methods=["PUT"]),

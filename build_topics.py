@@ -6,6 +6,9 @@ Every fact here must match the app (calculators.py, interaction_db.py, patients.
 import html
 import json
 import os
+import re
+
+import calculators
 
 ORIGIN = "https://medicaltoolkit.app"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site", "topics")
@@ -88,6 +91,8 @@ together. Use it as a quick, sourced check alongside your own judgement and your
 </ul>
 <h2>All 53 calculators</h2>
 """ + _calc_html + """
+<h2>Popular calculators, explained</h2>
+<ul class="topic-more">{calc_links}</ul>
 <h2>Its limits</h2>
 <p>Scores support a decision; they don't make it. Check that the score fits your patient (many are validated only in
 certain groups) and use your clinical judgement.</p>
@@ -238,6 +243,155 @@ before they meet it for real.</p>
     },
 ]
 
+# One page per popular calculator (owner, 22 Dec 2026: people search for them by name). The items, points, cut-offs, notes
+# and reference come from calculators.py itself, and the example is worked out by it. `bands`: what each result means, for
+# the calculators whose cut-offs are in code; `example`: the values of the worked example (checks: the ticked keys).
+CALC_PAGES = [
+    {"slug": "curb-65-calculator", "id": "curb65", "name": "CURB-65", "example": {"u": True, "age": True},
+     "use": "CURB-65 grades how severe a community-acquired pneumonia is, to help decide between treatment at home, "
+            "admission and intensive care."},
+    {"slug": "cha2ds2-vasc-calculator", "id": "cha2ds2vasc", "name": "CHA₂DS₂-VASc",
+     "example": {"age": 72, "sex": 1, "htn": True, "dm": True},
+     "use": "CHA₂DS₂-VASc estimates the risk of stroke in atrial fibrillation, to help decide on anticoagulation.",
+     "num": {"age": [("Age 65 to 74", 1), ("Age 75 or older", 2)], "sex": [("Female sex", 1)]},
+     "bands": [("0 in men, 1 in women", "Low risk: anticoagulation is not recommended"),
+               ("1 in men, 2 in women", "Intermediate: anticoagulation should be considered"),
+               ("2 or more in men, 3 or more in women", "Anticoagulation is recommended")]},
+    {"slug": "has-bled-calculator", "id": "hasbled", "name": "HAS-BLED", "example": {"h": True, "e": True, "d1": True},
+     "use": "HAS-BLED estimates the bleeding risk of a patient on anticoagulation for atrial fibrillation, and points to "
+            "what can be corrected."},
+    {"slug": "heart-score-calculator", "id": "heart", "name": "HEART score",
+     "example": {"h": 1, "e": 0, "a": 1, "r": 1, "t": 0},
+     "use": "The HEART score estimates the risk of a major cardiac event in a patient with chest pain in the emergency "
+            "department."},
+    {"slug": "wells-score-pe-calculator", "id": "wells_pe", "name": "Wells score for PE",
+     "example": {"hr": True, "prior": True},
+     "use": "The Wells score gives the probability of a pulmonary embolism before testing, to choose between a D-dimer and "
+            "imaging.",
+     "bands": [("4 or less", "PE unlikely: a negative D-dimer rules it out"),
+               ("More than 4", "PE likely: go to CT pulmonary angiography")]},
+    {"slug": "wells-score-dvt-calculator", "id": "wells_dvt", "name": "Wells score for DVT",
+     "example": {"leg": True, "calf": True, "tender": True},
+     "use": "The Wells score gives the probability of a deep vein thrombosis before testing, to choose between a D-dimer and "
+            "ultrasound.",
+     "bands": [("1 or less", "DVT unlikely: a negative D-dimer rules it out"),
+               ("2 or more", "DVT likely: compression ultrasound")]},
+    {"slug": "glasgow-coma-scale-calculator", "id": "gcs", "name": "Glasgow Coma Scale", "example": {"e": 1, "v": 1, "m": 0},
+     "use": "The Glasgow Coma Scale describes a patient's level of consciousness from the best eye, verbal and motor "
+            "response.",
+     "bands": [("13 to 15", "Mild brain injury"), ("9 to 12", "Moderate brain injury"),
+               ("3 to 8", "Severe brain injury: airway protection is usually needed")]},
+    {"slug": "alvarado-score-calculator", "id": "alvarado", "name": "Alvarado score",
+     "example": {"migr": True, "nausea": True, "tender": True, "wbc": True},
+     "use": "The Alvarado score estimates how likely acute appendicitis is in a patient with abdominal pain."},
+    {"slug": "child-pugh-score-calculator", "id": "child_pugh", "name": "Child-Pugh score",
+     "example": {"bili": 2.5, "alb": 3.0, "inr": 1.5, "ascites": 1, "enc": 0},
+     "use": "The Child-Pugh score grades the severity of cirrhosis. Many drug labels give liver dose adjustments by its "
+            "class.",
+     "num": {"bili": [("Bilirubin below 2 mg/dL", 1), ("Bilirubin 2 to 3 mg/dL", 2), ("Bilirubin above 3 mg/dL", 3)],
+             "alb": [("Albumin above 3.5 g/dL", 1), ("Albumin 2.8 to 3.5 g/dL", 2), ("Albumin below 2.8 g/dL", 3)],
+             "inr": [("INR below 1.7", 1), ("INR 1.7 to 2.3", 2), ("INR above 2.3", 3)]},
+     "bands": [("5 to 6", "Class A: well compensated; 1-year survival about 100%"),
+               ("7 to 9", "Class B: significant functional compromise; 1-year survival about 80%"),
+               ("10 to 15", "Class C: decompensated; 1-year survival about 45%")]},
+    {"slug": "centor-score-calculator", "id": "centor", "name": "Centor score (McIsaac)",
+     "example": {"exudate": True, "fever": True, "cough": True, "age": 1},
+     "use": "The Centor score with the McIsaac age adjustment estimates how likely a sore throat is streptococcal, to decide "
+            "on testing and antibiotics."},
+    {"slug": "phq-9-calculator", "id": "phq9", "name": "PHQ-9",
+     "example": {"q1": 2, "q2": 2, "q3": 1, "q4": 2, "q5": 1, "q6": 1, "q7": 1, "q8": 0, "q9": 0},
+     "use": "The PHQ-9 screens for depression and grades its severity from nine questions about the last 2 weeks.",
+     "bands": [("0 to 4", "Minimal depression"), ("5 to 9", "Mild depression"), ("10 to 14", "Moderate depression"),
+               ("15 to 19", "Moderately severe depression"), ("20 to 27", "Severe depression")],
+     "extra": "If question 9 (thoughts of death or self-harm) is positive, assess suicide risk now, whatever the total."},
+    {"slug": "gad-7-calculator", "id": "gad7", "name": "GAD-7",
+     "example": {"q1": 2, "q2": 2, "q3": 2, "q4": 1, "q5": 1, "q6": 1, "q7": 1},
+     "use": "The GAD-7 screens for anxiety and grades its severity from seven questions about the last 2 weeks."},
+]
+
+
+def _pts(n):
+    n = int(n) if float(n).is_integer() else n
+    return f"−{abs(n)}" if n < 0 else str(n)
+
+
+def _calc_rows(p):
+    """[(item, points)] of a calculator, from its inputs."""
+    rows, inputs = [], calculators.CALCS[p["id"]]["inputs"]
+    scales = [i["options"] for i in inputs if i["type"] == "choice"]
+    same = len(scales) == len(inputs) and all(s == scales[0] for s in scales)     # a questionnaire: one answer scale
+    for i in inputs:
+        if i["key"] in p.get("num", {}):
+            rows += p["num"][i["key"]]
+        elif i["type"] == "check":
+            rows.append((i["label"], i["points"]))
+        elif same:
+            rows.append((i["label"], f"{scales[0][0][1]} to {scales[0][-1][1]}"))
+        elif i["type"] == "choice":
+            rows += [(f"{i['label']}: {o[0]}", o[1]) for o in i["options"]]
+        else:
+            raise ValueError(f"{p['id']}: no points given for {i['key']}")
+    return rows, (scales[0] if same else None)
+
+
+def _calc_bands(p):
+    """[(range, meaning)]: the page's own, or the calculator's cut-offs."""
+    if p.get("bands"):
+        return p["bands"]
+    c = calculators.CALCS[p["id"]]
+    low = sum(min(0, i["points"]) if i["type"] == "check" else min(o[1] for o in i["options"]) for i in c["inputs"])
+    out = []
+    for top, text, _tone in c["bands"]:
+        out.append((f"{_pts(low)} to {_pts(top)}" if low != top else _pts(top), re.sub(r" \(\d+-\d+\)$", "", text)))
+        low = top + 1
+    return out
+
+
+def _calc_example(p):
+    given, parts = p["example"], []
+    for i in calculators.CALCS[p["id"]]["inputs"]:
+        v = given.get(i["key"])
+        if i["type"] == "check":
+            if v:
+                parts.append(i["label"])
+        elif i["type"] == "choice":
+            parts.append(f"{i['label']}: {i['options'][v][0]}")
+        else:
+            unit = i["units"][0][0] if i.get("units") else i.get("unit") or ""
+            parts.append(f"{i['label']}: {v} {unit}".strip())
+    r = calculators.compute(p["id"], given)
+    return parts, r["results"][0], r["interpretation"]
+
+
+def _calc_topic(p):
+    c = calculators.CALCS[p["id"]]
+    e = html.escape
+    rows, scale = _calc_rows(p)
+    parts, first, meaning = _calc_example(p)
+    notes = ([p["extra"]] if p.get("extra") else []) + (c.get("notes") or [])
+    items = "".join(f"<tr><td>{e(str(a))}</td><td>{e(b) if isinstance(b, str) else _pts(b)}</td></tr>" for a, b in rows)
+    bands = "".join(f"<tr><td>{e(a)}</td><td>{e(b)}</td></tr>" for a, b in _calc_bands(p))
+    body = (f"<h2>How it is scored</h2>\n"
+            + (f"<p>Each question is answered: {e(', '.join(f'{o[0].lower()} ({o[1]})' for o in scale))}.</p>\n" if scale else "")
+            + f'<table class="calc-t"><thead><tr><th>Item</th><th>Points</th></tr></thead><tbody>{items}</tbody></table>\n'
+            f'<h2>What the result means</h2>\n<table class="calc-t"><thead><tr><th>Score</th><th>Meaning</th></tr></thead>'
+            f"<tbody>{bands}</tbody></table>\n"
+            + "".join(f"<p>{e(n)}</p>\n" for n in notes)
+            + f"<h2>Example</h2>\n<ul>{''.join(f'<li>{e(x)}</li>' for x in parts)}</ul>\n"
+            f"<p><b>Result: {e(first[1])}.</b> {e(meaning)}.</p>\n"
+            f"<h2>Reference</h2>\n<p>{e(c['ref'])}</p>\n"
+            "<p>A score supports a decision and doesn't make it. Check that it fits your patient and use your clinical "
+            "judgement.</p>")
+    return {"slug": p["slug"], "short": p["name"], "title": f"{p['name']} calculator: points, cut-offs and an example",
+            "desc": f"{p['name']}: {c['about'].split('. Over')[0].rstrip('.')}. The points for each item, what the score means, a worked example "
+                    "and the reference. Free to use in the app.",
+            "img": "toolkit-calculators", "alt": "Clinical calculators in Medical Toolkit",
+            "h1": f"{p['name']} calculator", "lead": p["use"], "body": body, "calc": p["id"],
+            "faq": [("Is the calculator free?", "Yes. All 53 calculators are free to use, with no payment and no sign-up."),
+                    ("Does it use AI?", "No. The result is worked out by a fixed formula, so the same values always give the "
+                     "same result.")]}
+
+
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -256,7 +410,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=7">
+<link rel="stylesheet" href="/site/landing.css?v=8">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>
@@ -281,7 +435,7 @@ PAGE = """<!DOCTYPE html>
   <div>
     <h1>{h1}</h1>
     <p class="lead">{lead}</p>
-    <p><a class="btn btn-main btn-lg" href="/webapp/">Try it free for 3 days</a></p>
+    <p><a class="btn btn-main btn-lg" href="{cta_url}">{cta}</a></p>
     <p class="muted">No payment, no sign-up.</p>
   </div>
   <figure class="phone"><img src="/site/img/{img}.webp" width="780" height="1688" decoding="async" alt="{alt}"></figure>
@@ -295,7 +449,7 @@ PAGE = """<!DOCTYPE html>
   3 days of Basic free.</p>
   <a class="btn btn-gold btn-lg" href="/webapp/">Try the app</a>
 </div>
-<h2>More guides</h2>
+<h2>{more_h}</h2>
 <ul class="topic-more">{more}</ul>
 </div>
 </main>
@@ -314,7 +468,9 @@ PAGE = """<!DOCTYPE html>
 
 def build():
     os.makedirs(OUT, exist_ok=True)
-    for t in TOPICS:
+    calc_topics = [_calc_topic(p) for p in CALC_PAGES]
+    for t in TOPICS + calc_topics:
+        calc = t.get("calc")
         url = f"{ORIGIN}/{t['slug']}"
         faq_ld = json.dumps({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
             {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in t["faq"]]},
@@ -322,14 +478,20 @@ def build():
         faq = "\n".join(f"<details><summary>{html.escape(q)}</summary><p>{html.escape(a)}</p></details>"
                         for q, a in t["faq"])
         more = "".join(f'<li><a href="/{o["slug"]}">{html.escape(o["short"])}</a></li>'
-                       for o in TOPICS if o is not t)
+                       for o in (calc_topics if calc else TOPICS) if o is not t)
+        if calc:
+            more += '<li><a href="/clinical-calculators">All 53 calculators</a></li>'
         page = PAGE.format(title=html.escape(t["title"]), desc=html.escape(t["desc"]), url=url, origin=ORIGIN,
                            faq_ld=faq_ld, short=html.escape(t["short"]), h1=html.escape(t["h1"]),
                            lead=html.escape(t["lead"]), img=t["img"], alt=html.escape(t["alt"]),
-                           body=t["body"].strip(), faq=faq, more=more)
+                           body=t["body"].strip().replace("{calc_links}", "".join(
+                               f'<li><a href="/{c["slug"]}">{html.escape(c["short"])}</a></li>' for c in calc_topics)), faq=faq, more=more,
+                           cta_url=f"/webapp/?calc={calc}" if calc else "/webapp/",
+                           cta=f"Open the {html.escape(t['short'])} calculator" if calc else "Try it free for 3 days",
+                           more_h="More calculators" if calc else "More guides")
         with open(os.path.join(OUT, t["slug"] + ".html"), "w", encoding="utf-8") as f:
             f.write(page)
-    return [t["slug"] for t in TOPICS]
+    return [t["slug"] for t in TOPICS + calc_topics]
 
 
 if __name__ == "__main__":

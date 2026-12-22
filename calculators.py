@@ -130,6 +130,7 @@ def score(calc_id, name, category, about, inputs, bands, ref, keywords="", notes
         return _out([(name, _f(total), unit)], text, tone, notes)
 
     register(calc_id, name, category, about, inputs, fn, ref, keywords)
+    CALCS[calc_id].update(bands=bands, notes=list(notes))   # for the website's calculator pages (build_topics.py)
 
 
 # ===========================================================================
