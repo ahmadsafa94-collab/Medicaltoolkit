@@ -1615,3 +1615,14 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .signin-or::before, .signin-or::after { content: ""; flex: 1; border-top: 1px solid currentColor; opacity: .4; }
 .signin-free .link-btn { background: none; padding: 10px 0; color: var(--accent, #1a6fc4); text-decoration: underline; }
 .signin-free a:not(.btn) { color: inherit; }
+
+/* ---------- Voice for patient cases (voice.js) ---------- */
+.case-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; min-width: 48px; min-height: 46px; }
+.btn.case-mic.is-on { background: #c62828 !important; color: #fff !important; animation: case-mic 1.2s infinite; }
+@keyframes case-mic { 50% { box-shadow: 0 0 0 8px rgba(198, 40, 40, 0.2); } }
+@media (prefers-reduced-motion: reduce) { .case-mic.is-on { animation: none; } }
+.case-voice p { margin: 6px 0; }
+.case-voice-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: 14px; }
+.case-voice-ai { font-size: 12px; }
+.case-say { border: 0; background: none; color: var(--link); padding: 6px 8px; margin: -6px 0 -6px 4px; font-size: 16px; cursor: pointer; }
+.case-input-row .btn { min-height: 46px; }

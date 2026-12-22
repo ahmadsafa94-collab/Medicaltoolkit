@@ -1757,6 +1757,7 @@ function panel(html) {
 
 function closeBookTool() {
   panelSeq++;  // anything still loading into the panel lets go of it
+  if (window.CaseVoice) window.CaseVoice.close();
   const p = document.getElementById("book-panel");
   p.hidden = true;
   p.innerHTML = "";
@@ -8557,6 +8558,7 @@ async function handleCaseMenu() {
     return;
   }
   caseOpen = null;
+  if (window.CaseVoice) window.CaseVoice.close();
   caseLevel = "student";
   panel(`
     <p class="case-intro"><span class="beta-badge">BETA</span> Meet a patient built from a chapter of this book. Take the history,
@@ -8751,6 +8753,7 @@ function renderCase(c) {
   document.getElementById("case-back").addEventListener("click", handleCaseMenu);
   const t = document.getElementById("case-thread");
   if (!c.finished && t.lastElementChild) t.lastElementChild.scrollIntoView({ block: "nearest" });
+  attachCaseVoice(c);
 }
 
 function caseTurnsLeft(n) {
@@ -8758,8 +8761,23 @@ function caseTurnsLeft(n) {
   if (!el) return;
   el.textContent = n > 5 ? "" : n > 0 ? `${n} ${n === 1 ? "turn" : "turns"} left in this case.` : "No turns left: give your diagnosis.";
   const out = n <= 0;
-  ["case-input", "case-send"].forEach((id) => { document.getElementById(id).disabled = out; });
+  ["case-input", "case-send", "case-mic"].forEach((id) => { const b = document.getElementById(id); if (b) b.disabled = out; });
   document.querySelectorAll("#book-panel .chip-btn").forEach((b) => { b.disabled = out; });
+}
+
+// 🎙 Voice (voice.js), a private trial: only the admin's app gets `voice_cases`, and only then is the script loaded.
+let caseVoiceLoad = null;
+function attachCaseVoice(c) {
+  if (!me || !me.voice_cases) return;
+  caseVoiceLoad = caseVoiceLoad || new Promise((done, failed) => {
+    const s = document.createElement("script");
+    s.src = "voice.js?v=1";
+    s.onload = done;
+    s.onerror = failed;
+    document.head.appendChild(s);
+  });
+  caseVoiceLoad.then(() => { if (caseOpen === c && document.getElementById("case-thread")) window.CaseVoice.attach(c, me.voice_cases); })
+    .catch(() => { caseVoiceLoad = null; });
 }
 
 async function sendCaseMessage(text) {
@@ -8769,6 +8787,7 @@ async function sendCaseMessage(text) {
   const thread = document.getElementById("case-thread");
   const input = document.getElementById("case-input");
   caseBusy = true;
+  if (window.CaseVoice) window.CaseVoice.stopPlaying();
   input.value = "";
   thread.insertAdjacentHTML("beforeend", caseMsgHtml({ role: "student", text }) +
     `<div class="case-msg case-patient case-typing" id="case-typing"><span class="case-who">…</span></div>`);
@@ -8793,6 +8812,7 @@ async function sendCaseMessage(text) {
   if (caseOpen !== c || !document.getElementById("case-typing")) return;
   c.messages.push({ role: "student", text }, out.message);
   document.getElementById("case-typing").outerHTML = caseMsgHtml(out.message);
+  if (window.CaseVoice) window.CaseVoice.answered(thread, out.message.role === "patient");
   thread.lastElementChild.scrollIntoView({ block: "nearest" });
   caseTurnsLeft(out.turns_left);
 }

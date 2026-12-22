@@ -160,7 +160,7 @@ def public(case: dict) -> dict:
     out.update({
         "setting": case["hidden"]["setting"], "opening": case["hidden"]["opening"], "messages": case["messages"],
         "turns_left": max(0, MAX_TURNS - out["turns"]), "level": case.get("level"),
-        "start_page": case.get("start_page"), "end_page": case.get("end_page"),
+        "language": case.get("language"), "start_page": case.get("start_page"), "end_page": case.get("end_page"),
     })
     if case.get("feedback"):
         out["feedback"] = case["feedback"]

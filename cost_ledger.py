@@ -253,6 +253,12 @@ def record_voyage_tokens(feature: str, total_tokens: int, user_id: int | None = 
     return usd
 
 
+def record_speech(feature: str, usd: float, user_id: int | None = None) -> float:
+    """Log what a voice call costs at list price (case_voice.py)."""
+    _append({"ts": time.time(), "kind": "speech", "feature": feature, "user_id": _who(user_id), "usd": usd})
+    return usd
+
+
 def is_admin_entry(entry) -> bool:
     """Panel statistics (owner, 14 Dec 2026): a call made by the admin (an ADMIN_USER_IDS id), or by no user at all
     (start-up checks, background jobs), counts as "Admin and system"; everyone else's as "Customers"."""
