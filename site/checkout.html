@@ -10,9 +10,9 @@
 <meta name="theme-color" content="#1f5f93">
 <link rel="canonical" href="https://medicaltoolkit.app/checkout">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=10">
-<link rel="stylesheet" href="/site/checkout.css?v=1">
-<script src="/site/checkout.js?v=2" defer></script>
+<link rel="stylesheet" href="/site/landing.css?v=11">
+<link rel="stylesheet" href="/site/checkout.css?v=2">
+<script src="/site/checkout.js?v=3" defer></script>
 </head>
 <body class="co">
 <header class="top">
@@ -29,6 +29,26 @@
     <button type="button" class="btn btn-main" id="co-retry">Try again</button>
   </div>
 
+  <form id="co-login" class="co-card co-form2" hidden novalidate>
+    <h1 id="co-login-title">First, your account</h1>
+    <p>Create an account or log in. Then you choose your plan and how to pay.</p>
+    <div class="co-seg" role="group" aria-label="Account">
+      <button type="button" data-mode="new">Create an account</button>
+      <button type="button" data-mode="old">Log in</button>
+    </div>
+    <label>Username
+      <input id="co-user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="32"></label>
+    <label><span id="co-pass-label">Password (8 characters or more)</span>
+      <span class="co-pass"><input id="co-pass" type="password" autocomplete="new-password" maxlength="128">
+        <button type="button" id="co-eye" aria-pressed="false">Show</button></span></label>
+    <p id="co-login-error" class="co-error" role="alert" hidden></p>
+    <button type="submit" class="btn btn-main btn-lg" id="co-login-go">Create my account</button>
+    <p id="co-other-ways" hidden><a href="/webapp/?login=1" id="co-other-link">Use Google or an email code instead</a></p>
+    <p id="co-login-cancel" hidden><button type="button" class="co-link">Back</button></p>
+    <p class="muted co-small" id="co-login-note">Keep your username and password: you log in to the app with them on every device.
+      By creating an account you agree to the <a href="/terms">Terms</a> and the <a href="/privacy">Privacy Policy</a>.</p>
+  </form>
+
   <form id="co-form" hidden novalidate>
     <h1>Buy a plan</h1>
     <section class="co-card" aria-labelledby="h-plan">
@@ -41,13 +61,12 @@
     </section>
     <section class="co-card" aria-labelledby="h-acc">
       <h2 id="h-acc"><span class="co-n">2</span>Your account</h2>
+      <p class="co-signed">Logged in as <b id="co-name"></b> <button type="button" class="co-link" id="co-switch">Use another login</button></p>
+      <p class="muted" id="co-no-end" hidden>This account has no end date, so there is nothing to buy for it. You can buy for another account.</p>
       <div class="co-choices" id="co-who" role="radiogroup" aria-labelledby="h-acc"></div>
       <div id="co-fields">
-        <label id="f-user">Username
-          <input id="co-user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="32"></label>
-        <label id="f-pass">Password (8 characters or more)
-          <span class="co-pass"><input id="co-pass" type="password" autocomplete="new-password" maxlength="128">
-            <button type="button" id="co-eye" aria-pressed="false">Show</button></span></label>
+        <label id="f-user">Username of that account
+          <input id="co-for" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="32"></label>
         <label>Email, for news about your order
           <input id="co-email" type="email" autocomplete="email" inputmode="email" maxlength="200"></label>
       </div>

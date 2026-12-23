@@ -55,3 +55,11 @@
 .co-link { border: 0; background: none; color: var(--blue); text-decoration: underline; padding: 8px 0; font-size: 16px; }
 .co-orders { margin-bottom: 14px; }
 .co-qr { width: 220px; border-radius: 12px; border: 1px solid var(--line); margin: 0 auto 14px; }
+#co-login .co-seg { display: flex; } #co-login .co-seg button { flex: 1; padding: 8px 10px; }
+.co-signed { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 0 0 10px; }
+.co-signed b { color: var(--ink); overflow-wrap: anywhere; }
+.co-logos { display: flex; flex: none; gap: 4px; }
+.co-logo { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
+.co-logo.txt { display: grid; place-items: center; background: var(--sky); color: var(--navy); font-weight: 700; }
+.co-tile[data-method=card] { grid-column: 1 / -1; }
+@media (min-width: 480px) { .co-tile[data-method=card] { grid-column: span 2; } }

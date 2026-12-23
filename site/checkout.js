@@ -8,7 +8,10 @@
   var TIERS = { basic: ["Basic", "150 AI credits a month, up to 5 books"], pro: ["Pro", "350 AI credits a month, up to 30 books, exports"],
                 max: ["Max", "700 AI credits a month, unlimited books, exports"] };
   var ORDERS_KEY = "mtk_orders", opts = null, order = null, token = "", timer = 0;
-  var pick = { days: 30, item: "", who: "new", method: "" };
+  var pick = { days: 30, item: "", who: "me", method: "" };
+  // the methods' own logos (site/img/pay); one the owner adds later gets its first letter, a country keeps its flag
+  var LOGOS = { card: ["visa", "mastercard"], cryptocurrency: ["btc", "usdt"], revolut: ["revolut"], remitly: ["remitly"], paysend: ["paysend"],
+                ria: ["ria"], taptapsend: ["taptap"], sendwave: ["sendwave"] };
 
   // ---- who is here: Telegram's launch data, or the website's sign-in
   var hash = location.hash.replace(/^#/, ""), tgHash = /(^|&)tgWebAppData=/.test(hash) ? hash : "";
@@ -20,14 +23,24 @@
     document.head.appendChild(s);
     $("co-back").href = "/webapp/#" + tgHash;
   }
+  // The login: on the website the app's own (logged in here is logged in there); inside the bot only for this page, as
+  // Telegram already says who it is there. `login` also keeps it where the browser saves nothing.
+  var login = "", loginKey = initData ? "mtk_checkout_login" : "mtk_web_token";
+  function store() { return initData ? sessionStorage : localStorage; }
+  function getLogin() { try { return login || store().getItem(loginKey) || ""; } catch (_) { return login; } }
+  function setLogin(t) {
+    login = t;
+    try { store().setItem(loginKey, t); if (!initData) { localStorage.removeItem("mtk_web_guest"); localStorage.removeItem("mtk_web_login_wanted"); } } catch (_) {}
+  }
   function headers() {
-    var h = { "Content-Type": "application/json" };
-    if (initData) { h["X-Telegram-Init-Data"] = initData; return h; }
-    try { var t = localStorage.getItem("mtk_web_token"); if (t) h.Authorization = "Bearer " + t; } catch (_) {}
+    var h = { "Content-Type": "application/json" }, t = getLogin();
+    if (initData) h["X-Telegram-Init-Data"] = initData;
+    if (t) h.Authorization = "Bearer " + t;
     return h;
   }
-  function api(name, body) {
-    return fetch("/api/checkout/" + name, { method: body ? "POST" : "GET", headers: headers(), body: body ? JSON.stringify(body) : undefined })
+  function api(name, body) { return call("/api/checkout/" + name, body); }
+  function call(url, body) {
+    return fetch(url, { method: body ? "POST" : "GET", headers: headers(), body: body ? JSON.stringify(body) : undefined })
       .catch(function () { throw new Error("No connection. Check your internet and try again."); })
       .then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (d) {
@@ -113,7 +126,7 @@
     }));
     $("co-days").hidden = lengths.length < 2;
     function card(i, title, sub) {
-      return el("button", { type: "button", class: "co-opt", "data-item": i.id, "aria-pressed": String(i.id === pick.item), on: function () { pick.item = i.id; drawPlans(); drawWho(); } },
+      return el("button", { type: "button", class: "co-opt", "data-item": i.id, "aria-pressed": String(i.id === pick.item), on: function () { pick.item = i.id; drawPlans(); } },
         [el("b", { text: title }), el("span", { class: "p", text: money(i.price) }), sub]);
     }
     fill($("co-plans"), plans.filter(function (i) { return i.days === pick.days; }).map(function (i) { var t = TIERS[i.tier] || [i.tier, ""]; return card(i, t[0], t[1]); }));
@@ -122,10 +135,10 @@
     drawTotal();
   }
   function drawWho() {
-    var pack = (item(pick.item) || {}).kind === "credits", list = [];
-    if (opts.me) list.push(["me", "My account: " + opts.me.username]);
-    if (!pack) list.push(["new", "Make a new account"]);
-    list.push(["renew", opts.me ? "Another account that already exists" : "I already have an account"]);
+    var list = [];
+    $("co-name").textContent = opts.signed_in; $("co-no-end").hidden = !!opts.me;
+    if (opts.me) list.push(["me", "For my account"]);
+    list.push(["renew", "For another account that already exists"]);
     if (!list.some(function (l) { return l[0] === pick.who; })) pick.who = list[0][0];
     fill($("co-who"), list.map(function (l) {
       var i = el("input", { type: "radio", name: "who", value: l[0] });
@@ -135,10 +148,17 @@
     }));
     whoFields();
   }
-  function whoFields() { $("f-user").hidden = pick.who === "me"; $("f-pass").hidden = pick.who !== "new"; }
+  function whoFields() { $("f-user").hidden = pick.who === "me"; }
+  function logo(m) {
+    if (m.flag) return el("span", { text: m.flag, "aria-hidden": "true" });
+    var files = LOGOS[String(m.id).toLowerCase().replace(/[^a-z0-9]/g, "")];
+    return el("span", { class: "co-logos", "aria-hidden": "true" }, files ? files.map(function (f) {
+      return el("img", { class: "co-logo", src: "/site/img/pay/" + f + ".webp", alt: "", width: "32", height: "32" });
+    }) : [el("span", { class: "co-logo txt", text: String(m.name).charAt(0) })]);
+  }
   function tile(m, sub, chosen, on) {
     return el("button", { type: "button", class: "co-tile", "data-method": m.id, "aria-pressed": String(m.id === chosen), on: function () { on(m.id); } },
-      [m.flag ? el("span", { text: m.flag, "aria-hidden": "true" }) : null, el("span", {}, [m.name, sub ? el("small", { text: sub }) : null])]);
+      [logo(m), el("span", {}, [m.name, sub ? el("small", { text: sub }) : null])]);
   }
   function drawMethods() {
     var on = function (id) { pick.method = id; drawMethods(); };
@@ -155,19 +175,55 @@
   });
   $("co-form").addEventListener("submit", function (e) {
     e.preventDefault();
-    var err = $("co-error"), user = pick.who === "me" ? opts.me.username : $("co-user").value.trim(), pass = $("co-pass").value, mail = $("co-email").value.trim();
+    var err = $("co-error"), user = pick.who === "me" ? opts.me.username : $("co-for").value.trim(), mail = $("co-email").value.trim();
     var bad = !item(pick.item) ? "Choose a plan first." : !user ? "Enter the username." :
-      pick.who === "new" && pass.length < 8 ? "Choose a password of 8 characters or more." :
       !/^\S+@\S+\.\S+$/.test(mail) ? "Enter your email: we send the news about your order there." :
       !method(pick.method) ? "Choose how you want to pay." : "";
     error(err, bad);
     if (bad) return;
     var btn = $("co-submit"); btn.disabled = true; btn.textContent = "Placing your order…";
     api("order", { item: pick.item, payment_method: pick.method, email: mail,
-                   account: { account_type: pick.who === "new" ? "new" : "renew", username: user, password: pick.who === "new" ? pass : "" } })
-      .then(function (d) { $("co-pass").value = ""; remember(d.order.order_id, d.token); showOrder(d.order, d.token); window.scrollTo(0, 0); })
-      .catch(function (x) { error(err, x.message); })
+                   account: { account_type: "renew", username: user } })
+      .then(function (d) { remember(d.order.order_id, d.token); showOrder(d.order, d.token); window.scrollTo(0, 0); })
+      .catch(function (x) { if (x.status === 401) { askLogin("old"); return error($("co-login-error"), x.message); } error(err, x.message); })
       .then(function () { btn.disabled = false; drawTotal(); });
+  });
+
+  // ---- before it: an account (owner, 23 Dec 2026: "a signup or login should be required")
+  var mode = "new";
+  function setMode(m) {
+    mode = m;
+    document.querySelectorAll("#co-login [data-mode]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-mode") === m)); });
+    $("co-pass-label").textContent = m === "new" ? "Password (8 characters or more)" : "Password";
+    $("co-pass").setAttribute("autocomplete", m === "new" ? "new-password" : "current-password");
+    $("co-login-go").textContent = m === "new" ? "Create my account" : "Log in";
+    $("co-login-note").hidden = m !== "new";
+    error($("co-login-error"), "");
+  }
+  function askLogin(m) {
+    setMode(m);
+    $("co-loading").hidden = true; $("co-form").hidden = true; $("co-login").hidden = false;
+    $("co-login-cancel").hidden = !(opts && opts.signed_in);
+    if (!initData) fetch("/api/web/signin").then(function (r) { return r.json(); }).then(function (o) {
+      $("co-other-ways").hidden = !(o.google || o.email);
+      $("co-other-link").textContent = o.google && o.email ? "Use Google or an email code instead" : o.google ? "Use Google instead" : "Use an email code instead";
+    }).catch(function () {});
+  }
+  document.querySelectorAll("#co-login [data-mode]").forEach(function (b) { b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); }); });
+  $("co-other-link").addEventListener("click", function () { try { sessionStorage.setItem("mtk_after_login", "/checkout" + location.search); } catch (_) {} });
+  $("co-switch").addEventListener("click", function () { askLogin("old"); window.scrollTo(0, 0); });
+  $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
+  $("co-login").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var err = $("co-login-error"), user = $("co-user").value.trim(), pass = $("co-pass").value, btn = $("co-login-go"), was = btn.textContent;
+    var bad = !user ? "Enter a username." : !pass ? "Enter a password." : mode === "new" && pass.length < 8 ? "Choose a password of 8 characters or more." : "";
+    error(err, bad);
+    if (bad || btn.disabled) return;
+    btn.disabled = true; btn.textContent = "One moment…";
+    call(mode === "new" ? "/api/web/signup" : "/api/web/login", { username: user, password: pass })
+      .then(function (d) { setLogin(d.token); $("co-pass").value = ""; $("co-email").value = ""; pick.who = "me"; window.scrollTo(0, 0); return start(); })
+      .catch(function (x) { error(err, x.message); })
+      .then(function () { btn.disabled = false; if (btn.textContent === "One moment…") btn.textContent = was; });
   });
 
   // ---- step 2: the order
@@ -185,7 +241,7 @@
 
   function showOrder(o, t) {
     order = o; token = t;
-    $("co-form").hidden = true; $("co-loading").hidden = true; $("co-failed").hidden = true;
+    $("co-form").hidden = true; $("co-login").hidden = true; $("co-loading").hidden = true; $("co-failed").hidden = true;
     var box = $("co-order"), kids = [], bad = o.status === "rejected" || o.status === "cancelled";
     var name = (o.items || []).map(function (i) { return i.name || i.label || i; }).filter(function (x) { return typeof x === "string"; }).join(", ");
     kids.push(el("h1", { text: "Order #" + o.order_id }));
@@ -197,7 +253,7 @@
       el("div", { class: "co-status" + (o.delivered ? " ok" : bad ? " bad" : ""), role: "status", text: (o.delivered ? "✅ " : "") + o.status_text })].concat(
       (o.messages || []).map(function (m) { return el("div", { class: "co-msg", text: m }); }), [dl],
       o.login ? [el("h3", { text: "Your login" }), el("div", { class: "co-msg co-login", text: o.login })] : [],
-      o.delivered ? [el("p", { style: "margin:16px 0 0" }, [el("a", { class: "btn btn-main btn-lg", style: "width:100%", href: tgHash ? "/webapp/#" + tgHash : "/webapp/?login=1", text: "Open Medical Toolkit" })])] : [])));
+      o.delivered ? [el("p", { style: "margin:16px 0 0" }, [el("a", { class: "btn btn-main btn-lg", style: "width:100%", href: tgHash ? "/webapp/#" + tgHash : getLogin() ? "/webapp/" : "/webapp/?login=1", text: "Open Medical Toolkit" })])] : [])));
     if (o.need_details) kids.push(detailsCard(o));
     if (o.can_pay && o.pay) kids.push(payCard(o), receiptCard(o));
     var links = el("div", { class: "co-links" });
@@ -294,7 +350,7 @@
   function withOptions() { return opts ? Promise.resolve(opts) : api("options").then(function (d) { opts = d; return d; }); }
   function start() {
     clearTimeout(timer); order = null; opts = null;
-    $("co-order").hidden = true; $("co-failed").hidden = true; $("co-form").hidden = true; $("co-loading").hidden = false;
+    $("co-order").hidden = true; $("co-failed").hidden = true; $("co-form").hidden = true; $("co-login").hidden = true; $("co-loading").hidden = false;
     showSaved();
     return withOptions().then(function () {
       if (!opts.items.length) throw new Error("There is nothing on sale right now. Please try again later.");
@@ -303,6 +359,7 @@
         var first = opts.items.filter(function (i) { return i.kind === "plan" && i.tier === (TIERS[want] ? want : "pro"); })[0] || opts.items[0];
         pick.item = first.id; if (first.days) pick.days = first.days;
       }
+      if (!opts.signed_in) return askLogin(getLogin() ? "old" : "new");     // had a login that ended: log in again
       if (opts.me) { pick.who = "me"; if (!$("co-email").value) $("co-email").value = opts.me.email; }
       drawPlans(); drawWho(); drawMethods();
       document.querySelectorAll("[data-contact]").forEach(function (b) { fill(b, contactLinks(opts.contact)); });

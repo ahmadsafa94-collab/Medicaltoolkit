@@ -4400,9 +4400,18 @@ async def signin_options(request: Request):
     return JSONResponse(signup.options())
 
 
-async def _signed_in(request: Request, email: str, how: str) -> JSONResponse:
+async def password_signup(request: Request):
+    """{username, password} -> {token, username, created}: a free account, made before buying a plan (site/checkout.js)."""
+    body = await _json_body(request)
+    try:
+        return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"))
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+
+
+async def _signed_in(request: Request, make, *args) -> JSONResponse:
     gid = web_guest.read_cookie(request.cookies.get(web_guest.COOKIE_NAME, ""))
-    out = await asyncio.to_thread(signup.sign_in, email, how, gid, _client_ip(request), request.headers.get("user-agent", ""))
+    out = await asyncio.to_thread(make, *args, gid, _client_ip(request), request.headers.get("user-agent", ""))
     guest_moved = out.pop("guest_moved")
     response = JSONResponse(out)
     if guest_moved:
@@ -4427,7 +4436,7 @@ async def email_signin_finish(request: Request):
     """{ticket, code} -> {token, username, created}."""
     body = await _json_body(request)
     try:
-        return await _signed_in(request, signup.email_check(body.get("ticket"), body.get("code")), "email")
+        return await _signed_in(request, signup.sign_in, signup.email_check(body.get("ticket"), body.get("code")), "email")
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)
 
@@ -4461,7 +4470,7 @@ async def google_signin_callback(request: Request):
 
 async def google_signin_finish(request: Request):
     try:
-        response = await _signed_in(request, signup.google_finish(request.cookies.get(signup.GOOGLE_COOKIE)), "google")
+        response = await _signed_in(request, signup.sign_in, signup.google_finish(request.cookies.get(signup.GOOGLE_COOKIE)), "google")
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)
     response.delete_cookie(**_GOOGLE_COOKIE)
@@ -4498,17 +4507,31 @@ async def plans_endpoint(request: Request):
                          "shop_url": panel_link.shop_url()})
 
 
-def _checkout_user(request: Request) -> dict | None:
-    """Who is buying, when the page knows: a logged-in account, or the Telegram person inside the bot. An ended sign-in
-    or a guest is simply a visitor; a suspended user stays refused."""
-    if not (_bearer_token(request) or request.headers.get("x-telegram-init-data")):
-        return None
-    try:
-        return require_user(request)
-    except ApiError as e:
-        if e.status_code == 403:
-            raise
-        return None
+def _checkout_user(request: Request) -> dict:
+    """Who is buying: {id, account, tg_id}. account: the username logged in to on the page (Authorization), else the one
+    the Telegram person inside the bot is logged in to, else None. An ended sign-in or a guest is simply a visitor (id
+    None); a suspended user stays refused."""
+    tg_id = None
+    if request.headers.get("x-telegram-init-data"):
+        try:
+            tg_id = int(validate_init_data(request.headers["x-telegram-init-data"])["id"])
+        except AuthError:
+            pass
+        if tg_id and subscriptions.is_blocked(tg_id) and not subscriptions.is_admin(tg_id):
+            raise ApiError(status_code=403, detail="Your access to this bot has been suspended.")
+    uid = None
+    if _bearer_token(request):
+        try:
+            user = require_user(request)
+            uid, tg_id = user["id"], tg_id or user.get("tg_id")
+        except ApiError as e:
+            if e.status_code == 403:
+                raise
+    if uid is None and tg_id:
+        uid = accounts.data_uid(tg_id)
+        if uid != tg_id and subscriptions.is_blocked(uid) and not subscriptions.is_admin(uid):
+            raise ApiError(status_code=403, detail="Your access to this bot has been suspended.")
+    return {"id": uid, "account": accounts.username_for(uid) if uid else None, "tg_id": tg_id}
 
 
 async def checkout_options(request: Request):
@@ -4521,9 +4544,9 @@ async def checkout_options(request: Request):
 
     def mine():
         import funnel
-        if user:
+        if user["id"]:
             funnel.record(user["id"], "plans")
-        name = accounts.username_for(user["id"]) if user else None
+        name = user["account"]
         a = accounts.account(name) if name else None
         # only an account a plan can be bought for (a full or free one with an end date: accounts.shop_renew)
         if not a or a.get("disabled") or (a.get("access") or "full") not in ("full", "free") or a.get("expires_at") is None:
@@ -4531,6 +4554,7 @@ async def checkout_options(request: Request):
         return {"username": name, "email": a.get("email") or ""}
 
     data["me"] = await asyncio.to_thread(mine)
+    data["signed_in"] = user["account"]      # also an account without an end date: it can only buy for another one
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
@@ -4542,7 +4566,16 @@ async def checkout_action(request: Request):
     ip = _client_ip(request)
     if not checkout.allowed(name, ip):
         raise ApiError(status_code=429, detail=checkout.TOO_MANY)
-    user = await asyncio.to_thread(_checkout_user, request) if name == "order" else None
+    body, tg_id = None, None
+    if name == "order":      # only for someone logged in, for an account that exists (owner, 23 Dec 2026)
+        user = await asyncio.to_thread(_checkout_user, request)
+        if not user["account"]:
+            raise ApiError(status_code=401, detail="Log in or create an account first, then place your order.")
+        body, tg_id = await _json_body(request), user["tg_id"]
+        given = body.get("account") if isinstance(body.get("account"), dict) else {}
+        if given.get("account_type") != "renew":
+            raise ApiError(status_code=400, detail="This page is out of date. Please reload it.")
+        body["account"] = {"account_type": "renew", "username": given.get("username")}
     try:
         if name == "receipt":     # up to 29 MB: its place is taken before the body is read
             with checkout.receipt_slot(ip):
@@ -4552,7 +4585,7 @@ async def checkout_action(request: Request):
                     raise ApiError(status_code=408, detail="The upload took too long. Please try again.")
                 data = await checkout.act(name, body, ip)
         else:
-            data = await checkout.act(name, await _json_body(request), ip, (user or {}).get("tg_id"))
+            data = await checkout.act(name, body if body is not None else await _json_body(request), ip, tg_id)
         return JSONResponse(data, headers={"Cache-Control": "no-store"})
     except checkout.CheckoutError as e:
         raise ApiError(status_code=e.status, detail=e.message)
@@ -5091,6 +5124,7 @@ routes = [
     Route("/api/web/login", web_login_endpoint, methods=["POST"]),
     Route("/api/web/guest", web_guest_endpoint, methods=["POST"]),
     Route("/api/web/signin", signin_options, methods=["GET"]),
+    Route("/api/web/signup", password_signup, methods=["POST"]),
     Route("/api/web/email/start", email_signin_start, methods=["POST"]),
     Route("/api/web/email/finish", email_signin_finish, methods=["POST"]),
     Route("/api/web/google/start", google_signin_start, methods=["GET"]),

@@ -5,7 +5,8 @@ Buying a plan on medicaltoolkit.app and inside the bot (owner, 23 Dec 2026), wit
      the Telegram id comes only from Telegram's signed data; shop errors reach the page; limits; off without the key;
   2. in a browser (phone): plan, account, method, "country not in the list" with both contacts, the order with its payment
      details (the shop's text can't inject HTML), method change, receipt, reload keeps the order, delivered; wrong link;
-  3. a logged-in account buys for itself; the bot's buttons open the checkout; the buyer inside the bot is told.
+  3. an order needs a login (owner, 23 Dec 2026): a new account (its limits, an admin's name, a guest's work) or an old one;
+     a logged-in account buys for itself or another one; the bot's buttons open the checkout; the buyer inside the bot is told.
 Run: python test_checkout.py  (prints "CHECKOUT OK").  CHECKOUT_SHOTS=<dir> saves pictures.
 """
 import asyncio
@@ -23,7 +24,7 @@ OPTIONS = {"items": [{"id": "mtk_basic_30", "price": 5, "kind": "plan", "tier": 
                      {"id": "mtk_pro_30", "price": 10, "kind": "plan", "tier": "pro", "days": 30},
                      {"id": "mtk_pro_90", "price": 25, "kind": "plan", "tier": "pro", "days": 90},
                      {"id": "mtk_credits_100", "price": 2, "kind": "credits", "credits": 100}],
-           "methods": {"international": [{"id": "card", "name": "Visa / Mastercard"}, {"id": "Ria", "name": "Ria"}],
+           "methods": {"international": [{"id": "card", "name": "Visa / Mastercard"}, {"id": "Ria", "name": "Ria"}, {"id": "Newpay", "name": "Newpay"}],
                        "local": [{"id": "Jordan", "name": "Jordan", "flag": "J", "currency": "JOD"}]}, "contact": CONTACT}
 
 
@@ -83,7 +84,7 @@ import webapp_api  # noqa: E402
 
 
 def call(base, name, body=None, headers=None):
-    req = urllib.request.Request(f"{base}/api/checkout/{name}", method="GET" if body is None else "POST",
+    req = urllib.request.Request(base + (name if name[0] == "/" else f"/api/checkout/{name}"), method="GET" if body is None else "POST",
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", **(headers or {})})
     try:
@@ -93,33 +94,83 @@ def call(base, name, body=None, headers=None):
         return e.code, json.loads(e.read())
 
 
+def _signup_rules(base):
+    """/api/web/signup; returns the login of the account buyer1."""
+    def new(user, password="Passw0rd!x", headers=None):
+        return call(base, "/api/web/signup", {"username": user, "password": password}, headers)
+    real = accounts.is_admin_account
+    accounts.is_admin_account = lambda n: n == "the.boss" or real(n)
+    try:
+        assert new("the.boss")[0] == 400 and accounts.account("the.boss") is None
+    finally:
+        accounts.is_admin_account = real
+    for user, pw in (("ab", "Passw0rd!x"), ("buyer1", "short12"), ("buyer1", ""), ("buyer1", None), ("buyer1", "x" * 129)):
+        assert new(user, pw)[0] == 400, (user, pw)
+    assert accounts.account("buyer1") is None
+    st, d = new("Buyer1")
+    a = accounts.account("buyer1")
+    assert st == 200 and d["username"] == "buyer1" and a["access"] == "free" and not a.get("email") and not a.get("signup"), (d, a)
+    assert webapp_api.subscriptions.tier_of(accounts.account_data_id("buyer1")) is None      # free: no plan from signing up
+    assert accounts.shop_renew_problem(a, "basic", 30) is None
+    assert "exists" in new("buyer1")[1]["detail"]
+    for i in range(signup.NEW_ACCOUNTS_PER_NETWORK - 1):                                     # refused ones didn't count
+        assert new(f"more{i}")[0] == 200
+    assert new("onemore")[0] == 400 and accounts.account("onemore") is None
+    codes = [new("buyer1")[1]["detail"] for _ in range(signup.PASSWORD_TRIES_PER_NETWORK)]
+    assert codes[-1].startswith("Too many tries")
+    signup._hits.clear()
+    return d["token"]
+
+
 def _api(base):
     st, d = call(base, "options")
     assert st == 200 and d["me"] is None and d["items"] == OPTIONS["items"] and d["contact"] == CONTACT, d
     n = len(got)
     call(base, "options")
     assert len(got) == n                                                   # kept for a few seconds
-    order = {"item": "mtk_basic_30", "payment_method": "Jordan", "email": "a@b.co", "account": {"username": "ann"},
-             "telegram_id": 5, "ip": "1.2.3.4", "extra": 1}
-    st, d = call(base, "order", order)
+    order = {"item": "mtk_basic_30", "payment_method": "Jordan", "email": "a@b.co", "telegram_id": 5, "ip": "1.2.3.4", "extra": 1,
+             "account": {"account_type": "renew", "username": "buyer1", "password": "not passed on"}}
+    # nobody orders without a login, nor for an account that doesn't exist yet; nothing reaches the shop
+    n = len(got)
+    for h in ({}, {"Authorization": "Bearer nope"}, {"X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"}, {"X-Web-Guest": "1"}):
+        assert call(base, "order", order, h)[0] == 401, h
+    auth = {"Authorization": "Bearer " + _signup_rules(base)}
+    assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
+    assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
+    d = call(base, "options", None, auth)[1]
+    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": ""}, d
+    st, d = call(base, "order", order, auth)
     path, h, body = got[-1]
     assert st == 200 and d["token"] == TOKEN and h["X-Shop-Key"] == "tkkey" and path == "/api/toolkit_site/order"
     assert set(body) == {"item", "payment_method", "email", "account", "ip"} and len(body["ip"]) == 32 and "." not in body["ip"], body
+    assert body["account"] == {"account_type": "renew", "username": "buyer1"}, body
     # unsigned or false Telegram data is nobody
-    assert call(base, "order", order, {"X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"})[0] == 200 and "telegram_id" not in got[-1][2]
+    assert call(base, "order", order, {**auth, "X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"})[0] == 200 and "telegram_id" not in got[-1][2]
     real = webapp_api.validate_init_data
     webapp_api.validate_init_data = lambda raw: {"id": 7001, "first_name": "A"}
     try:
-        assert call(base, "order", order, {"X-Telegram-Init-Data": "x"})[0] == 200 and got[-1][2]["telegram_id"] == 7001
+        tg = {"X-Telegram-Init-Data": "x"}
+        assert call(base, "order", order, tg)[0] == 401                 # in the bot too: a login on the page ...
+        assert call(base, "order", order, {**auth, **tg})[0] == 200 and got[-1][2]["telegram_id"] == 7001
+        assert accounts.username_for(7001) is None                      # (which leaves the Telegram account as it was)
+        accounts.login(7001, "buyer1", "Passw0rd!x")                    # ... or the account the bot is logged in to
+        assert call(base, "options", None, tg)[1]["signed_in"] == "buyer1"
+        assert call(base, "order", order, tg)[0] == 200 and got[-1][2]["telegram_id"] == 7001
+        assert call(base, "options", None, {**tg, "Authorization": "Bearer ended"})[1]["signed_in"] == "buyer1"
+        webapp_api.subscriptions.set_blocked(7001, True)
+        assert call(base, "order", order, {**auth, **tg})[0] == 403
+        webapp_api.subscriptions.set_blocked(7001, False)
+        accounts.logout(7001)
+        auth = {"Authorization": "Bearer " + accounts.web_login("buyer1", "Passw0rd!x", "1.1.1.1")[0]}   # one device at a time
     finally:
         webapp_api.validate_init_data = real
     assert call(base, "status", {"order_id": 7, "token": "no"}) == (404, {"detail": "Order not found."})
     assert call(base, "options/../x", {})[0] in (404, 405) and call(base, "approve", {})[0] == 404
     state["error"] = (400, {"ok": False, "error": "That username is taken."})
-    assert call(base, "order", order) == (400, {"detail": "That username is taken."})
+    assert call(base, "order", order, auth) == (400, {"detail": "That username is taken."})
     for err in ((401, {"error": "Unauthorized"}), (500, {"error": "x"})):   # ours to fix: never shown as the visitor's
         state["error"] = err
-        assert call(base, "order", order) == (502, {"detail": checkout.UNREACHABLE})
+        assert call(base, "order", order, auth) == (502, {"detail": checkout.UNREACHABLE})
     state["error"] = None
     big = {"order_id": 7, "token": TOKEN, "payer_name": "Ann", "receipts": [{"data": "A" * (3 * 1024 * 1024)}]}
     assert call(base, "receipt", big)[0] == 200
@@ -138,7 +189,7 @@ def _api(base):
     assert codes == [404] * 30 + [429], codes
     signup._hits.clear()
     os.environ["SHOP_API_KEY"] = ""
-    assert call(base, "order", order)[0] == 404
+    assert call(base, "order", order, auth)[0] == 404
     os.environ["SHOP_API_KEY"] = "tkkey"
 
 
@@ -156,8 +207,32 @@ def _browser(base):
             errors, dialogs = [], []
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+            # a guest of the app first: what they made moves into the new account
+            page.goto(base + "/webapp/")
+            tws._wait_for(page, "!!me")
             page.goto(base + "/checkout?plan=basic")
+            page.wait_for_selector("#co-login:not([hidden])")
+            assert not tws._visible(page, "#co-form") and page.get_attribute('[data-mode="new"]', "aria-pressed") == "true"
+            if shots:
+                os.makedirs(shots, exist_ok=True)
+                page.screenshot(path=f"{shots}/login.png", full_page=True)
+            for sel, value, want in (("#co-user", "ann", "password"), ("#co-pass", "short", "8 characters")):
+                page.fill(sel, value)
+                page.click("#co-login-go")
+                assert want in page.inner_text("#co-login-error"), want
+            page.fill("#co-pass", "Passw0rd!x")
+            page.click("#co-login-go")
             page.wait_for_selector("#co-form:not([hidden])")
+            assert page.inner_text("#co-name") == "ann" and accounts.account("ann")["access"] == "free"
+            assert page.evaluate("localStorage.getItem('mtk_web_guest') === null && !!localStorage.getItem('mtk_web_token')")
+            assert not [c for c in ctx.cookies() if c["name"] == webapp_api.web_guest.COOKIE_NAME and c["value"]]
+            # every method shows its logo (a later one its first letter), a country its flag
+            page.wait_for_selector('[data-method="card"] img')
+            assert page.locator('[data-method="card"] img').count() == 2 and page.locator('[data-method="Ria"] img').count() == 1
+            assert page.inner_text('[data-method="Newpay"] .co-logo') == "N" and page.locator('[data-method="Jordan"] img').count() == 0
+            tws._wait_for(page, "[...document.querySelectorAll('.co-logo')].every(i => i.tagName !== 'IMG' || i.naturalWidth > 0)")
+            if shots:
+                page.screenshot(path=f"{shots}/form.png", full_page=True)
             assert page.get_attribute('[data-item="mtk_basic_30"]', "aria-pressed") == "true"
             assert not tws._visible(page, "#co-contact")
             page.click("#co-notlisted")
@@ -168,10 +243,14 @@ def _browser(base):
             # a credit pack is only for an account that exists
             page.click("#co-packs-box summary")
             page.click('[data-item="mtk_credits_100"]')
-            assert page.locator("#co-who input").count() == 1 and not tws._visible(page, "#f-pass")
             page.click('[data-item="mtk_basic_30"]')
-            page.click('#co-who input[value="new"]')
-            for sel, value, want in (("#co-user", "ann", "password"), ("#co-pass", "Passw0rd!x", "email"), ("#co-email", "a@b.co", "pay")):
+            page.click('#co-who input[value="renew"]')
+            for sel, value, want in (("#co-for", "", "username"), ("#co-for", "buyer1", "email")):
+                page.fill(sel, value)
+                page.click("#co-submit")
+                assert want in page.inner_text("#co-error"), want
+            page.click('#co-who input[value="me"]')
+            for sel, value, want in (("#co-email", "a@b.co", "pay"),):
                 page.fill(sel, value)
                 page.click("#co-submit")
                 assert want in page.inner_text("#co-error"), want
@@ -180,7 +259,7 @@ def _browser(base):
             page.click("#co-submit")
             page.wait_for_selector("#co-order:not([hidden])")
             sent = [g for g in got[n:] if g[0].endswith("/order")]
-            assert len(sent) == 1 and sent[0][2]["account"] == {"account_type": "new", "username": "ann", "password": "Passw0rd!x"}
+            assert len(sent) == 1 and sent[0][2]["account"] == {"account_type": "renew", "username": "ann"}
             text = page.inner_text("#co-order")
             assert "3.53 JOD" in text and "<img src=x" in text and page.locator("#co-order img").count() == 0, text
             assert page.inner_text(".co-copy") == "WKS333" and page.locator('a[href="https://pay.example/g_1_MD"]').count() == 1
@@ -213,7 +292,7 @@ def _browser(base):
             state.update(status="paid", delivered=False, more={"need_details": {"fulfilment_id": 3, "new_account": True, "note": "Pick another username"}})
             page2.click("text=Refresh")
             page2.wait_for_selector("text=Pick another username")
-            form = page2.locator(".co-form2")
+            form = page2.locator("#co-order .co-form2")
             assert form.locator("input").count() == 3 and form.locator('input[type="email"]').input_value() == "a@b.co"
             form.locator('input[type="text"]').fill("ann2")
             form.locator('input[type="password"]').fill("Passw0rd!x")
@@ -232,6 +311,28 @@ def _browser(base):
             page3.goto(f"{base}/checkout#order=7.{'x' * 43}")
             page3.wait_for_selector("text=That order wasn't found.")
             assert not errors and not dialogs, (errors, dialogs)
+            # a login that ended: asked again, on the Log in side; the plan chosen stays
+            for ended in ("ended",):
+                page.evaluate("t => { localStorage.setItem('mtk_web_token', t); localStorage.removeItem('mtk_orders'); }", ended)
+                page.goto(base + "/checkout?plan=max")
+                page.wait_for_selector("#co-login:not([hidden])")
+                assert page.get_attribute('[data-mode="old"]', "aria-pressed") == "true"
+                page.fill("#co-user", "ann")
+                page.fill("#co-pass", "wrong-one")
+                page.click("#co-login-go")
+                page.wait_for_selector("text=Wrong username or password")
+                page.fill("#co-pass", "Passw0rd!x")
+                page.click("#co-login-go")
+                page.wait_for_selector("#co-form:not([hidden])")
+            # where nothing can be saved the login still holds for this page
+            page5.goto(base + "/checkout")
+            page5.wait_for_selector("#co-login:not([hidden])")
+            page5.click('[data-mode="old"]')
+            page5.fill("#co-user", "ann")
+            page5.fill("#co-pass", "Passw0rd!x")
+            page5.click("#co-login-go")
+            page5.wait_for_selector("#co-form:not([hidden])")
+            assert not errors, errors
             # a logged-in account buys for itself
             accounts.shop_create("doc.lee", "Passw0rd!x", "doc@b.co", "basic", 30, "order #1")
             tok, _ = accounts.web_login("doc.lee", "Passw0rd!x", "1.1.1.1")
@@ -243,6 +344,15 @@ def _browser(base):
             page4.wait_for_selector("#co-form:not([hidden])")
             assert page4.is_checked('#co-who input[value="me"]') and page4.input_value("#co-email") == "doc@b.co"
             assert not tws._visible(page4, "#f-user")
+            page4.click("#co-switch")                                      # another login, or back
+            page4.click("#co-login-cancel button")
+            assert tws._visible(page4, "#co-form") and not tws._visible(page4, "#co-login")
+            # back from signing in with Google or an emailed code; no other address is followed
+            for at, want in (("/checkout?plan=max", "/checkout?plan=max"), ("https://evil.example/", "/webapp/")):
+                page4.goto(base + "/webapp/")
+                tws._wait_for(page4, "!!me")
+                page4.evaluate("([at, tok]) => { sessionStorage.setItem('mtk_after_login', at); signedIn({ token: tok }); }", [at, tok])
+                page4.wait_for_url("**" + want.replace("?", "\\?") if "?" in want else "**" + want)
             # the app's Buy a plan button leads here
             page4.goto(base + "/webapp/")
             tws._wait_for(page4, "!!me")

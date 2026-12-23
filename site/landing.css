@@ -244,5 +244,6 @@ details p { padding: 0 22px 18px; margin: 0; }
 /* payment methods, at the bottom of the home page and on Plans (owner, 23 Dec 2026) */
 .pay-strip { text-align: center; }
 .pay-list { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 20px; padding: 0; }
-.pay-list li { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; color: var(--ink); }
+.pay-list li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 7px 14px 7px 9px; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.pay-list img { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: #fff; }
 .plan .btn { margin-top: 14px; }

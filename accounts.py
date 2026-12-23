@@ -448,6 +448,23 @@ def create_free(email, how: str) -> str:
     return name
 
 
+def create_free_login(username, password) -> str:
+    """A free account with a username and password of the person's own choice (signup.password_account, before buying a
+    plan). No email is kept: nobody proved one. Returns the username."""
+    with _lock:
+        name = clean_username(username)
+        if is_admin_account(name):
+            raise AccountError("That username already exists.")
+        if len(str(password or "")) < 8:
+            raise AccountError("Choose a password of 8 characters or more.")
+        if len(str(password)) > 128:
+            raise AccountError("That password is too long.")
+        create_account(name, str(password or ""), note="Signed up on the website (password)", days=1, tier="basic")
+        now = time.time()
+        _update(name, lambda a: a.update(access="free", access_days=0, expires_at=now))
+    return name
+
+
 def is_admin_account(username) -> bool:
     """Does the admin's own Telegram account use this account, or may it act as the admin on the website?"""
     name = str(username or "").strip().lower()

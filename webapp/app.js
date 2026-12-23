@@ -7453,7 +7453,9 @@ function signedIn(data) {
   setWebGuest(false);  // the server moved the guest visit's work into the account and dropped its cookie
   setWebLoginWanted(false);
   setWebToken(data.token);
-  window.location.replace("/webapp/");
+  let next = "";   // set by the checkout page when it sent the person here to sign in
+  try { next = sessionStorage.getItem("mtk_after_login") || ""; sessionStorage.removeItem("mtk_after_login"); } catch (_) { /* storage blocked */ }
+  window.location.replace(/^\/checkout(\?plan=[a-z]+)?$/.test(next) ? next : "/webapp/");
 }
 
 const signinPost = (path, body) => api(path, {
