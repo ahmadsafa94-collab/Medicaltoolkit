@@ -173,7 +173,7 @@
   // ---- step 2: the order
   function open(id, t) {
     return api("status", { order_id: id, token: t }).then(function (d) { remember(id, t); showOrder(d.order, t); window.scrollTo(0, 0); })
-      .catch(function (x) { if (x.status === 404) { forget(id); order = null; } showSaved(); throw x; });
+      .catch(function (x) { if (x.status === 404) { forget(id); return start(); } showSaved(); if (order) say($("co-orders"), x.message); });
   }
   function refresh() { return api("status", { order_id: order.order_id, token: token }).then(function (d) { showOrder(d.order, token); }); }
   function watch() {   // while something is being checked or set up on our side: look again now and then
@@ -196,6 +196,7 @@
     kids.push(el("section", { class: "co-card" }, [
       el("div", { class: "co-status" + (o.delivered ? " ok" : bad ? " bad" : ""), role: "status", text: (o.delivered ? "✅ " : "") + o.status_text })].concat(
       (o.messages || []).map(function (m) { return el("div", { class: "co-msg", text: m }); }), [dl],
+      o.login ? [el("h3", { text: "Your login" }), el("div", { class: "co-msg co-login", text: o.login })] : [],
       o.delivered ? [el("p", { style: "margin:16px 0 0" }, [el("a", { class: "btn btn-main btn-lg", style: "width:100%", href: tgHash ? "/webapp/#" + tgHash : "/webapp/?login=1", text: "Open Medical Toolkit" })])] : [])));
     if (o.need_details) kids.push(detailsCard(o));
     if (o.can_pay && o.pay) kids.push(payCard(o), receiptCard(o));
@@ -217,7 +218,13 @@
   }
   function act(name, extra, near) {
     var body = Object.assign({ order_id: order.order_id, token: token }, extra);
-    return api(name, body).then(function (d) { showOrder(d.order, token); window.scrollTo(0, 0); }).catch(function (x) { say(near, x.message); });
+    return api(name, body).then(function (d) { showOrder(d.order, token); window.scrollTo(0, 0); }).catch(function (x) {
+      say(near, x.message);
+      // the answer may have been lost on the way although it was done: look how the order is now
+      if (!x.status || x.status === 409 || x.status >= 500) return api("status", { order_id: order.order_id, token: token }).then(function (d) {
+        if (d.order.status !== order.status) showOrder(d.order, token);
+      }).catch(function () {});
+    });
   }
   function payCard(o) {
     var c = el("section", { class: "co-card" }, [el("h2", { text: (local(o.payment_method) ? "Pay in " : "Pay with ") + methodName(o.payment_method) })]);
@@ -270,14 +277,17 @@
   }
   function detailsCard(o) {
     var isNew = o.need_details.new_account, user = el("input", { type: "text", maxlength: "32", autocapitalize: "off", spellcheck: "false" }), pass = el("input", { type: "password", maxlength: "128", autocomplete: "new-password" });
+    var mail = el("input", { type: "email", maxlength: "200", autocomplete: "email" }); mail.value = o.email || "";
     var btn = el("button", { type: "submit", class: "btn btn-main btn-lg", text: "Send" });
-    var f = el("form", { class: "co-form2", novalidate: true }, [el("label", {}, [isNew ? "Choose a username" : "Username of the account", user]), isNew ? el("label", {}, ["Password (8 characters or more)", pass]) : null, btn]);
+    var f = el("form", { class: "co-form2", novalidate: true }, [el("label", {}, [isNew ? "Choose a username" : "Username of the account", user]), isNew ? el("label", {}, ["Password (8 characters or more)", pass]) : null,
+      isNew ? el("label", {}, ["Email of the account", mail]) : null, btn]);
     f.addEventListener("submit", function (e) {
       e.preventDefault(); btn.disabled = true;
-      act("details", { fulfilment_id: o.need_details.fulfilment_id, account_type: isNew ? "new" : "renew", fields: isNew ? { username: user.value.trim(), password: pass.value } : { username: user.value.trim() } }, btn)
+      act("details", { fulfilment_id: o.need_details.fulfilment_id, account_type: isNew ? "new" : "renew", fields: isNew ? { username: user.value.trim(), password: pass.value, email: mail.value.trim() } : { username: user.value.trim() } }, btn)
         .then(function () { btn.disabled = false; });
     });
-    return el("section", { class: "co-card" }, [el("h2", { text: "We need your account details again" }), f]);
+    return el("section", { class: "co-card" }, [el("h2", { text: "We need your account details again" }),
+      o.need_details.note ? el("div", { class: "co-msg", text: o.need_details.note }) : null, f]);
   }
 
   // ---- start
@@ -304,7 +314,7 @@
     $("co-failed").hidden = true; $("co-loading").hidden = false;
     var m = /(?:^|&)order=(\d+)\.([A-Za-z0-9_-]{43})/.exec(location.hash.replace(/^#/, ""));
     if (m) { remember(+m[1], m[2]); history.replaceState(null, "", location.pathname); }
-    var last = saved()[0];
+    var last = m ? { id: +m[1], token: m[2] } : saved()[0];   // the link's own order, also where nothing can be saved
     if (!last) return start();
     // the newest order opens by itself while it still needs something; a finished one only when its link was opened
     api("status", { order_id: last.id, token: last.token }).then(function (d) {
@@ -315,7 +325,7 @@
       if (x.status !== 404) return failed(x);
       forget(last.id);
       if (m) return failed(new Error("That order wasn't found."));
-      return boot();
+      return saved().some(function (o) { return o.id === last.id; }) ? start() : boot();   // can't be forgotten: no loop
     });
   }
   $("co-retry").addEventListener("click", boot);

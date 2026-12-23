@@ -4541,10 +4541,17 @@ async def checkout_action(request: Request):
     if not checkout.allowed(name, ip):
         raise ApiError(status_code=429, detail=checkout.TOO_MANY)
     user = await asyncio.to_thread(_checkout_user, request) if name == "order" else None
-    body = await _json_body(request)
     try:
-        return JSONResponse(await checkout.act(name, body, ip, (user or {}).get("tg_id")),
-                            headers={"Cache-Control": "no-store"})
+        if name == "receipt":     # up to 29 MB: its place is taken before the body is read
+            with checkout.receipt_slot(ip):
+                try:
+                    body = await asyncio.wait_for(_json_body(request), checkout.RECEIPT_READ_SECONDS)
+                except asyncio.TimeoutError:
+                    raise ApiError(status_code=408, detail="The upload took too long. Please try again.")
+                data = await checkout.act(name, body, ip)
+        else:
+            data = await checkout.act(name, await _json_body(request), ip, (user or {}).get("tg_id"))
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
     except checkout.CheckoutError as e:
         raise ApiError(status_code=e.status, detail=e.message)
 

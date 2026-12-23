@@ -34,6 +34,7 @@ def _order():
          "email": "a@b.co", "messages": [], "contact": CONTACT, "delivered": state["delivered"], "new_account": True}
     if waiting:
         o["pay"] = {"amount": "3.53 JOD", "text": "*Bank* `WKS333` <img src=x onerror=alert(1)>\nhttps://pay.example/g_1_MD"}
+    o.update(state.get("more") or {})
     return o
 
 
@@ -122,6 +123,16 @@ def _api(base):
     state["error"] = None
     big = {"order_id": 7, "token": TOKEN, "payer_name": "Ann", "receipts": [{"data": "A" * (3 * 1024 * 1024)}]}
     assert call(base, "receipt", big)[0] == 200
+    # only a few uploads at once, per network and in all, refused before the body is read
+    ip = "9.9.9.9"
+    with checkout.receipt_slot(ip), checkout.receipt_slot(ip):
+        for other, ok in ((ip, False), ("8.8.8.8", True)):
+            try:
+                with checkout.receipt_slot(other):
+                    assert ok
+            except checkout.CheckoutError as e:
+                assert not ok and e.status == 429
+    assert not checkout._uploading
     state["status"] = "awaiting_receipt"
     codes = [call(base, "cancel", {"order_id": 7, "token": "x"})[0] for _ in range(31)]
     assert codes == [404] * 30 + [429], codes
@@ -198,6 +209,25 @@ def _browser(base):
             page2.goto(f"{base}/checkout#order=7.{TOKEN}")
             page2.wait_for_selector("text=Order #7")
             assert page2.url == base + "/checkout"
+            # details asked again: a new account's form with the owner's note; then a login sent by hand is shown
+            state.update(status="paid", delivered=False, more={"need_details": {"fulfilment_id": 3, "new_account": True, "note": "Pick another username"}})
+            page2.click("text=Refresh")
+            page2.wait_for_selector("text=Pick another username")
+            form = page2.locator(".co-form2")
+            assert form.locator("input").count() == 3 and form.locator('input[type="email"]').input_value() == "a@b.co"
+            form.locator('input[type="text"]').fill("ann2")
+            form.locator('input[type="password"]').fill("Passw0rd!x")
+            state.update(status="delivered", delivered=True, more={"login": "Username: ann77\nPassword: By-hand1"})
+            form.locator("button").click()
+            page2.wait_for_selector("text=Your login")
+            assert got[-1][2]["account_type"] == "new" and got[-1][2]["fields"] == {"username": "ann2", "password": "Passw0rd!x", "email": "a@b.co"}, got[-1][2]
+            assert "By-hand1" in page2.inner_text(".co-login")
+            # a browser that keeps nothing still opens the link's order
+            ctx5 = browser.new_context()
+            ctx5.add_init_script("Object.defineProperty(window, 'localStorage', {get() { throw new Error('blocked'); }})")
+            page5 = ctx5.new_page()
+            page5.goto(f"{base}/checkout#order=7.{TOKEN}")
+            page5.wait_for_selector("text=Order #7")
             page3 = browser.new_context().new_page()
             page3.goto(f"{base}/checkout#order=7.{'x' * 43}")
             page3.wait_for_selector("text=That order wasn't found.")

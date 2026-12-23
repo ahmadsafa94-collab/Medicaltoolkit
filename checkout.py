@@ -9,6 +9,7 @@ sent as X-Shop-Key; the shop's side is telegram-order-bot toolkit_checkout.py). 
 on; the visitor's network address goes as a keyed hash. Passwords and order tokens are never logged or kept.
 """
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import logging
@@ -40,7 +41,9 @@ _LIMITS = {"order": (40, 3600), "status": (600, 3600), "method": (120, 3600), "r
            "details": (30, 3600), "cancel": (30, 3600)}
 ACTIONS = tuple(_FIELDS)
 
-_receipts = asyncio.Semaphore(4)     # large bodies: only a few at once in memory
+RECEIPTS_AT_ONCE, RECEIPTS_AT_ONCE_PER_NET = 6, 2   # uploads being read or passed on; more are refused before their body is read
+RECEIPT_READ_SECONDS = 180                          # a slow upload can't keep its place for ever
+_uploading: dict = {}
 _options = {"at": 0.0, "data": None}
 
 
@@ -90,6 +93,19 @@ async def options() -> dict:
     return _options["data"]
 
 
+@contextlib.contextmanager
+def receipt_slot(ip: str):
+    if sum(_uploading.values()) >= RECEIPTS_AT_ONCE or _uploading.get(ip, 0) >= RECEIPTS_AT_ONCE_PER_NET:
+        raise CheckoutError(429, "Many receipts are being sent right now. Please try again in a minute.")
+    _uploading[ip] = _uploading.get(ip, 0) + 1
+    try:
+        yield
+    finally:
+        _uploading[ip] -= 1
+        if not _uploading[ip]:
+            del _uploading[ip]
+
+
 def allowed(name: str, ip: str) -> bool:
     limit, seconds = _LIMITS[name]
     return signup._allowed([(f"checkout:{name}:{ip}", limit, seconds)])
@@ -102,6 +118,5 @@ async def act(name: str, body: dict, ip: str, telegram_id: int | None = None) ->
         if telegram_id:
             payload["telegram_id"] = int(telegram_id)
     if name == "receipt":
-        async with _receipts:
-            return await _call(name, payload, timeout=120)
+        return await _call(name, payload, timeout=120)
     return await _call(name, payload)
