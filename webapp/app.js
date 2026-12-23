@@ -297,6 +297,7 @@ function recordVisit(view) {
   } catch (_) {}
 }
 
+const viewScroll = {};   // where each screen was left
 function showView(id, { pushHistory = true, fromBack = false } = {}) {
   recordVisit(id);
   if (id !== "view-reader" && typeof readerFullscreen !== "undefined" && readerFullscreen) setReaderFullscreen(false);
@@ -307,7 +308,12 @@ function showView(id, { pushHistory = true, fromBack = false } = {}) {
       tabHistory = tabHistory.filter((v) => v !== from).concat(from).slice(-10);
     }
   }
+  const leaving = current && current.id !== id ? current.id : null;
+  if (leaving) viewScroll[leaving] = window.scrollY;
   views.forEach((v) => (document.getElementById(v).hidden = v !== id));
+  // The page is one scroller for every screen: a screen opens at its top, not where the last one was left. Only Back
+  // out of something opened from a screen (a book, the reader) returns to the place it was opened from.
+  if (leaving) window.scrollTo(0, !pushHistory && !ROOT_VIEWS.includes(leaving) ? viewScroll[id] || 0 : 0);
   if (pushHistory) {
     if (ROOT_VIEWS.includes(id)) viewStack = [id];
     else if (viewStack[viewStack.length - 1] !== id) viewStack.push(id);
@@ -621,38 +627,66 @@ function renderMyShelf() {
   empty.hidden = books.length > 0;
   empty.innerHTML = shelfBooks.length && words.length
     ? `<p>No book on your shelf matches “${escapeHtml(shelfQuery)}”.</p>`
-    : startCardsHtml();
-  empty.classList.toggle("is-start", !shelfBooks.length);
+    : blankShelfHtml();
+  empty.classList.toggle("shelf-blank", !shelfBooks.length);
   renderToday();
   renderShelf(grid, books);
 }
 
-// The first screen, on a shelf with no books yet: things that work right now, each one tap away.
+// A shelf with no books yet: only that, and the one thing to do about it. Everything else to try is under ✨ For you.
+function blankShelfHtml() {
+  const text = canUpload() ? "Upload a PDF to read it, ask it questions, and make summaries, quizzes and flashcards."
+    : "Your own books will be here. Uploading comes with a plan; the rest of the app is ready to try.";
+  return `${ic("library-big")}<h2>Your shelf is empty</h2><p>${text}</p>` +
+    (canUpload() ? `<button class="btn" data-start="upload">${ic("upload")} Upload your first book</button>`
+      : `<button class="btn" data-start="foryou">${ic("sparkles")} See what you can do</button>`);
+}
+
+// ✨ For you: what to do next, in a sheet of its own (owner, 23 Dec 2026: apart from the bookshelf, still one tap away).
 function startCardsHtml() {
-  const card = (key, icon, title, text, cls = "") =>
-    `<button class="start-card${cls}" data-start="${key}"><span class="start-ic">${ic(icon)}</span>` +
+  const card = (key, icon, title, text) =>
+    `<button class="start-card" data-start="${key}"><span class="start-ic">${ic(icon)}</span>` +
     `<span class="start-txt"><strong>${title}</strong><small>${text}</small></span></button>`;
   const locked = libraryLocked();
   const cards = [];
-  if (canUpload()) cards.push(card("upload", "upload", "Upload your first book", "Read it, ask it questions, make summaries, quizzes and flashcards", " is-main"));
+  if (canUpload() && !shelfBooks.length) cards.push(card("upload", "upload", "Upload your first book", "Read it, ask it questions, make summaries, quizzes and flashcards"));
   if (!locked) cards.push(card("spec", "hospital", "Open the specialty books", "Ready to read and to ask, included in your plan"));
   cards.push(card("ix", "arrow-left-right", "Check two drugs", "Example: warfarin with ibuprofen"));
   cards.push(card("drug", "pill", "Look up a drug", "Example: metformin, its doses and warnings"));
   cards.push(card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more"));
   if (locked) cards.push(card("spec", "lock", "See the specialty books", "They come with a plan"));
   if (!canUpload()) cards.push(card("plans", "sparkles", "Add your own books", "Uploading comes with a plan"));
-  return `<p class="start-title">Start here</p><div class="start-cards">${cards.join("")}</div>`;
+  return cards;
 }
+
+function openForYou() {
+  const today = todayRows(), section = (title, cards) => (cards.length ? `<p class="start-title">${title}</p><div class="start-cards">${cards.join("")}</div>` : "");
+  showActionSheet(`<div class="foryou" role="dialog" aria-label="For you"><div class="foryou-head"><h2>${ic("sparkles")} For you</h2>` +
+    `<button class="foryou-close" data-foryou-close aria-label="Close">${ic("x")}</button></div>` +
+    section("Today", today) + section(today.length ? "Try next" : "Start here", startCardsHtml()) + `</div>`);
+}
+document.getElementById("btn-foryou").addEventListener("click", openForYou);
+document.getElementById("action-sheet").addEventListener("click", (e) => {
+  if (e.target.closest("[data-foryou-close]")) return hideActionSheet();
+  const start = e.target.closest("[data-start]"), today = e.target.closest("[data-today]");
+  if (!start && !today) return;
+  hideActionSheet();
+  if (start) runStart(start.dataset.start);
+  else openToday(today.dataset.book, today.dataset.today);
+});
 
 function openTab(id) {
   const tab = document.querySelector(`#tabbar .tab[data-tab="${id}"]`);
   if (tab) tab.click();
 }
 
-document.getElementById("shelf-empty").addEventListener("click", async (e) => {
+document.getElementById("shelf-empty").addEventListener("click", (e) => {
   const b = e.target.closest("[data-start]");
-  if (!b) return;
-  const what = b.dataset.start;
+  if (b) runStart(b.dataset.start);
+});
+
+async function runStart(what) {
+  if (what === "foryou") return openForYou();
   if (what === "upload") return document.getElementById("btn-add-book").click();
   if (what === "plans") return showPlansSheet("Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
   if (what === "spec") return setShelfTab("spec");
@@ -667,9 +701,9 @@ document.getElementById("shelf-empty").addEventListener("click", async (e) => {
   if (interactionDrugs.length) return;   // their own list is not touched
   await addInteractionDrug("Warfarin");
   await addInteractionDrug("Ibuprofen");
-});
+}
 
-// Today, above the books: flashcards due, the book to go on with, and what the last quizzes showed as weak.
+// Today, the first part of ✨ For you: flashcards due, the book to go on with, and what the last quizzes showed as weak.
 let todayData = null;
 async function loadToday() {
   if (!shelfBooks.length) { todayData = null; return renderToday(); }
@@ -677,32 +711,36 @@ async function loadToday() {
   renderToday();
 }
 
-function renderToday() {
-  const box = document.getElementById("today");
+function todayRows() {
   const t = todayData;
   const rows = [];
   const row = (what, b, icon, title, text) =>
     rows.push(`<button class="start-card" data-today="${what}" data-book="${escapeHtml(b.book_id)}"><span class="start-ic">${ic(icon)}</span>` +
       `<span class="start-txt"><strong>${escapeHtml(title)}</strong><small dir="auto">${escapeHtml(text)}</small></span></button>`);
-  if (t && !shelfQuery) {
+  if (t) {
     t.due.forEach((d) => row("flashcards", d, "layers", `${d.count} flashcard${d.count === 1 ? "" : "s"} to review`, d.title));
     if (t.last_book) row("read", t.last_book, "book-open", "Continue reading", t.last_book.title + (t.last_book.page ? `, page ${t.last_book.page}` : ""));
     t.weak.forEach((w) => row("quiz", w, "repeat", `Revise: ${w.percentage}% on your last quiz`, `${w.chapter} · ${w.title}`));
   }
-  box.innerHTML = rows.length ? `<p class="start-title">Today</p><div class="start-cards">${rows.join("")}</div>` : "";
-  box.hidden = !rows.length;
+  return rows;
 }
 
-document.getElementById("today").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-today]");
-  if (!b || b.disabled) return;
-  b.disabled = true;
+function renderToday() {   // the shelf itself only says how many there are
+  const n = todayRows().length, badge = document.getElementById("foryou-count");
+  badge.textContent = n;
+  badge.hidden = !n;
+}
+
+let openingToday = false;
+async function openToday(bookId, action) {
+  if (openingToday) return;
+  openingToday = true;
   try {
-    if (await openBook(b.dataset.book)) document.querySelector(`#view-book .action-btn[data-action="${b.dataset.today}"]`).click();
+    if (await openBook(bookId)) document.querySelector(`#view-book .action-btn[data-action="${action}"]`).click();
   } finally {
-    b.disabled = false;
+    openingToday = false;
   }
-});
+}
 
 function renderSpecialtyShelf() {
   const grid = document.getElementById("shelf-spec-grid");
@@ -3797,6 +3835,7 @@ function drugsTab(name) {
   document.getElementById("drugs-pane-lookup").hidden = name !== "lookup";
   document.getElementById("drugs-pane-web").hidden = name !== "web";
   if (name === "web") loadWebSites();
+  window.scrollTo(0, 0);
 }
 
 // --- shared name autocomplete ----------------------------------------
@@ -6599,8 +6638,10 @@ function updateHlButton() {
   btn.innerHTML = `${ic("highlighter")}<span>${readerHlMode ? "Highlighting" : "Highlighter"}</span>` +
     (readerHlMode ? `<i class="hl-swatch hl-${hlColor}"></i>` : "");
   document.getElementById("reader-canvas-wrap").classList.toggle("is-hl-mode", readerHlMode);
-  document.getElementById("reader-fs-hl").classList.toggle("is-on", readerHlMode);
-  document.getElementById("reader-fs-hl").style.color = readerHlMode ? HL_SWATCH[hlColor] : "";
+  const fab = document.getElementById("reader-hl-fab");
+  fab.classList.toggle("is-on", readerHlMode);
+  fab.setAttribute("aria-pressed", String(readerHlMode));
+  fab.style.background = readerHlMode ? HL_SWATCH[hlColor] : "";
   const palette = document.getElementById("reader-hl-palette");
   palette.hidden = !readerHlMode;
   palette.querySelectorAll("[data-hl-pick]").forEach((b) => b.classList.toggle("is-current", b.dataset.hlPick === hlColor));
@@ -6610,7 +6651,7 @@ function setHlMode(on) {
   readerHlMode = on;
   hideSelBar();
   updateHlButton();
-  if (on) readerToast("Drag your finger over text to highlight it.");
+  if (on) readerToast("Drag your finger over text to highlight it. Tap the button again to stop.");
   if (readerFullscreen) showFsBar();
 }
 
@@ -6620,7 +6661,7 @@ document.getElementById("reader-hl-palette").addEventListener("click", (e) => {
   const pick = e.target.closest("[data-hl-pick]");
   if (pick) rememberHlColor(pick.dataset.hlPick);
 });
-document.getElementById("reader-hl-done").addEventListener("click", () => setHlMode(false));
+document.getElementById("reader-hl-fab").addEventListener("click", () => setHlMode(!readerHlMode));
 
 // While highlighting, a finger drag marks text instead of scrolling, so the
 // palette has ▲ ▼ to move up and down the page: a tap scrolls about two
@@ -6642,7 +6683,6 @@ document.querySelectorAll("[data-hl-scroll]").forEach((btn) => {
   });
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => btn.addEventListener(ev, stop));
 });
-document.getElementById("reader-fs-hl").addEventListener("click", () => setHlMode(!readerHlMode));
 
 // ---- Page scroller (bottom of the reader, and in the full-screen bar) ----
 function syncPageScrubbers(num, total) {
@@ -6941,7 +6981,10 @@ function renderBuyButtons() {
   const html = `<button class="btn buy-btn" data-checkout>${ic("globe")}` +
     `<span><b>Buy a plan</b><small>Card, crypto or your country's local method</small></span></button>` +
     `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
-    `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>`;
+    `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>` +
+    `<button class="btn secondary buy-btn" data-contact aria-expanded="false">${ic("circle-help")}` +
+    `<span><b>Contact us</b><small>Telegram or WhatsApp</small></span></button>` +
+    `<div class="contact-ways" data-contact-ways hidden></div>`;
   document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
   const table = planTableHtml();
   document.querySelectorAll("[data-plan-table]").forEach((box) => (box.innerHTML = table));
@@ -7058,7 +7101,35 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-buy]");
   if (b) openTelegramUser(b.dataset.buy);
   if (e.target.closest("[data-checkout]")) openCheckout();
+  const c = e.target.closest("[data-contact]");
+  if (c) toggleContact(c);
+  const way = e.target.closest("[data-contact-ways] a");
+  if (way && tg && INIT_DATA) {   // inside Telegram its own ways of opening a link
+    const wa = way.href.startsWith("https://wa.me/");
+    if (wa ? tg.openLink : tg.openTelegramLink) { e.preventDefault(); wa ? tg.openLink(way.href) : tg.openTelegramLink(way.href); }
+  }
 });
+
+// Contact us: Telegram at once; the WhatsApp number is the shop's (as on the checkout page), so it is asked for.
+let contactInfo = null;
+async function toggleContact(btn) {
+  const box = btn.parentElement.querySelector("[data-contact-ways]");
+  box.hidden = !box.hidden;
+  btn.setAttribute("aria-expanded", String(!box.hidden));
+  if (box.hidden) return;
+  const draw = () => {
+    const c = contactInfo || {}, name = /^\w{4,32}$/.test(c.telegram || "") ? c.telegram : "uptodate_admin", wa = String(c.whatsapp || "").replace(/\D/g, "");
+    box.innerHTML = `<a href="https://t.me/${name}" target="_blank" rel="noopener">Telegram<small>@${name}</small></a>` +
+      (wa ? `<a href="https://wa.me/${wa}" target="_blank" rel="noopener">WhatsApp<small>+${wa}</small></a>` : "");
+  };
+  draw();
+  if (contactInfo) return;
+  try {
+    const r = await fetch("/api/checkout/options");
+    if (r.ok) contactInfo = (await r.json()).contact || null;
+  } catch (_) { /* Telegram stays */ }
+  draw();
+}
 
 // ---------------------------------------------------------------------
 // Upgrade to keep going: whenever a plan limit is hit (a guest's daily

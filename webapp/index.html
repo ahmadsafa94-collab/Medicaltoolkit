@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=103" />
+  <link rel="stylesheet" href="style.css?v=104" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -65,9 +65,11 @@
         <button class="view-btn" data-view="list" aria-label="List view" title="List view"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg></button>
       </div></div>
     <div id="shelf-pane-mine">
-      <button id="btn-request-book" class="link-btn shelf-request-btn"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Request a Book</button>
+      <div class="shelf-row">
+        <button id="btn-request-book" class="link-btn shelf-request-btn"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Request a Book</button>
+        <button id="btn-foryou" class="foryou-btn"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg> For you <span id="foryou-count" class="foryou-count" hidden></span></button>
+      </div>
       <div id="shelf-empty" class="empty-state" hidden></div>
-      <div id="today" class="today" hidden></div>
       <div id="shelf-grid" class="shelf-grid"></div>
     </div>
     <div id="shelf-pane-spec" hidden>
@@ -512,7 +514,6 @@
         <button id="reader-fs-prev" class="fs-pager" aria-label="Previous page">‹</button>
         <span class="fs-page"><input id="reader-fs-input" class="page-input" type="number" min="1" inputmode="numeric" enterkeyhint="go" aria-label="Page number" /><span id="reader-fs-label"></span></span>
         <button id="reader-fs-next" class="fs-pager" aria-label="Next page">›</button>
-        <button id="reader-fs-hl" class="fs-pager" aria-label="Highlighter" title="Highlighter"><svg class="ic" aria-hidden="true"><use href="#i-highlighter"/></svg></button>
         <button id="reader-fs-exit" class="fs-pager" aria-label="Exit full screen"><svg class="ic" aria-hidden="true"><use href="#i-minimize"/></svg></button>
       </div>
       <input id="reader-fs-scrub" class="page-scrub" type="range" min="1" max="1" value="1" aria-label="Go to page" />
@@ -539,9 +540,9 @@
       </div>
     </div>
     <div id="reader-toast" class="reader-toast" hidden></div>
-    <!-- The highlighter's colours: shown while it's on (in full screen too). -->
-    <div id="reader-hl-palette" class="hl-palette" hidden>
-      <span class="hl-palette-label">Highlight in</span>
+    <!-- The highlighter: one small floating button, wherever the page is scrolled or zoomed to (full screen too). On, it
+         wears the current colour and the colours open beside it; a second tap turns it off. -->
+    <div id="reader-hl-palette" class="hl-palette" role="group" aria-label="Highlight colour" hidden>
       <button class="hl-pick" data-hl-pick="yellow" aria-label="Yellow"></button>
       <button class="hl-pick" data-hl-pick="green" aria-label="Green"></button>
       <button class="hl-pick" data-hl-pick="blue" aria-label="Blue"></button>
@@ -550,8 +551,8 @@
         <button class="hl-scroll-btn" data-hl-scroll="-1" aria-label="Scroll up"><svg class="ic" aria-hidden="true"><use href="#i-chevron-up"/></svg></button>
         <button class="hl-scroll-btn" data-hl-scroll="1" aria-label="Scroll down"><svg class="ic" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
       </span>
-      <button id="reader-hl-done" class="hl-done">Done</button>
     </div>
+    <button id="reader-hl-fab" class="hl-fab" aria-label="Highlighter" aria-pressed="false" title="Highlighter"><svg class="ic" aria-hidden="true"><use href="#i-highlighter"/></svg></button>
     <!-- Page scroller: drag to a page, release to open it. -->
     <div id="reader-scrubber" class="reader-scrubber">
       <input id="reader-scrub-input" class="page-input" type="number" min="1" inputmode="numeric" enterkeyhint="go" aria-label="Jump to page" title="Type a page number" />
@@ -866,7 +867,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=104"></script>
+  <script src="app.js?v=105"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>
