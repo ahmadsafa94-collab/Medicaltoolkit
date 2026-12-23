@@ -1,12 +1,15 @@
 """
 🔐 The owner's admin panel (lives on @MedicAccounts_bot, admin.medicaccounts.app; Medic-ChatBot MAP.md section G).
 
-Two links, both with PANEL_TOOLKIT_KEY (the same value is set on the shop bot; at least 16 characters; while it is
+Links, all with PANEL_TOOLKIT_KEY (the same value is set on the shop bot; at least 16 characters; while it is
 unset nothing here does anything and GET /api/panel/stats answers 404):
 
   * GET /api/panel/stats?days=1|7|30 -- the panel's dashboard card (users, premium, active, new users, AI cost).
     Read-only. Days are counted in UTC (1 = since 00:00 UTC today). ?from=YYYY-MM-DD&to=YYYY-MM-DD instead: the
     panel's 📊 Statistics (G10), per UTC day (stats_range; at most 400 days, from the statistics' start).
+  * /api/panel/accounts... -- the panel's 🩺 Toolkit tab (owner, 23 Dec 2026): the customers' accounts, their details and
+    usage, and creating or changing one (webapp_api.panel_admin runs the app's own admin actions). They work while the
+    lock below is on: the panel is the trusted place, and asks its owner for a passkey before every change.
   * the panel's 🔒 Lock Telegram admin switch, read from the shop (GET <PANEL_SHOP_URL>/api/panel/lock) and cached
     LOCK_CACHE_SECONDS. While it is on, the admin's Telegram admin panel (admin_flow), the appeal decisions and the
     admin endpoints of the Mini App and the website are refused with LOCK_TEXT; using the bot as a reader is not.
@@ -354,7 +357,8 @@ def _client_ip(request) -> str:
     return (request.client.host if request.client else "?")[:64]
 
 
-async def http_panel_stats(request):
+def refuse_caller(request):
+    """None when the call carries the panel's key, else the answer that refuses it (404 while the key isn't set)."""
     from starlette.responses import JSONResponse
     key = panel_key()
     if not key:
@@ -371,6 +375,14 @@ async def http_panel_stats(request):
         if len(hits) > 20:
             return JSONResponse({"detail": "Too many attempts."}, status_code=429)
         return JSONResponse({"detail": "Unauthorized."}, status_code=401)
+    return None
+
+
+async def http_panel_stats(request):
+    from starlette.responses import JSONResponse
+    refused = refuse_caller(request)
+    if refused is not None:
+        return refused
     q = request.query_params
     if "from" in q or "to" in q:   # 📊 Statistics (panel G10): a date range in UTC days
         if "days" in q:

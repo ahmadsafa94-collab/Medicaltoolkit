@@ -3013,6 +3013,8 @@ _WEB_FETCH_TIMEOUT_SECONDS = 45  # one website: search, then read its top result
 
 
 def _require_admin(request: Request) -> dict:
+    if getattr(request.state, "panel_admin", False) is True:   # set only by panel_admin(), after the key was checked
+        return {"id": 0, "panel": True}
     user = require_user(request)
     if not subscriptions.is_admin(user["id"]):
         raise ApiError(status_code=403, detail="Only the admin can change the specialty libraries.")
@@ -4910,6 +4912,38 @@ async def admin_account_delete(request: Request):
     return JSONResponse({"ok": True})
 
 
+def panel_admin(fn):
+    """An account action called by the owner's admin panel (its 🩺 Toolkit tab) with the panel's key instead of an admin's
+    sign-in: the same function as in the app's Users screen. Never cached; the key is checked before anything is read."""
+    async def run(request: Request):
+        refused = panel_link.refuse_caller(request)
+        if refused is not None:
+            return refused
+        request.state.panel_admin = True
+        response = await fn(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+    return run
+
+
+async def panel_accounts_list(request: Request):
+    """The app's Users list, with the plans and credit packs the panel's "create an account" form offers."""
+    data = json.loads((await admin_accounts_list(request)).body)
+    for a in data["accounts"]:
+        a.pop("user_ids", None)
+    data["plans"] = [{"tier": p["tier"], "label": p["label"], "monthly_credits": p.get("monthly_credits"),
+                      "prices_usd": p.get("prices_usd") or {}} for p in subscriptions.tier_catalog()]
+    data["credit_packs"] = CREDIT_PACKS
+    return JSONResponse(data)
+
+
+async def panel_account_view(request: Request):
+    name = request.path_params["username"]
+    if await asyncio.to_thread(accounts.account, name) is None:
+        raise ApiError(status_code=404, detail="That account no longer exists.")
+    return await admin_account_log(request)
+
+
 async def admin_account_log(request: Request):
     _require_admin(request)
     name = request.path_params["username"]
@@ -5076,6 +5110,13 @@ routes = [
     Route("/api/shop/account/credits", shop_account_credits, methods=["POST"]),
     Route("/api/shop/imd_gift", shop_imd_gift, methods=["POST"]),
     Route("/api/panel/stats", panel_link.http_panel_stats, methods=["GET"]),   # 🔐 the owner's admin panel (read-only)
+    Route("/api/panel/accounts", panel_admin(panel_accounts_list), methods=["GET"]),
+    Route("/api/panel/accounts", panel_admin(admin_account_create), methods=["POST"]),
+    Route("/api/panel/accounts/{username}", panel_admin(panel_account_view), methods=["GET"]),
+    *[Route("/api/panel/accounts/{username}/" + action, panel_admin(fn), methods=["POST"]) for action, fn in (
+        ("access", admin_account_access), ("tier", admin_account_tier), ("credits", admin_account_credits),
+        ("email", admin_account_email), ("password", admin_account_password), ("unlink", admin_account_unlink),
+        ("disable", admin_account_disable), ("delete", admin_account_delete))],
     Route("/api/admin/accounts/{username}/password", admin_account_password, methods=["POST"]),
     Route("/api/admin/accounts/{username}/unlink", admin_account_unlink, methods=["POST"]),
     Route("/api/admin/accounts/{username}/disable", admin_account_disable, methods=["POST"]),
