@@ -163,15 +163,18 @@ def check_browser(sh, sh2):
                 if tag == "phone":     # the network's one free trial: the welcome, then the first screen
                     page.wait_for_selector(".app-dialog-msg", timeout=15000)
                     page.click(".app-dialog button[data-v='1']")
-                want = "upload" if tag == "phone" else "plans"
+                want = "upload" if tag == "phone" else "foryou"      # the shelf: one thing to do; the rest is in For you
                 page.wait_for_selector(f"#shelf-empty [data-start='{want}']", timeout=15000)
-                keys = page.eval_on_selector_all("#shelf-empty [data-start]", "els => els.map(e => e.dataset.start)")
+                assert page.locator("#shelf-empty [data-start]").count() == 1
+                ws._wait_for(page, "!document.getElementById('splash')")
+                page.click("#btn-foryou" if tag == "phone" else "#shelf-empty [data-start='foryou']")
+                keys = page.eval_on_selector_all(".foryou [data-start]", "els => els.map(e => e.dataset.start)")
                 assert keys == (["upload", "ix", "drug", "calc", "spec"] if tag == "phone" else ["ix", "drug", "calc", "spec", "plans"]), keys
                 ws._wait_for(page, "!document.getElementById('splash') || getComputedStyle(document.getElementById('splash')).visibility === 'hidden'")
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1")
                 _shot(page, f"{tag}-1-start")
                 # a locked specialty: books seen, a tap shows the plans
-                page.click("[data-start='spec']")
+                page.click(".foryou [data-start='spec']")
                 ws._wait_for(page, "!!document.querySelector('#shelf-spec-grid .is-locked .lock-badge')")
                 assert ws._visible(page, "#shelf-spec-lock")
                 assert page.query_selector("#shelf-spec-grid .lib-toggle") is None
@@ -196,15 +199,18 @@ def check_browser(sh, sh2):
                 # the calculator card
                 page.click("#tabbar [data-tab='view-shelf']")
                 page.click("#view-shelf [data-shelftab='mine']")
-                page.click("[data-start='calc']")
+                page.click("#btn-foryou")
+                page.click(".foryou [data-start='calc']")
                 ws._wait_for(page, "!document.getElementById('view-calc').hidden && !!document.querySelector('.calc-row')")
                 # the two example drugs, added and ready to check (nothing spent yet)
                 page.route("**/api/drugs/resolve", lambda r: r.fulfill(json={"name": r.request.post_data_json["name"]}))
                 page.click("#tabbar [data-tab='view-shelf']")
-                page.click("[data-start='ix']")
+                page.click("#btn-foryou")
+                page.click(".foryou [data-start='ix']")
                 ws._wait_for(page, "document.querySelectorAll('#interaction-chips .chip').length === 2 && !document.getElementById('interaction-check').disabled")
                 page.click("#tabbar [data-tab='view-shelf']")
-                page.click("[data-start='drug']")
+                page.click("#btn-foryou")
+                page.click(".foryou [data-start='drug']")
                 ws._wait_for(page, "document.getElementById('lookup-drug-input').value === 'Metformin'")
                 assert not errors, errors
                 ctx.close()
@@ -224,7 +230,10 @@ def check_browser(sh, sh2):
                 page.wait_for_timeout(300)
                 assert not (ws._visible(page, "#login-error")), page.inner_text("#login-error")
                 ws._wait_for(page, "typeof me !== 'undefined' && me && me.library_access === true")
-                ws._wait_for(page, "!!document.querySelector(\"#shelf-empty [data-start='spec'] use[href='#i-hospital']\")")
+                ws._wait_for(page, "!!document.querySelector(\"#shelf-empty [data-start='upload']\") && !document.getElementById('splash')")
+                page.evaluate("openForYou()")
+                ws._wait_for(page, "!!document.querySelector(\".foryou [data-start='spec'] use[href='#i-hospital']\")")
+                page.click(".foryou-close")
                 _shot(page, f"{tier}-1-start")
                 page.click("#tabbar [data-tab='view-ask']")
                 try:

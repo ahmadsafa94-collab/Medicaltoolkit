@@ -185,21 +185,21 @@ def check_browser(base, url):
         page.fill("#login-pass", "Pw-12345")
         page.click("#login-go")
         # (the address still says login=1, which only matters without a session)
-        ws._wait_for(page, "document.querySelectorAll('#today [data-today]').length === 3")
+        ws._wait_for(page, "document.getElementById('foryou-count').textContent === '3'")
         ws._wait_for(page, "!document.getElementById('splash')")
+        assert page.locator("#view-shelf .start-card").count() == 0     # the shelf: books only
+        page.click("#btn-foryou")
+        assert page.locator(".foryou [data-today]").count() == 3
         _shot(page, "today")
-        text = page.inner_text("#today")
+        text = page.inner_text(".foryou")
         assert "3 flashcards to review" in text and "Continue reading" in text and "40% on your last quiz" in text and "Heart failure" in text, text
-        page.fill("#shelf-search", "ped")
-        ws._wait_for(page, "document.getElementById('today').hidden")        # searching: the books only
-        page.fill("#shelf-search", "")
-        ws._wait_for(page, "!document.getElementById('today').hidden")
-        page.click("#today [data-today='flashcards']")
+        page.click(".foryou [data-today='flashcards']")
         page.wait_for_selector(".flash-mode-btn[data-mode='due']")
         assert "Internal Medicine" in page.inner_text("#book-title")
         page.click("#tabbar [data-tab='view-shelf']") if ws._visible(page, "#tabbar") else page.evaluate("goBack(); goBack()")
-        ws._wait_for(page, "!document.getElementById('view-shelf').hidden && !document.getElementById('today').hidden")
-        page.click("#today [data-today='read']")
+        ws._wait_for(page, "!document.getElementById('view-shelf').hidden && !document.getElementById('foryou-count').hidden")
+        page.click("#btn-foryou")
+        page.click(".foryou [data-today='read']")
         ws._wait_for(page, "!document.getElementById('view-reader').hidden")
         assert not errors, errors
         browser.close()
