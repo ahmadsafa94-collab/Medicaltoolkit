@@ -780,7 +780,7 @@ async def send_due(bot, now: float | None = None) -> int:
     same plans text and button the bot's My Plan / limit flow shows). Returns how many were sent."""
     import asyncio
     from customer_flow import _plans_text
-    from keyboards import sales_bot_kb
+    from keyboards import my_plan_kb
     from config import SALES_BOT_NAME
     sent = 0
     for tg, what, kind in await asyncio.to_thread(due_messages, now):
@@ -788,12 +788,12 @@ async def send_due(bot, now: float | None = None) -> int:
             if what == "reminder":
                 ends = subscriptions.get_status(tg).get("premium_until") or time.time()
                 await bot.send_message(chat_id=tg, text=trial_reminder_text(ends),
-                                       reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME))
+                                       reply_markup=my_plan_kb(SALES_BOT_USERNAME, SALES_BOT_NAME))
             else:
                 from telegram_helpers import md
                 await bot.send_message(chat_id=tg, text=md(end_text(kind)) + "\n\n" + _plans_text(),
                                        parse_mode="Markdown",
-                                       reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME))
+                                       reply_markup=my_plan_kb(SALES_BOT_USERNAME, SALES_BOT_NAME))
                 funnel.record(tg, "plans")
             sent += 1
         except Exception as exc:

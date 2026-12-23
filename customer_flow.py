@@ -57,7 +57,7 @@ def _limit_text(limit) -> str:
 
 def _plans_text() -> str:
     """The three plans side by side, with prices -- what the sales bot sells."""
-    lines = ["*Plans* (buy or upgrade in " + md(SALES_BOT) + ")"]
+    lines = ["*Plans* (tap Buy or upgrade below)"]
     for t in TIER_ORDER:
         info = TIERS[t]
         prices = " · ".join(f"{days // 30} mo ${p}" if days < 365 else f"1 yr ${p}"
@@ -176,11 +176,11 @@ async def data_offer_answer(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("plan:buy:"))
 async def handle_buy_plan(callback: CallbackQuery):
-    """A "buy" button in an old My Plan message: plans are sold in the sales bot."""
+    """A "buy" button in an old My Plan message: the checkout, or the sales bot."""
     await callback.answer()
     await callback.message.answer(
-        f"Plans are sold in {SALES_BOT} now -- tap below to buy or upgrade.",
-        reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
+        "Tap below to buy or upgrade.",
+        reply_markup=my_plan_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
     )
 
 
@@ -249,11 +249,11 @@ async def handle_book_decline(callback: CallbackQuery):
 
 @router.callback_query(F.data == "plan:contact_admin")
 async def handle_contact_admin_prompt(callback: CallbackQuery):
-    """"Pay another way" in an old My Plan message: every purchase goes through the sales bot now."""
+    """"Pay another way" in an old My Plan message: the checkout has every method."""
     await callback.answer()
     await callback.message.answer(
-        f"All plans are sold in {SALES_BOT} -- tap below to buy or upgrade.",
-        reply_markup=sales_bot_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
+        "Tap below to buy or upgrade: by card, crypto or your country's local payment method.",
+        reply_markup=my_plan_kb(SALES_BOT_USERNAME, SALES_BOT_NAME),
     )
 
 
@@ -379,8 +379,8 @@ TERMS_TEXT = (
     "you buy, with that plan's monthly AI credits. Credits refill each month on the day the plan "
     "started; unused monthly credits don't carry over. When they run out, AI features pause until "
     "the refill unless you buy extra credits. It isn't renewed automatically -- you buy each period yourself.\n"
-    f"2. Plans and requested books are bought only through @{SALES_BOT_USERNAME}. This bot takes no "
-    "payments and never sees your payment details.\n"
+    f"2. Plans are bought in this bot's checkout, on medicaltoolkit.app or in @{SALES_BOT_USERNAME}; requested books in "
+    f"@{SALES_BOT_USERNAME}. Payments are handled by Medic Accounts, which checks your receipt before the plan starts.\n"
     "3. This bot is an AI study aid for medical students. Its summaries, quizzes, answers and "
     "calculators can be wrong, and they are NOT medical advice -- never use them to diagnose or "
     "treat a patient; check against authoritative sources and your supervisors.\n"

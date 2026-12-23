@@ -472,16 +472,28 @@ def study_tools_kb(language: str | None = None) -> InlineKeyboardMarkup:
 # Customer "My Plan" panel
 # ---------------------------------------------------------------------------
 
+def checkout_url() -> str:
+    """This site's checkout page (site/checkout.html), opened as a Mini App; "" when the app has no address."""
+    from urllib.parse import urlsplit
+    from config import WEBAPP_URL
+    u = urlsplit(WEBAPP_URL or "")
+    return f"https://{u.netloc}/checkout" if u.scheme == "https" and u.netloc else ""
+
+
 def sales_bot_kb(username: str, name: str) -> InlineKeyboardMarkup:
-    """One button that opens the sales bot, where every plan and requested book is bought."""
+    """One button that opens the sales bot, where a requested book is bought."""
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text=f"🛒 Buy or upgrade -- {name}", url=f"https://t.me/{username}")
     ]])
 
 
 def my_plan_kb(sales_username: str, sales_name: str) -> InlineKeyboardMarkup:
-    """My Plan: buying happens in the sales bot (no payments are taken in this bot)."""
-    rows = [[InlineKeyboardButton(text=f"🛒 Buy or upgrade -- {sales_name}", url=f"https://t.me/{sales_username}")]]
+    """Buying a plan: the checkout inside this bot (owner, 23 Dec 2026: the same as the website's), or the sales bot."""
+    rows = []
+    if checkout_url():
+        rows.append([InlineKeyboardButton(text="🛒 Buy or upgrade", web_app=WebAppInfo(url=checkout_url()))])
+    rows.append([InlineKeyboardButton(text=f"{'Or buy in' if rows else '🛒 Buy or upgrade --'} {sales_name}",
+                                      url=f"https://t.me/{sales_username}")])
     # Language deliberately absent: it moved out to BTN_LANGUAGE on the main
     # menu. customer_flow still handles the old "plan:language" callback, so
     # the button in any My Plan message already sitting in a user's chat

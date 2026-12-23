@@ -413,7 +413,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=9">
+<link rel="stylesheet" href="/site/landing.css?v=10">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>

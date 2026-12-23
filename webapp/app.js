@@ -1144,7 +1144,7 @@ document.getElementById("btn-add-book").addEventListener("click", () => {
   if (shelfLimit !== null && shelfCount >= shelfLimit) {
     alertMsg(
       `Your free plan holds ${shelfLimit} books on the shelf at a time, and you have ${shelfCount}. ` +
-        "Delete a book you're done with to free up a slot, or buy an account (@uptodate_admin or @MedicAccounts_bot) " +
+        "Delete a book you're done with to free up a slot, or buy a plan (profile button > Buy a plan) " +
         "for an unlimited shelf."
     );
     return;
@@ -6924,17 +6924,24 @@ function openTelegramUser(username) {
   window.open(url, "_blank", "noopener");
 }
 
-// Every plan is bought in the sales bot -- no payments are taken in the app.
+// This site's own checkout page (owner, 23 Dec 2026), for the website and inside Telegram alike. In Telegram its launch
+// data goes along in the address, so the page (and the way back) still knows who it is.
+function openCheckout() {
+  let hash = "";
+  if (INIT_DATA) {
+    hash = "#tgWebAppData=" + encodeURIComponent(INIT_DATA) + "&tgWebAppVersion=" + encodeURIComponent((tg && tg.version) || "7.0") +
+      "&tgWebAppPlatform=" + encodeURIComponent((tg && tg.platform) || "unknown");
+  }
+  location.href = "/checkout" + hash;
+}
+
+// Plans are bought in the checkout page; the sales bot stays as the other way.
 function renderBuyButtons() {
   const sb = (me && me.sales_bot) || (plansPublic && plansPublic.sales_bot) || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
-  let html = `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
+  const html = `<button class="btn buy-btn" data-checkout>${ic("globe")}` +
+    `<span><b>Buy a plan</b><small>Card, crypto or your country's local method</small></span></button>` +
+    `<button class="btn secondary buy-btn" data-buy="${escapeHtml(sb.username)}">${ic("message-circle")}` +
     `<span><b>${escapeHtml(sb.name)}</b><small>@${escapeHtml(sb.username)}</small></span></button>`;
-  if (IS_WEB) {
-    // The website: the shop's own site first (no Telegram needed), the sales bot as well.
-    const shop = (me && me.shop_url) || (plansPublic && plansPublic.shop_url) || "https://medicaccounts.app";
-    html = `<button class="btn buy-btn" data-buy-url="${escapeHtml(shop)}">${ic("globe")}` +
-      `<span><b>Buy a plan</b><small>${escapeHtml(shop.replace(/^https?:\/\//, ""))}</small></span></button>` + html;
-  }
   document.querySelectorAll("[data-buy-buttons]").forEach((box) => (box.innerHTML = html));
   const table = planTableHtml();
   document.querySelectorAll("[data-plan-table]").forEach((box) => (box.innerHTML = table));
@@ -7050,8 +7057,7 @@ function renderLanguageChoice() {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-buy]");
   if (b) openTelegramUser(b.dataset.buy);
-  const u = e.target.closest("[data-buy-url]");
-  if (u) openExternal(u.dataset.buyUrl);
+  if (e.target.closest("[data-checkout]")) openCheckout();
 });
 
 // ---------------------------------------------------------------------
@@ -7247,9 +7253,9 @@ function openLoginSheet(note) {
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.free_account
-        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, choose Existing account (or Renewal) in the shop and give the username ${me.username}.`
+        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, tap Buy a plan below.`
       : me.tier === "expired"
-        ? "Your plan has ended, so guest limits apply for now. Renew it in the sales bot below."
+        ? "Your plan has ended, so guest limits apply for now. Renew it with Buy a plan below."
         : me.username
           ? `${planLabel} plan. This account is linked to your Telegram account.`
           : `${planLabel} plan.`;
@@ -7257,7 +7263,7 @@ function openLoginSheet(note) {
     const planBox = document.getElementById("account-plan");
     planBox.innerHTML = planUsageHtml(me.plan);
     planBox.hidden = !planBox.innerHTML;
-    // Renewing and upgrading both happen in the sales bot.
+    // Renewing and upgrading both happen in the checkout (or the sales bot).
     const ended = !me.free_account && (me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0));
     document.getElementById("account-renew").hidden = !!me.is_admin;
     document.getElementById("account-renew-title").textContent = ended ? "Renew your plan:" : "Buy or upgrade your plan:";
@@ -7323,7 +7329,7 @@ function showWebLogin(note) {
   pane.insertBefore(guestBtn, document.getElementById("signin-free"));
   pane.insertBefore(pane.querySelector(".guest-limits"), document.getElementById("signin-free"));
   document.getElementById("login-leave-guest").hidden = true;
-  document.getElementById("login-buy").hidden = false;   // Buy a subscription: medicaccounts.app's Toolkit page
+  document.getElementById("login-buy").hidden = false;   // Buy a subscription: the checkout page
   renderBuyButtons();
   document.getElementById("account-pane").hidden = true;
   document.getElementById("login-pane").hidden = false;

@@ -77,6 +77,7 @@ import pdf_qa
 import quiz_ai
 import shared_library
 import subscriptions
+import checkout
 import signup
 import web_guest
 import panel_link  # 🔐 the owner's admin panel: dashboard numbers and the Telegram-admin lock
@@ -4495,6 +4496,59 @@ async def plans_endpoint(request: Request):
                          "shop_url": panel_link.shop_url()})
 
 
+def _checkout_user(request: Request) -> dict | None:
+    """Who is buying, when the page knows: a logged-in account, or the Telegram person inside the bot. An ended sign-in
+    or a guest is simply a visitor; a suspended user stays refused."""
+    if not (_bearer_token(request) or request.headers.get("x-telegram-init-data")):
+        return None
+    try:
+        return require_user(request)
+    except ApiError as e:
+        if e.status_code == 403:
+            raise
+        return None
+
+
+async def checkout_options(request: Request):
+    """GET /api/checkout/options: plans, prices and payment methods as the shop has them now, and the buyer's own account."""
+    user = await asyncio.to_thread(_checkout_user, request)
+    try:
+        data = dict(await checkout.options())
+    except checkout.CheckoutError as e:
+        raise ApiError(status_code=e.status, detail=e.message)
+
+    def mine():
+        import funnel
+        if user:
+            funnel.record(user["id"], "plans")
+        name = accounts.username_for(user["id"]) if user else None
+        a = accounts.account(name) if name else None
+        # only an account a plan can be bought for (a full or free one with an end date: accounts.shop_renew)
+        if not a or a.get("disabled") or (a.get("access") or "full") not in ("full", "free") or a.get("expires_at") is None:
+            return None
+        return {"username": name, "email": a.get("email") or ""}
+
+    data["me"] = await asyncio.to_thread(mine)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+async def checkout_action(request: Request):
+    """POST /api/checkout/<order|status|method|receipt|details|cancel>: passed on to the shop (checkout.py)."""
+    name = request.path_params["name"]
+    if name not in checkout.ACTIONS:
+        raise ApiError(status_code=404, detail="Not found.")
+    ip = _client_ip(request)
+    if not checkout.allowed(name, ip):
+        raise ApiError(status_code=429, detail=checkout.TOO_MANY)
+    user = await asyncio.to_thread(_checkout_user, request) if name == "order" else None
+    body = await _json_body(request)
+    try:
+        return JSONResponse(await checkout.act(name, body, ip, (user or {}).get("tg_id")),
+                            headers={"Cache-Control": "no-store"})
+    except checkout.CheckoutError as e:
+        raise ApiError(status_code=e.status, detail=e.message)
+
+
 async def web_logout_endpoint(request: Request):
     accounts.web_logout(_bearer_token(request))
     response = JSONResponse({"ok": True})
@@ -4682,7 +4736,18 @@ async def shop_account_create(request: Request):
         tier, body.get("days"), _text(body, "note", 200),
     )
     await asyncio.to_thread(_shop_bought, body, body.get("email"))
+    await _tell_buyer(body, f"✅ Your plan is ready. Open the app, tap Log in and use the username "
+                            f"{accounts.clean_username(body.get('username'))} with the password you chose.")
     return JSONResponse(result)
+
+
+async def _tell_buyer(body: dict, text: str) -> None:
+    """A plan bought in the checkout inside this bot (the shop sends tell_buyer): this bot tells the buyer it's ready."""
+    try:
+        if body.get("tell_buyer") is True and body.get("buyer_id"):
+            asyncio.create_task(_send_texts(int(body["buyer_id"]), [text]))
+    except (TypeError, ValueError):
+        pass
 
 
 def _shop_bought(body: dict, email=None) -> None:
@@ -4733,6 +4798,7 @@ async def shop_account_renew(request: Request):
     result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), tier,
                                      body.get("days"), _text(body, "note", 200))
     await asyncio.to_thread(_shop_bought, body)
+    await _tell_buyer(body, f"✅ Your plan is active on the account {accounts.clean_username(body.get('username'))}.")
     return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
 
 
@@ -4766,6 +4832,8 @@ async def shop_account_credits(request: Request):
 
     name, changed = await asyncio.to_thread(_account_call, run)
     status = await asyncio.to_thread(subscriptions.account_credit_status, name)
+    if changed:
+        await _tell_buyer(body, f"✅ {credits:g} extra credits were added to the account {name}.")
     return JSONResponse({"username": name, "changed": changed, "extra": (status or {}).get("extra")})
 
 
@@ -4884,7 +4952,7 @@ _CALC_SLUGS = ("curb-65-calculator", "cha2ds2-vasc-calculator", "has-bled-calcul
 _TOPIC_SLUGS += _CALC_SLUGS
 # The home page's tabs, each its own page (owner, 21 Dec 2026: keep the home page short), in site/pages/.
 _TAB_SLUGS = ("features", "how-to-download", "plans", "guides", "faq")
-_SITE_PAGES = ("/", "/privacy", "/terms") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
+_SITE_PAGES = ("/", "/privacy", "/terms", "/checkout") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
 
 
 async def _robots(request):
@@ -5045,6 +5113,9 @@ routes = [
     Route("/", _landing, methods=["GET", "HEAD"]),
     Route("/privacy", _legal_page("privacy.html"), methods=["GET", "HEAD"]),
     Route("/terms", _legal_page("terms.html"), methods=["GET", "HEAD"]),
+    Route("/checkout", _legal_page("checkout.html"), methods=["GET", "HEAD"]),   # buying a plan (checkout.py)
+    Route("/api/checkout/options", checkout_options, methods=["GET"]),
+    Route("/api/checkout/{name}", checkout_action, methods=["POST"]),
     *[Route("/" + s, _legal_page(f"topics/{s}.html"), methods=["GET", "HEAD"]) for s in _TOPIC_SLUGS],
     *[Route("/" + s, _legal_page(f"pages/{s}.html"), methods=["GET", "HEAD"]) for s in _TAB_SLUGS],
     # the tabs' first addresses (renamed 22 Dec 2026)
@@ -5063,7 +5134,7 @@ routes = [
 _MAX_BODY_BYTES = 2 * 1024 * 1024
 _UNLIMITED_BODY_PATHS = re.compile(r"^/api/(uploads/[^/]+/chunk|upload|shared/upload)$")
 # A bug report carries up to two screenshots.
-_LARGER_BODY_PATHS = {"/api/bug-report": 18 * 1024 * 1024}
+_LARGER_BODY_PATHS = {"/api/bug-report": 18 * 1024 * 1024, "/api/checkout/receipt": checkout.RECEIPT_MAX_BODY}
 
 
 class _BodyTooLarge(Exception):

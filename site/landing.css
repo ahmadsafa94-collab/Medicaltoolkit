@@ -240,3 +240,9 @@ details p { padding: 0 22px 18px; margin: 0; }
 .why-t td:first-child, .why-t th:first-child { color: #5b6b7b; }
 .why-t th:last-child, .why-t td:last-child { background: #f1f8ff; }
 @media (max-width: 620px) { .why-t { font-size: 16px; } .why-t th, .why-t td { padding: 11px 10px; } }
+
+/* payment methods, at the bottom of the home page and on Plans (owner, 23 Dec 2026) */
+.pay-strip { text-align: center; }
+.pay-list { list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0 0 20px; padding: 0; }
+.pay-list li { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 16px; color: var(--ink); }
+.plan .btn { margin-top: 14px; }

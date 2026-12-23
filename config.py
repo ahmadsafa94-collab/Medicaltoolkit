@@ -281,8 +281,8 @@ FREE_DAILY_BOOK_PROCESSING = 0
 # a book, so nobody loses a book they already uploaded.
 FREE_SHELF_BOOKS = 0  # guests can't upload (books already on a shelf stay)
 
-# Where every purchase happens: plans and 📚 Requested Books are bought
-# through this bot only (no payments are taken inside this bot). Shown on
+# Medic SalesBot: 📚 Requested Books are bought there; plans there or in this
+# site's checkout (checkout.py, whose orders it approves too). Shown on
 # every "get an account / upgrade" button and limit message. No leading "@".
 SALES_BOT_USERNAME = os.environ.get("SALES_BOT_USERNAME", "MedicAccounts_bot").lstrip("@").strip()
 SALES_BOT_NAME = "Medic SalesBot"

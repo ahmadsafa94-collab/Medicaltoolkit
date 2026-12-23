@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buy a plan · Medical Toolkit</title>
+<meta name="description" content="Buy a Medical Toolkit plan: pay by card, crypto, a transfer app or your country's local payment method.">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#1f5f93">
+<link rel="canonical" href="https://medicaltoolkit.app/checkout">
+<link rel="icon" type="image/png" href="/webapp/favicon.png">
+<link rel="stylesheet" href="/site/landing.css?v=10">
+<link rel="stylesheet" href="/site/checkout.css?v=1">
+<script src="/site/checkout.js?v=1" defer></script>
+</head>
+<body class="co">
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/" aria-label="Medical Toolkit, home"><img src="/site/img/mark.png" alt="" width="36" height="36"><span>Medical Toolkit</span></a>
+    <div class="top-cta"><a class="btn btn-ghost" id="co-back" href="/webapp/">Back to the app</a></div>
+  </div>
+</header>
+<main id="main" class="wrap co-main">
+  <div id="co-orders" class="co-orders" hidden></div>
+  <p id="co-loading" class="muted" role="status">Loading the plans…</p>
+  <div id="co-failed" class="co-card" hidden>
+    <p id="co-failed-text"></p>
+    <button type="button" class="btn btn-main" id="co-retry">Try again</button>
+  </div>
+
+  <form id="co-form" hidden novalidate>
+    <h1>Buy a plan</h1>
+    <section class="co-card" aria-labelledby="h-plan">
+      <h2 id="h-plan"><span class="co-n">1</span>Choose a plan</h2>
+      <div class="co-seg" id="co-days" role="group" aria-label="Length"></div>
+      <div class="co-plans" id="co-plans"></div>
+      <details class="co-packs" id="co-packs-box"><summary>Only need extra AI credits?</summary>
+        <p class="muted">For an account that already has a plan. They don't expire while you have a plan.</p>
+        <div class="co-plans" id="co-packs"></div></details>
+    </section>
+    <section class="co-card" aria-labelledby="h-acc">
+      <h2 id="h-acc"><span class="co-n">2</span>Your account</h2>
+      <div class="co-choices" id="co-who" role="radiogroup" aria-labelledby="h-acc"></div>
+      <div id="co-fields">
+        <label id="f-user">Username
+          <input id="co-user" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="32"></label>
+        <label id="f-pass">Password (8 characters or more)
+          <span class="co-pass"><input id="co-pass" type="password" autocomplete="new-password" maxlength="128">
+            <button type="button" id="co-eye" aria-pressed="false">Show</button></span></label>
+        <label>Email, for news about your order
+          <input id="co-email" type="email" autocomplete="email" inputmode="email" maxlength="200"></label>
+      </div>
+    </section>
+    <section class="co-card" aria-labelledby="h-pay">
+      <h2 id="h-pay"><span class="co-n">3</span>How do you want to pay?</h2>
+      <h3>International</h3>
+      <div class="co-tiles" id="co-inter" role="group" aria-label="International payment methods"></div>
+      <h3>Local methods by country</h3>
+      <div class="co-tiles" id="co-local" role="group" aria-label="Local payment methods by country"></div>
+      <button type="button" class="co-notlisted" id="co-notlisted" aria-expanded="false" aria-controls="co-contact">🌍 Your country is not in the list?</button>
+      <div id="co-contact" class="co-contact" hidden>
+        <p>Contact us to pay with your local currency:</p>
+        <div class="co-contact-btns" data-contact></div>
+      </div>
+    </section>
+    <div class="co-go">
+      <p id="co-error" class="co-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-main btn-lg" id="co-submit">Continue to payment</button>
+      <p class="muted co-small">You'll see the payment details next. By ordering you agree to the <a href="/terms">Terms</a>
+        and the <a href="/privacy">Privacy Policy</a>. Sold by Medic Accounts.</p>
+    </div>
+  </form>
+
+  <div id="co-order" hidden></div>
+</main>
+</body>
+</html>

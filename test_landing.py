@@ -151,9 +151,9 @@ def test_landing():
                 page.goto(base + "/")
                 page.click(".top-cta .btn-ghost")
                 page.wait_for_selector("#login-sheet:not([hidden]) #login-user", timeout=15000)
-                # Buy a subscription on the login screen: medicaccounts.app's Medical Toolkit page
+                # Buy a subscription on the login screen: the checkout page
                 assert tws._visible(page, "#login-buy")
-                assert page.get_attribute("#login-buy", "href") == "https://medicaccounts.app/#toolkit"
+                assert page.get_attribute("#login-buy", "href") == "/checkout"
                 assert page.evaluate("localStorage.getItem('mtk_web_guest')") in (None, "", "0"), "a guest was started"
                 ctx.close()
 

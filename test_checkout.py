@@ -1,0 +1,268 @@
+"""
+Buying a plan on medicaltoolkit.app and inside the bot (owner, 23 Dec 2026), with a stand-in for the shop's
+/api/toolkit_site/... (its own test: Medic-ChatBot tests/shoptest/toolkit_checkout_test.py):
+  1. the server only passes listed fields on, with the shared key and a hash of the visitor's address (never the address);
+     the Telegram id comes only from Telegram's signed data; shop errors reach the page; limits; off without the key;
+  2. in a browser (phone): plan, account, method, "country not in the list" with both contacts, the order with its payment
+     details (the shop's text can't inject HTML), method change, receipt, reload keeps the order, delivered; wrong link;
+  3. a logged-in account buys for itself; the bot's buttons open the checkout; the buyer inside the bot is told.
+Run: python test_checkout.py  (prints "CHECKOUT OK").  CHECKOUT_SHOTS=<dir> saves pictures.
+"""
+import asyncio
+import json
+import os
+import threading
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+TOKEN = "T" * 43
+got, state = [], {"status": "awaiting_receipt", "method": "", "delivered": False, "error": None}
+CONTACT = {"telegram": "uptodate_admin", "whatsapp": "447400000000"}
+OPTIONS = {"items": [{"id": "mtk_basic_30", "price": 5, "kind": "plan", "tier": "basic", "days": 30},
+                     {"id": "mtk_pro_30", "price": 10, "kind": "plan", "tier": "pro", "days": 30},
+                     {"id": "mtk_pro_90", "price": 25, "kind": "plan", "tier": "pro", "days": 90},
+                     {"id": "mtk_credits_100", "price": 2, "kind": "credits", "credits": 100}],
+           "methods": {"international": [{"id": "card", "name": "Visa / Mastercard"}, {"id": "Ria", "name": "Ria"}],
+                       "local": [{"id": "Jordan", "name": "Jordan", "flag": "J", "currency": "JOD"}]}, "contact": CONTACT}
+
+
+def _order():
+    waiting = state["status"] == "awaiting_receipt"
+    o = {"order_id": 7, "items": ["1× Basic"], "total": 5.0, "payment_method": state["method"], "status": state["status"],
+         "status_text": "S:" + state["status"], "again": False, "can_pay": waiting, "can_change": waiting, "username": "ann",
+         "email": "a@b.co", "messages": [], "contact": CONTACT, "delivered": state["delivered"], "new_account": True}
+    if waiting:
+        o["pay"] = {"amount": "3.53 JOD", "text": "*Bank* `WKS333` <img src=x onerror=alert(1)>\nhttps://pay.example/g_1_MD"}
+    return o
+
+
+class Shop(BaseHTTPRequestHandler):
+    def _send(self, status, data):
+        raw = json.dumps(data).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def do_GET(self):
+        got.append((self.path, dict(self.headers), None))
+        self._send(200, {"ok": True, **OPTIONS})
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        name = self.path.rsplit("/", 1)[-1]
+        got.append((self.path, dict(self.headers), body))
+        if state["error"]:
+            return self._send(*state["error"])
+        if name != "order" and body.get("token") != TOKEN:
+            return self._send(404, {"ok": False, "error": "Order not found."})
+        if name in ("order", "method"):
+            state["method"] = body["payment_method"]
+        if name == "receipt":
+            state["status"] = "awaiting_confirmation"
+        if name == "cancel":
+            state["status"] = "cancelled"
+        self._send(200, {"ok": True, "order": _order(), **({"token": TOKEN} if name == "order" else {})})
+
+    def log_message(self, *a):
+        pass
+
+
+shop = ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+threading.Thread(target=shop.serve_forever, daemon=True).start()
+os.environ.update(SHOP_API_KEY="tkkey", PANEL_SHOP_URL=f"http://127.0.0.1:{shop.server_port}",
+                  WEBAPP_URL="https://medicaltoolkit.app/webapp/")
+import test_web_start as tws  # noqa: E402  (a throwaway STORAGE_DIR, the same server and browser helpers)
+import accounts  # noqa: E402
+import checkout  # noqa: E402
+import signup  # noqa: E402
+import webapp_api  # noqa: E402
+
+
+def call(base, name, body=None, headers=None):
+    req = urllib.request.Request(f"{base}/api/checkout/{name}", method="GET" if body is None else "POST",
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def _api(base):
+    st, d = call(base, "options")
+    assert st == 200 and d["me"] is None and d["items"] == OPTIONS["items"] and d["contact"] == CONTACT, d
+    n = len(got)
+    call(base, "options")
+    assert len(got) == n                                                   # kept for a few seconds
+    order = {"item": "mtk_basic_30", "payment_method": "Jordan", "email": "a@b.co", "account": {"username": "ann"},
+             "telegram_id": 5, "ip": "1.2.3.4", "extra": 1}
+    st, d = call(base, "order", order)
+    path, h, body = got[-1]
+    assert st == 200 and d["token"] == TOKEN and h["X-Shop-Key"] == "tkkey" and path == "/api/toolkit_site/order"
+    assert set(body) == {"item", "payment_method", "email", "account", "ip"} and len(body["ip"]) == 32 and "." not in body["ip"], body
+    # unsigned or false Telegram data is nobody
+    assert call(base, "order", order, {"X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"})[0] == 200 and "telegram_id" not in got[-1][2]
+    real = webapp_api.validate_init_data
+    webapp_api.validate_init_data = lambda raw: {"id": 7001, "first_name": "A"}
+    try:
+        assert call(base, "order", order, {"X-Telegram-Init-Data": "x"})[0] == 200 and got[-1][2]["telegram_id"] == 7001
+    finally:
+        webapp_api.validate_init_data = real
+    assert call(base, "status", {"order_id": 7, "token": "no"}) == (404, {"detail": "Order not found."})
+    assert call(base, "options/../x", {})[0] in (404, 405) and call(base, "approve", {})[0] == 404
+    state["error"] = (400, {"ok": False, "error": "That username is taken."})
+    assert call(base, "order", order) == (400, {"detail": "That username is taken."})
+    for err in ((401, {"error": "Unauthorized"}), (500, {"error": "x"})):   # ours to fix: never shown as the visitor's
+        state["error"] = err
+        assert call(base, "order", order) == (502, {"detail": checkout.UNREACHABLE})
+    state["error"] = None
+    big = {"order_id": 7, "token": TOKEN, "payer_name": "Ann", "receipts": [{"data": "A" * (3 * 1024 * 1024)}]}
+    assert call(base, "receipt", big)[0] == 200
+    state["status"] = "awaiting_receipt"
+    codes = [call(base, "cancel", {"order_id": 7, "token": "x"})[0] for _ in range(31)]
+    assert codes == [404] * 30 + [429], codes
+    signup._hits.clear()
+    os.environ["SHOP_API_KEY"] = ""
+    assert call(base, "order", order)[0] == 404
+    os.environ["SHOP_API_KEY"] = "tkkey"
+
+
+def _browser(base):
+    from PIL import Image
+    from playwright.sync_api import sync_playwright
+    shots = os.environ.get("CHECKOUT_SHOTS")
+    receipt = os.path.join(tws._tmp, "receipt.jpg")
+    Image.new("RGB", (60, 80), "white").save(receipt)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=tws._chromium())
+        try:
+            ctx = browser.new_context(viewport={"width": 390, "height": 844})
+            page = ctx.new_page()
+            errors, dialogs = [], []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.on("dialog", lambda d: (dialogs.append(d.message), d.accept()))
+            page.goto(base + "/checkout?plan=basic")
+            page.wait_for_selector("#co-form:not([hidden])")
+            assert page.get_attribute('[data-item="mtk_basic_30"]', "aria-pressed") == "true"
+            assert not tws._visible(page, "#co-contact")
+            page.click("#co-notlisted")
+            links = page.eval_on_selector_all("#co-contact a", "a => a.map(x => [x.href, x.textContent])")
+            assert links[0] == ["https://t.me/uptodate_admin", "Telegram@uptodate_admin"], links
+            assert links[1][0].startswith("https://wa.me/447400000000") and "+44 7400 000000" in links[1][1], links
+            assert page.evaluate("document.documentElement.scrollWidth") <= 390
+            # a credit pack is only for an account that exists
+            page.click("#co-packs-box summary")
+            page.click('[data-item="mtk_credits_100"]')
+            assert page.locator("#co-who input").count() == 1 and not tws._visible(page, "#f-pass")
+            page.click('[data-item="mtk_basic_30"]')
+            page.click('#co-who input[value="new"]')
+            for sel, value, want in (("#co-user", "ann", "password"), ("#co-pass", "Passw0rd!x", "email"), ("#co-email", "a@b.co", "pay")):
+                page.fill(sel, value)
+                page.click("#co-submit")
+                assert want in page.inner_text("#co-error"), want
+            page.click('[data-method="Jordan"]')
+            n = len(got)
+            page.click("#co-submit")
+            page.wait_for_selector("#co-order:not([hidden])")
+            sent = [g for g in got[n:] if g[0].endswith("/order")]
+            assert len(sent) == 1 and sent[0][2]["account"] == {"account_type": "new", "username": "ann", "password": "Passw0rd!x"}
+            text = page.inner_text("#co-order")
+            assert "3.53 JOD" in text and "<img src=x" in text and page.locator("#co-order img").count() == 0, text
+            assert page.inner_text(".co-copy") == "WKS333" and page.locator('a[href="https://pay.example/g_1_MD"]').count() == 1
+            if shots:
+                os.makedirs(shots, exist_ok=True)
+                page.screenshot(path=f"{shots}/order.png", full_page=True)
+            page.click("text=Choose another payment method")
+            page.click('.co-change [data-method="Ria"]')
+            page.wait_for_selector("text=Pay with Ria")
+            page.reload()                                                  # the open order is still there
+            page.wait_for_selector("text=After you paid")
+            page.click("text=Send my receipt")
+            assert "full name" in page.inner_text(".co-error.dyn")
+            page.fill("#co-payer", "Ann Lee")
+            page.set_input_files("#co-files", receipt)
+            page.click("text=Send my receipt")
+            page.wait_for_selector("text=S:awaiting_confirmation")
+            assert got[-1][2]["payer_name"] == "Ann Lee" and len(got[-1][2]["receipts"][0]["data"]) > 100
+            state.update(status="delivered", delivered=True)
+            page.click("text=Refresh")
+            page.wait_for_selector("text=Open Medical Toolkit")
+            page.reload()                                                  # a finished order gives way to the plans
+            page.wait_for_selector("#co-form:not([hidden])")
+            # the emailed link opens the order and leaves the address; a wrong one says so
+            page2 = browser.new_context().new_page()
+            page2.goto(f"{base}/checkout#order=7.{TOKEN}")
+            page2.wait_for_selector("text=Order #7")
+            assert page2.url == base + "/checkout"
+            page3 = browser.new_context().new_page()
+            page3.goto(f"{base}/checkout#order=7.{'x' * 43}")
+            page3.wait_for_selector("text=That order wasn't found.")
+            assert not errors and not dialogs, (errors, dialogs)
+            # a logged-in account buys for itself
+            accounts.shop_create("doc.lee", "Passw0rd!x", "doc@b.co", "basic", 30, "order #1")
+            tok, _ = accounts.web_login("doc.lee", "Passw0rd!x", "1.1.1.1")
+            ctx4 = browser.new_context()
+            page4 = ctx4.new_page()
+            page4.goto(base + "/terms")
+            page4.evaluate("t => localStorage.setItem('mtk_web_token', t)", tok)
+            page4.goto(base + "/checkout")
+            page4.wait_for_selector("#co-form:not([hidden])")
+            assert page4.is_checked('#co-who input[value="me"]') and page4.input_value("#co-email") == "doc@b.co"
+            assert not tws._visible(page4, "#f-user")
+            # the app's Buy a plan button leads here
+            page4.goto(base + "/webapp/")
+            tws._wait_for(page4, "!!me")
+            page4.evaluate("showPlansSheet('', '')")
+            tws._wait_for(page4, "!!document.querySelector('[data-buy-buttons] [data-checkout]')")
+            page4.evaluate("document.querySelector('#plans-sheet [data-checkout]').click()")
+            page4.wait_for_url("**/checkout")
+        finally:
+            browser.close()
+
+
+def _bot():
+    import keyboards
+    rows = keyboards.my_plan_kb("MedicAccounts_bot", "Medic SalesBot").inline_keyboard
+    assert rows[0][0].web_app.url == "https://medicaltoolkit.app/checkout" and rows[1][0].url == "https://t.me/MedicAccounts_bot"
+    told = []
+
+    async def fake(chat, texts):
+        told.append((chat, texts))
+
+    async def run():
+        real, webapp_api._send_texts = webapp_api._send_texts, fake
+        try:
+            for body in ({"buyer_id": 7001, "tell_buyer": True}, {"buyer_id": 7001}, {"tell_buyer": True}, {"buyer_id": "x", "tell_buyer": True}):
+                await webapp_api._tell_buyer(body, "ready")
+            await asyncio.sleep(0.05)
+        finally:
+            webapp_api._send_texts = real
+    asyncio.run(run())
+    assert told == [(7001, ["ready"])], told
+
+
+def _sizes():
+    assert webapp_api._LARGER_BODY_PATHS["/api/checkout/receipt"] == checkout.RECEIPT_MAX_BODY   # only receipts may be large
+    assert not any(p.startswith("/api/checkout/") and p != "/api/checkout/receipt" for p in webapp_api._LARGER_BODY_PATHS)
+
+
+def test_checkout():
+    _sizes()
+    server, url = tws._serve()
+    base = url[: -len("/webapp/")]
+    try:
+        _api(base)
+        _browser(base)
+        _bot()
+    finally:
+        server.should_exit = True
+        shop.shutdown()
+
+
+if __name__ == "__main__":
+    test_checkout()
+    print("CHECKOUT OK")
