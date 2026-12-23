@@ -138,7 +138,12 @@ def _api(base):
     assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
     assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
     d = call(base, "options", None, auth)[1]
-    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": ""}, d
+    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": "", "plan": False}, d
+    # extra credits only for an account with a running plan
+    pack = {**order, "item": "mtk_credits_100"}
+    assert "running plan" in call(base, "order", pack, auth)[1]["detail"] and len(got) == n
+    accounts.shop_create("has.plan", "Passw0rd!x", None, "pro", 30, "order #0")
+    assert call(base, "order", {**pack, "account": {"account_type": "renew", "username": "Has.Plan"}}, auth)[0] == 200
     st, d = call(base, "order", order, auth)
     path, h, body = got[-1]
     assert st == 200 and d["token"] == TOKEN and h["X-Shop-Key"] == "tkkey" and path == "/api/toolkit_site/order"
@@ -240,9 +245,7 @@ def _browser(base):
             assert links[0] == ["https://t.me/uptodate_admin", "Telegram@uptodate_admin"], links
             assert links[1][0].startswith("https://wa.me/447400000000") and "+44 7400 000000" in links[1][1], links
             assert page.evaluate("document.documentElement.scrollWidth") <= 390
-            # a credit pack is only for an account that exists
-            page.click("#co-packs-box summary")
-            page.click('[data-item="mtk_credits_100"]')
+            assert not tws._visible(page, "#co-packs-box")                 # no plan yet: no extra credits
             page.click('[data-item="mtk_basic_30"]')
             page.click('#co-who input[value="renew"]')
             for sel, value, want in (("#co-for", "", "username"), ("#co-for", "buyer1", "email")):
@@ -345,7 +348,22 @@ def _browser(base):
             assert page4.is_checked('#co-who input[value="me"]') and page4.input_value("#co-email") == "doc@b.co"
             assert not tws._visible(page4, "#f-user")
             page4.click("#co-switch")                                      # another login, or back
+            assert not tws._visible(page4, "#co-other-ways")
             page4.click("#co-login-cancel button")
+            assert tws._visible(page4, "#co-packs-box")                    # it has a plan
+            # the login ends while ordering for another account: after logging in again the order is as it was
+            page4.click('#co-who input[value="renew"]')
+            page4.fill("#co-for", "buyer1")
+            page4.click('[data-method="Ria"]')
+            page4.evaluate("localStorage.setItem('mtk_web_token', 'ended')")
+            page4.click("#co-submit")
+            page4.wait_for_selector("#co-login:not([hidden])")
+            assert "Log in" in page4.inner_text("#co-login-error") and page4.input_value("#co-user") == "doc.lee"
+            page4.fill("#co-pass", "Passw0rd!x")
+            page4.click("#co-login-go")
+            page4.wait_for_selector("#co-form:not([hidden])")
+            assert page4.is_checked('#co-who input[value="renew"]') and page4.input_value("#co-for") == "buyer1"
+            tok = page4.evaluate("localStorage.getItem('mtk_web_token')")
             assert tws._visible(page4, "#co-form") and not tws._visible(page4, "#co-login")
             # back from signing in with Google or an emailed code; no other address is followed
             for at, want in (("/checkout?plan=max", "/checkout?plan=max"), ("https://evil.example/", "/webapp/")):
@@ -383,6 +401,9 @@ def _bot():
             webapp_api._send_texts = real
     asyncio.run(run())
     assert told == [(7001, ["ready"])], told
+    assert "tap Log in" in webapp_api._login_hint({"buyer_id": 7001}, "has.plan")
+    accounts.login(7001, "has.plan", "Passw0rd!x")
+    assert webapp_api._login_hint({"buyer_id": 7001}, "has.plan") == ""
 
 
 def _sizes():

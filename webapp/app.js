@@ -7453,9 +7453,14 @@ function signedIn(data) {
   setWebGuest(false);  // the server moved the guest visit's work into the account and dropped its cookie
   setWebLoginWanted(false);
   setWebToken(data.token);
+  window.location.replace(afterLogin() || "/webapp/");
+}
+
+// Where the checkout page wants the person back after signing in here, once; "" when it didn't send them.
+function afterLogin() {
   let next = "";   // set by the checkout page when it sent the person here to sign in
   try { next = sessionStorage.getItem("mtk_after_login") || ""; sessionStorage.removeItem("mtk_after_login"); } catch (_) { /* storage blocked */ }
-  window.location.replace(/^\/checkout(\?plan=[a-z]+)?$/.test(next) ? next : "/webapp/");
+  return /^\/checkout(\?plan=[a-z]+)?$/.test(next) ? next : "";
 }
 
 const signinPost = (path, body) => api(path, {
@@ -7525,7 +7530,9 @@ async function doWebLogin(user, pass) {
   });
   setWebGuest(false);  // the server dropped the guest cookie: the account replaces the guest visit
   setWebToken(data.token);
-  window.location.reload();  // start the app signed in
+  const next = afterLogin();
+  if (next) window.location.replace(next);
+  else window.location.reload();  // start the app signed in
 }
 
 async function doLogin() {

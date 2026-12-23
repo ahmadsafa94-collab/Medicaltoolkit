@@ -4551,11 +4551,30 @@ async def checkout_options(request: Request):
         # only an account a plan can be bought for (a full or free one with an end date: accounts.shop_renew)
         if not a or a.get("disabled") or (a.get("access") or "full") not in ("full", "free") or a.get("expires_at") is None:
             return None
-        return {"username": name, "email": a.get("email") or ""}
+        return {"username": name, "email": a.get("email") or "", "plan": _plan_runs(name)}
 
     data["me"] = await asyncio.to_thread(mine)
     data["signed_in"] = user["account"]      # also an account without an end date: it can only buy for another one
     return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+def _plan_runs(name: str) -> bool:
+    """Does this account have a running plan of its own (not only the free trial), so that extra credits count?"""
+    uid = accounts.account_data_id(name)
+    return bool(uid) and subscriptions._plan(uid)[1] == ("account", name)
+
+
+async def _credits_need_a_plan(order: dict) -> None:
+    """Extra credits only count while a plan runs: not sold to a free account or one whose plan ended."""
+    try:
+        items = (await checkout.options()).get("items") or []
+    except checkout.CheckoutError as e:
+        raise ApiError(status_code=e.status, detail=e.message)
+    if not any(i.get("id") == order.get("item") and i.get("kind") == "credits" for i in items):
+        return
+    name = str(order["account"]["username"] or "").strip().lower()
+    if accounts.account(name) and not await asyncio.to_thread(_plan_runs, name):
+        raise ApiError(status_code=400, detail="Extra credits need a running plan on that account. Choose a plan first.")
 
 
 async def checkout_action(request: Request):
@@ -4576,6 +4595,7 @@ async def checkout_action(request: Request):
         if given.get("account_type") != "renew":
             raise ApiError(status_code=400, detail="This page is out of date. Please reload it.")
         body["account"] = {"account_type": "renew", "username": given.get("username")}
+        await _credits_need_a_plan(body)
     try:
         if name == "receipt":     # up to 29 MB: its place is taken before the body is read
             with checkout.receipt_slot(ip):
@@ -4792,6 +4812,15 @@ async def _tell_buyer(body: dict, text: str) -> None:
         pass
 
 
+def _login_hint(body: dict, name: str) -> str:
+    """For a buyer whose Telegram isn't logged in to the account they bought for."""
+    try:
+        here = accounts.username_for(int(body["buyer_id"])) == name
+    except (KeyError, TypeError, ValueError):
+        here = False
+    return "" if here else f" To use it here: open the app, tap Log in and use the username {name} and its password."
+
+
 def _shop_bought(body: dict, email=None) -> None:
     """🎁 After a plan was applied: the buyer's Telegram id (buyer_id, when the shop sends it) reached "bought" and their
     trial ends; an iMD bonus waiting for this email goes on the new account. Never fails the purchase."""
@@ -4840,7 +4869,8 @@ async def shop_account_renew(request: Request):
     result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), tier,
                                      body.get("days"), _text(body, "note", 200))
     await asyncio.to_thread(_shop_bought, body)
-    await _tell_buyer(body, f"✅ Your plan is active on the account {accounts.clean_username(body.get('username'))}.")
+    name = accounts.clean_username(body.get("username"))
+    await _tell_buyer(body, f"✅ Your plan is active on the account {name}." + _login_hint(body, name))
     return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
 
 
@@ -4875,7 +4905,7 @@ async def shop_account_credits(request: Request):
     name, changed = await asyncio.to_thread(_account_call, run)
     status = await asyncio.to_thread(subscriptions.account_credit_status, name)
     if changed:
-        await _tell_buyer(body, f"✅ {credits:g} extra credits were added to the account {name}.")
+        await _tell_buyer(body, f"✅ {credits:g} extra credits were added to the account {name}." + _login_hint(body, name))
     return JSONResponse({"username": name, "changed": changed, "extra": (status or {}).get("extra")})
 
 

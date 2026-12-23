@@ -8,6 +8,7 @@
   var TIERS = { basic: ["Basic", "150 AI credits a month, up to 5 books"], pro: ["Pro", "350 AI credits a month, up to 30 books, exports"],
                 max: ["Max", "700 AI credits a month, unlimited books, exports"] };
   var ORDERS_KEY = "mtk_orders", opts = null, order = null, token = "", timer = 0;
+  var run = 0, keep = "";   // run: a late answer never opens its view over a newer one; keep: whose login ended while ordering
   var pick = { days: 30, item: "", who: "me", method: "" };
   // the methods' own logos (site/img/pay); one the owner adds later gets its first letter, a country keeps its flag
   var LOGOS = { card: ["visa", "mastercard"], cryptocurrency: ["btc", "usdt"], revolut: ["revolut"], remitly: ["remitly"], paysend: ["paysend"],
@@ -87,8 +88,8 @@
     out.append(text.slice(at));
     return out;
   }
-  function contactLinks(c) {
-    var hi = "Hello, I want to buy a Medical Toolkit plan and pay with my local currency.";
+  function contactLinks(c, text) {
+    var hi = text || "Hello, I want to buy a Medical Toolkit plan and pay with my local currency.";
     var out = [ext("https://t.me/" + encodeURIComponent(c.telegram), [el("b", { text: "Telegram" }), el("span", { text: "@" + c.telegram })])];
     if (c.whatsapp) {
       var w = String(c.whatsapp), shown = "+" + (w.indexOf("44") === 0 && w.length === 12 ? "44 " + w.slice(2, 6) + " " + w.slice(6) : w);
@@ -131,9 +132,10 @@
     }
     fill($("co-plans"), plans.filter(function (i) { return i.days === pick.days; }).map(function (i) { var t = TIERS[i.tier] || [i.tier, ""]; return card(i, t[0], t[1]); }));
     fill($("co-packs"), packs.map(function (i) { return card(i, i.credits + " credits", "Added to your account"); }));
-    $("co-packs-box").hidden = !packs.length;
+    $("co-packs-box").hidden = !packs.length || noPlan();
     drawTotal();
   }
+  function noPlan() { return !!opts.me && !opts.me.plan; }   // extra credits only count while a plan runs
   function drawWho() {
     var list = [];
     $("co-name").textContent = opts.signed_in; $("co-no-end").hidden = !!opts.me;
@@ -185,7 +187,7 @@
     api("order", { item: pick.item, payment_method: pick.method, email: mail,
                    account: { account_type: "renew", username: user } })
       .then(function (d) { remember(d.order.order_id, d.token); showOrder(d.order, d.token); window.scrollTo(0, 0); })
-      .catch(function (x) { if (x.status === 401) { askLogin("old"); return error($("co-login-error"), x.message); } error(err, x.message); })
+      .catch(function (x) { if (x.status === 401) { keep = opts.signed_in; opts.signed_in = null; askLogin("old"); $("co-user").value = keep; return error($("co-login-error"), x.message); } error(err, x.message); })
       .then(function () { btn.disabled = false; drawTotal(); });
   });
 
@@ -198,19 +200,24 @@
     $("co-pass").setAttribute("autocomplete", m === "new" ? "new-password" : "current-password");
     $("co-login-go").textContent = m === "new" ? "Create my account" : "Log in";
     $("co-login-note").hidden = m !== "new";
+    var guest = false;
+    try { guest = !initData && localStorage.getItem("mtk_web_guest") === "1"; } catch (_) {}
+    $("co-guest-note").hidden = m === "new" || !guest;
     error($("co-login-error"), "");
   }
   function askLogin(m) {
     setMode(m);
     $("co-loading").hidden = true; $("co-form").hidden = true; $("co-login").hidden = false;
     $("co-login-cancel").hidden = !(opts && opts.signed_in);
-    if (!initData) fetch("/api/web/signin").then(function (r) { return r.json(); }).then(function (o) {
+    if (opts) fill($("co-login-contact"), contactLinks(opts.contact, "Hello, I need help with my Medical Toolkit account."));
+    $("co-other-ways").hidden = true;     // the app shows its login screen only to someone who isn't logged in
+    if (!initData && !(opts && opts.signed_in)) fetch("/api/web/signin").then(function (r) { return r.json(); }).then(function (o) {
       $("co-other-ways").hidden = !(o.google || o.email);
       $("co-other-link").textContent = o.google && o.email ? "Use Google or an email code instead" : o.google ? "Use Google instead" : "Use an email code instead";
     }).catch(function () {});
   }
   document.querySelectorAll("#co-login [data-mode]").forEach(function (b) { b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); }); });
-  $("co-other-link").addEventListener("click", function () { try { sessionStorage.setItem("mtk_after_login", "/checkout" + location.search); } catch (_) {} });
+  $("co-other-link").addEventListener("click", function () { var plan = new URLSearchParams(location.search).get("plan"); try { sessionStorage.setItem("mtk_after_login", "/checkout" + (/^(basic|pro|max)$/.test(plan || "") ? "?plan=" + plan : "")); } catch (_) {} });
   $("co-switch").addEventListener("click", function () { askLogin("old"); window.scrollTo(0, 0); });
   $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
   $("co-login").addEventListener("submit", function (e) {
@@ -221,7 +228,13 @@
     if (bad || btn.disabled) return;
     btn.disabled = true; btn.textContent = "One moment…";
     call(mode === "new" ? "/api/web/signup" : "/api/web/login", { username: user, password: pass })
-      .then(function (d) { setLogin(d.token); $("co-pass").value = ""; $("co-email").value = ""; pick.who = "me"; window.scrollTo(0, 0); return start(); })
+      .then(function (d) { 
+        setLogin(d.token); $("co-pass").value = "";
+        if (!keep || keep !== d.username) { $("co-email").value = ""; $("co-for").value = ""; pick.who = "me"; }   // the same person: the order as it was
+        keep = "";
+        if ($("co-login").hidden) return;      // an order was opened meanwhile
+        window.scrollTo(0, 0); return start();
+      })
       .catch(function (x) { error(err, x.message); })
       .then(function () { btn.disabled = false; if (btn.textContent === "One moment…") btn.textContent = was; });
   });
@@ -240,7 +253,7 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden) watch(); });
 
   function showOrder(o, t) {
-    order = o; token = t;
+    order = o; token = t; run++;
     $("co-form").hidden = true; $("co-login").hidden = true; $("co-loading").hidden = true; $("co-failed").hidden = true;
     var box = $("co-order"), kids = [], bad = o.status === "rejected" || o.status === "cancelled";
     var name = (o.items || []).map(function (i) { return i.name || i.label || i; }).filter(function (x) { return typeof x === "string"; }).join(", ");
@@ -252,6 +265,7 @@
     kids.push(el("section", { class: "co-card" }, [
       el("div", { class: "co-status" + (o.delivered ? " ok" : bad ? " bad" : ""), role: "status", text: (o.delivered ? "✅ " : "") + o.status_text })].concat(
       (o.messages || []).map(function (m) { return el("div", { class: "co-msg", text: m }); }), [dl],
+      o.delivered && !o.login && o.username ? [el("p", { style: "margin:12px 0 0", text: "If the app asks you to log in, use the username " + o.username + " and its password." })] : [],
       o.login ? [el("h3", { text: "Your login" }), el("div", { class: "co-msg co-login", text: o.login })] : [],
       o.delivered ? [el("p", { style: "margin:16px 0 0" }, [el("a", { class: "btn btn-main btn-lg", style: "width:100%", href: tgHash ? "/webapp/#" + tgHash : getLogin() ? "/webapp/" : "/webapp/?login=1", text: "Open Medical Toolkit" })])] : [])));
     if (o.need_details) kids.push(detailsCard(o));
@@ -349,26 +363,29 @@
   // ---- start
   function withOptions() { return opts ? Promise.resolve(opts) : api("options").then(function (d) { opts = d; return d; }); }
   function start() {
+    var mine = ++run;
     clearTimeout(timer); order = null; opts = null;
     $("co-order").hidden = true; $("co-failed").hidden = true; $("co-form").hidden = true; $("co-login").hidden = true; $("co-loading").hidden = false;
     showSaved();
     return withOptions().then(function () {
+      if (mine !== run) return;
       if (!opts.items.length) throw new Error("There is nothing on sale right now. Please try again later.");
       var q = new URLSearchParams(location.search), want = q.get("plan");
-      if (!item(pick.item)) {
+      if (!item(pick.item) || (item(pick.item).kind === "credits" && noPlan())) {
         var first = opts.items.filter(function (i) { return i.kind === "plan" && i.tier === (TIERS[want] ? want : "pro"); })[0] || opts.items[0];
         pick.item = first.id; if (first.days) pick.days = first.days;
       }
       if (!opts.signed_in) return askLogin(getLogin() ? "old" : "new");     // had a login that ended: log in again
-      if (opts.me) { pick.who = "me"; if (!$("co-email").value) $("co-email").value = opts.me.email; }
+      if (opts.me && !$("co-email").value) $("co-email").value = opts.me.email;
       drawPlans(); drawWho(); drawMethods();
       document.querySelectorAll("[data-contact]").forEach(function (b) { fill(b, contactLinks(opts.contact)); });
       $("co-loading").hidden = true; $("co-form").hidden = false;
-    }).catch(failed);
+    }).catch(function (x) { if (mine === run) failed(x); });
   }
-  function failed(x) { $("co-loading").hidden = true; $("co-failed-text").textContent = x.message; $("co-failed").hidden = false; }
+  function failed(x) { $("co-loading").hidden = true; $("co-login").hidden = true; $("co-form").hidden = true; $("co-order").hidden = true; $("co-failed-text").textContent = x.message; $("co-failed").hidden = false; }
   function boot() {
-    $("co-failed").hidden = true; $("co-loading").hidden = false;
+    run++;
+    $("co-login").hidden = true; $("co-form").hidden = true; $("co-order").hidden = true; $("co-failed").hidden = true; $("co-loading").hidden = false;
     var m = /(?:^|&)order=(\d+)\.([A-Za-z0-9_-]{43})/.exec(location.hash.replace(/^#/, ""));
     if (m) { remember(+m[1], m[2]); history.replaceState(null, "", location.pathname); }
     var last = m ? { id: +m[1], token: m[2] } : saved()[0];   // the link's own order, also where nothing can be saved

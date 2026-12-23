@@ -80,7 +80,8 @@ async def _call(name: str, body: dict | None = None, timeout: float = 25) -> dic
         return data
     error = data.get("error") if isinstance(data, dict) else None
     if r.status_code in (400, 404, 409, 413, 429) and isinstance(error, str) and error:
-        raise CheckoutError(r.status_code, error[:400])
+        # the shop's own form has a New Account choice; this page has none
+        raise CheckoutError(r.status_code, error.replace("Check it, or choose New Account.", "Please check it.")[:400])
     if r.status_code == 404:     # the sale is off in the shop
         raise CheckoutError(404, "Buying here isn't available right now.")
     logger.warning("checkout: %s answered %s", name, r.status_code)
