@@ -263,6 +263,8 @@ def check_changes():
     _change("mia3", "password", password="New-67890", tg=777321)
     assert accounts.username_for(777321) == "mia3" and accounts.web_session(here) is None
     accounts.device_limit = limit
+    accounts.shop_create("mia", "Old-12345", "mia@example.com", "max", 30, note)            # the order sent again: their own password stays
+    assert accounts.password_matches("mia3", "New-67890")
     # no address yet: only one can be added, with the password
     accounts.create_account("bare", "Old-12345")
     for what in ("username", "password"):

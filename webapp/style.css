@@ -1669,6 +1669,7 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 #support-ways a { background: var(--button); border-color: var(--button); color: var(--button-text); }
 #support-ways a small { color: inherit; opacity: 0.9; }
 [data-accpane] .link-btn { align-self: flex-start; }
+#me-rows .access-row span { min-width: 66px; }
 #me-rows .access-row .link-btn { align-self: center; padding: 7px 12px; }
 .me-change p { margin: 0; }
 .me-change [hidden] { display: none; }

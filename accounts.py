@@ -493,6 +493,7 @@ def reset_own_password(username, email, password) -> None:
         if now_email != email:
             raise AccountError("The email address of this account has changed. Please start again.")
         reset_password(name, check_new_password(password))
+        _update(name, lambda a: a.update(own_password=True))      # the order sent again doesn't bring the old one back (shop_create)
         if (_load().get(name) or {}).get("telegram_id"):
             unlink(name)             # Telegram is a device too: whoever used the old password there is out as well
 
@@ -748,7 +749,7 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
             acct = _load().get(name)
             if acct is None:
                 raise AccountError("That account was deleted.")
-            if not _check_account(str(password or ""), acct):
+            if not acct.get("own_password") and not _check_account(str(password or ""), acct):
                 reset_password(name, str(password or ""))
             return {"username": name, "tier": clean_tier(acct.get("tier")), "expires_at": acct.get("expires_at"),
                     "again": True}
@@ -778,8 +779,8 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
     if d is None:
         raise AccountError("Choose a number of days.")
     note = str(note or "")[:200]
-    name = current_name(clean_username(username))
     with _lock:
+        name = current_name(clean_username(username))
         a = _load().get(name) or {}
         if _shop_note_state(note, name) or (note and note in (a.get("shop_orders") or [])):
             _set_shop_note(note, name, "done")
@@ -821,8 +822,8 @@ def shop_credits_claim(username, note: str) -> bool:
     """Before a credit pack is added: claims the order for this account. False: it was added before (or is being
     added now). Raises for an unknown or disabled account, or an order applied to another account."""
     note = str(note or "")[:200]
-    name = current_name(clean_username(username))
     with _lock:
+        name = current_name(clean_username(username))
         a = _load().get(name)
         if a is None:
             raise AccountError("There is no Medical Toolkit account with that username.")
@@ -1025,6 +1026,7 @@ def change_password(username, password, keep_token: str | None = None, keep_tele
 
         def apply(a):
             a["password"] = _hash(password)
+            a["own_password"] = True
             if a.get("telegram_id") and int(a["telegram_id"]) != int(keep_telegram or 0):
                 a["telegram_id"] = None
         _update(name, apply)
@@ -1059,10 +1061,12 @@ def delete_account(username) -> None:
     name = clean_username(username)
     with _lock:
         data = _load()
-        if data.pop(name, None) is None:
+        gone = data.pop(name, None)
+        if gone is None:
             raise AccountError("No such account.")
         _save(data)
-    end_web_sessions(name)
+    for n in (name, *(gone.get("old_names") or [])):
+        end_web_sessions(n)
     try:
         os.remove(os.path.join(_LOG_DIR, f"{name}.jsonl"))
     except OSError:

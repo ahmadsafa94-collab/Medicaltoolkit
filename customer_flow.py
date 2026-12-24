@@ -156,6 +156,7 @@ async def data_offer_answer(callback: CallbackQuery):
     import data_migration
     _, choice, username = (callback.data.split(":", 2) + ["", ""])[:3]
     tg = callback.from_user.id
+    username = accounts.current_name(username)
     acct = accounts.linked_account(tg)
     if not acct or acct["username"] != username:
         await callback.answer("You're no longer logged in to that account.", show_alert=True)

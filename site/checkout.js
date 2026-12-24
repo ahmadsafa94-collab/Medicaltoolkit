@@ -447,7 +447,7 @@
       drawPlans(); drawWho(); drawMethods();
       document.querySelectorAll("[data-contact]").forEach(function (b) { fill(b, contactLinks(opts.contact)); });
       $("co-loading").hidden = true; $("co-form").hidden = false;
-      if (want === "credits" && !$("co-packs-box").hidden) $("co-packs-box").scrollIntoView();
+      if (want === "credits" && !$("co-packs-box").hidden) { $("co-packs-box").open = true; $("co-packs-box").scrollIntoView(); }
     }).catch(function (x) { if (mine === run) failed(x); });
   }
   function failed(x) { $("co-loading").hidden = true; $("co-login").hidden = true; $("co-form").hidden = true; $("co-order").hidden = true; $("co-failed-text").textContent = x.message; $("co-failed").hidden = false; }

@@ -360,7 +360,7 @@ def adopt(telegram_id: int, username: str, carry_spend: bool = False, consented:
             return None             # the person chose to keep them apart
         moves.get("declined", {}).pop(str(tg), None)
         mark = moves["moved"].get(str(tg))
-        if mark and (mark.get("done") or mark.get("username") != username):
+        if mark and (mark.get("done") or accounts.current_name(mark.get("username")) != accounts.current_name(username)):
             return None
         if not mark:
             # Recorded BEFORE anything moves: an interrupted move is finished
@@ -421,8 +421,8 @@ def run_startup() -> dict:
         accounts.linked_account(0)   # gives every account its data id
         data = accounts._load()
         pending = [n for n, a in data.items() if not a.get("data_merged")]
-        unfinished = [(int(tg), m["username"]) for tg, m in _load_moves()["moved"].items()
-                      if not m.get("done") and m.get("username") in data]
+        unfinished = [(int(tg), accounts.current_name(m["username"])) for tg, m in _load_moves()["moved"].items()
+                      if not m.get("done") and accounts.current_name(m.get("username")) in data]
         if not pending and not unfinished:
             return report
         _safety_backup()
@@ -518,7 +518,7 @@ def offer_for(telegram_id: int, username: str) -> dict | None:
 
 def accept_offer(telegram_id: int, username: str) -> dict | None:
     """The person pressed "bring them in": only while this Telegram account is still logged in to that account."""
-    acct = accounts.linked_account(int(telegram_id))
+    acct, username = accounts.linked_account(int(telegram_id)), accounts.current_name(username)
     if not acct or acct["username"] != username:
         return None
     return adopt(int(telegram_id), username, carry_spend=False, consented=True)
