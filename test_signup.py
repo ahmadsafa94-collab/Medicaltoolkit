@@ -151,6 +151,7 @@ def check_forgot():
     for who in ("nobody", "nobody@example.com", "", None, "no.mail", "off.one", "off@example.com", "chief", "chief@example.com", ["lost.one"]):
         _refused(signup.reset_start, who, "3.3.3.1")
     assert len(SENT) == n
+    accounts.login(777123, "lost.one", "Old-12345")
     old = accounts.web_login("lost.one", "Old-12345", "3.3.3.9")[0]
     for _ in range(12):
         _refused(accounts.web_login, "lost.one", "wrong", f"3.3.4.{_}")
@@ -162,7 +163,7 @@ def check_forgot():
     _fails(signup.email_check, out["ticket"], code, text="expired")                # a reset code signs nobody in
     assert signup.reset_finish(out["ticket"], code, "New-12345") == {"username": "lost.one"}
     _fails(signup.reset_finish, out["ticket"], code, "New-99999", text="expired")  # once
-    assert accounts.web_session(old) is None                                       # signed out everywhere
+    assert accounts.web_session(old) is None and accounts.linked_account(777123) is None       # signed out everywhere, Telegram too
     _refused(accounts.web_login, "lost.one", "Old-12345", "3.3.3.8")
     assert accounts.web_login("lost.one", "New-12345", "3.3.3.7")[1] == "lost.one"
     t = signup.email_start("lost@example.com", "3.3.3.1")
@@ -171,6 +172,26 @@ def check_forgot():
     accounts.set_email("lost.one", "moved@example.com")
     _refused(signup.reset_finish, out["ticket"], _code(), "New-99999")             # the address is no longer its own
     assert accounts.web_login("lost.one", "New-12345", "3.3.3.7")
+    _reset()
+
+
+def check_forgot_unlocks(base):
+    """Locked out by wrong tries, then a reset through the page's address: the new password works at once."""
+    import httpx
+    accounts.create_account("locked", "Old-12345", "", "locked@example.com")
+    post = lambda path, **body: httpx.post(base + path, json=body, headers={"X-Real-IP": "3.9.9.9"}, timeout=20, trust_env=False)
+    for _ in range(12):
+        r = post("/api/web/login", username="locked", password="wrong")
+    assert "Too many wrong attempts" in r.text
+    accounts._fails_tg[555].extend([time.time()] * 9)
+    d = post("/api/web/forgot", who="locked").json()
+    assert set(d) == {"ticket", "email"}
+    assert "Too many wrong attempts" in post("/api/web/login", username="locked", password="Old-12345").text
+    assert post("/api/web/forgot", ticket=d["ticket"], code=_code(), password="New-12345").json() == {"username": "locked"}
+    assert post("/api/web/login", username="locked", password="New-12345").json()["token"]
+    assert accounts._fails_tg[555]                                                  # nobody else's
+    accounts.forget_wrong_tries("locked", "3.9.9.9", 555)
+    assert accounts.login(555, "locked", "New-12345") == "locked"
     _reset()
 
 
@@ -482,6 +503,7 @@ def main():
         check_codes()
         check_choosing()
         check_forgot()
+        check_forgot_unlocks(url.replace("/webapp/", ""))
         check_guest_moves_in()
         check_existing()
         check_buying()

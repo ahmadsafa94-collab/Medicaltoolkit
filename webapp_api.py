@@ -4460,7 +4460,15 @@ async def password_forgot(request: Request):
     body = await _json_body(request)
     try:
         if body.get("ticket"):
-            return JSONResponse(await asyncio.to_thread(signup.reset_finish, body["ticket"], body.get("code"), body.get("password")))
+            out = await asyncio.to_thread(signup.reset_finish, body["ticket"], body.get("code"), body.get("password"))
+            tg_id = None
+            try:
+                if request.headers.get("x-telegram-init-data"):
+                    tg_id = int(validate_init_data(request.headers["x-telegram-init-data"])["id"])
+            except AuthError:
+                pass
+            accounts.forget_wrong_tries(out["username"], _client_ip(request), tg_id)
+            return JSONResponse(out)
         return JSONResponse(await asyncio.to_thread(signup.reset_start, body.get("who"), _client_ip(request)))
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)

@@ -480,7 +480,15 @@ def reset_own_password(username, email, password) -> None:
         if now_email != email:
             raise AccountError("The email address of this account has changed. Please start again.")
         reset_password(name, check_new_password(password))
-    _fails_user.pop(name, None)      # the wrong tries that led here don't lock them out
+        if (_load().get(name) or {}).get("telegram_id"):
+            unlink(name)             # Telegram is a device too: whoever used the old password there is out as well
+
+
+def forget_wrong_tries(username, client: str, telegram_id: int | None = None) -> None:
+    """After a reset: the wrong tries that led to it don't lock the person out. A login that works clears the same."""
+    _fails_user.pop(username, None)
+    _fails_client.pop(client, None)
+    _fails_tg.pop(telegram_id, None)
 
 
 def create_free_login(username, password, email, proven: str = "") -> str:
