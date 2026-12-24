@@ -703,6 +703,25 @@
         <input id="login-pass" class="drug-input" type="password" autocomplete="current-password" placeholder="Password" />
         <p id="login-error" class="error-text" hidden></p>
         <button id="login-go" class="btn ask-send-btn"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> Log in</button>
+        <button id="login-forgot" class="link-btn forgot-link" type="button">Forgot your password?</button>
+        <!-- A new password by an emailed code (owner, 24 Dec 2026) -->
+        <div id="forgot-box" class="signin-free" hidden>
+          <div id="forgot-ask">
+            <p><strong>Forgot your password?</strong><br><span class="muted">Enter your username or email. We send a code to the email address of your account, and you choose a new password.</span></p>
+            <input id="forgot-who" class="drug-input" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="200" placeholder="Username or email" aria-label="Username or email" />
+            <button id="forgot-send" class="btn ask-send-btn">Email me a code</button>
+          </div>
+          <div id="forgot-set" hidden>
+            <p><strong>Choose a new password</strong><br><span id="forgot-sent" class="muted" role="status"></span></p>
+            <input id="forgot-code" class="drug-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6-digit code" aria-label="6-digit code" />
+            <input id="forgot-pass" class="drug-input" type="password" autocomplete="new-password" maxlength="128" placeholder="New password (8 characters or more)" aria-label="New password, 8 characters or more" />
+            <button id="forgot-show" class="link-btn" type="button" aria-pressed="false">Show password</button>
+            <button id="forgot-save" class="btn ask-send-btn">Save and log in</button>
+            <button id="forgot-again" class="link-btn" type="button">Get a new code</button>
+          </div>
+          <p id="forgot-error" class="error-text" role="alert" hidden></p>
+          <button id="forgot-back" class="link-btn" type="button">Back to log in</button>
+        </div>
         <!-- The website's login screen (owner, 21 Dec 2026): the checkout page (23 Dec 2026) -->
         <a id="login-buy" class="btn secondary login-buy" href="/checkout" hidden>🛒 Buy a subscription</a>
         <div class="buy-account">

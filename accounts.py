@@ -443,11 +443,44 @@ def check_free_login(username, password, email) -> tuple[str, str]:
     name = clean_username(username)
     if is_admin_account(name) or name in _load():
         raise AccountError("That username already exists.")
-    if len(str(password or "")) < 8:
-        raise AccountError("Choose a password of 8 characters or more.")
-    if len(str(password)) > 128:
-        raise AccountError("That password is too long.")
+    check_new_password(password)
     return name, email
+
+
+def check_new_password(password) -> str:
+    """A password someone chooses for themselves; else AccountError."""
+    if not isinstance(password, str) or len(password) < 8:
+        raise AccountError("Choose a password of 8 characters or more.")
+    if len(password) > 128:
+        raise AccountError("That password is too long.")
+    return password
+
+
+def account_for_reset(who) -> tuple[str, str]:
+    """(username, email) of the account a password reset by email is asked for, by username or email; else AccountError.
+    The email is the one on the account, also when it was only typed in the shop: that is where a bought login went."""
+    who = str(who or "").strip()
+    if not who:
+        raise AccountError("Enter your username or email address.")
+    name = username_by_email(who) if "@" in who else who.lower()
+    acct = _load().get(name) if name else None
+    if not acct:
+        raise AccountError("No account has that username or email. Check the spelling, or contact us.")
+    if acct.get("disabled"):
+        raise AccountError("This account is disabled. Contact the admin.")
+    if is_admin_account(name) or not acct.get("email"):
+        raise AccountError("This account has no email address we can send a code to. Contact us and we'll help you.")
+    return name, acct["email"]
+
+
+def reset_own_password(username, email, password) -> None:
+    """The code sent to `email` was entered: a new password for the account that asked, if the address is still its own."""
+    with _lock:
+        name, now_email = account_for_reset(username)
+        if now_email != email:
+            raise AccountError("The email address of this account has changed. Please start again.")
+        reset_password(name, check_new_password(password))
+    _fails_user.pop(name, None)      # the wrong tries that led here don't lock them out
 
 
 def create_free_login(username, password, email, proven: str = "") -> str:

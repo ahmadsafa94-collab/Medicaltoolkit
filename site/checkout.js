@@ -199,11 +199,43 @@
     $("co-login-title").textContent = t ? "Confirm your email" : "First, your account";
     $("co-login-intro").hidden = !!t; $("co-code").value = "";
     $("co-login-go").textContent = t ? "Confirm and continue" : mode === "new" ? "Create my account" : "Log in";
-    $("co-login-note").hidden = !!t || mode !== "new";
+    $("co-login-note").hidden = !!t || mode !== "new"; $("co-forgot-link").hidden = mode === "new";
     if (t) { $("co-code-sent").textContent = "We sent a 6-digit code to " + mail + ". It works for 10 minutes. If it isn't there, look in the spam folder."; $("co-code").focus(); }
   }
+  // forgot password: "" off, "ask" for the username or email, "set" with the code and a new password
+  var lost = "", lostTicket = "";
+  function forgot(step) {
+    lost = step; if (step !== "set") lostTicket = "";
+    $("co-login").classList.toggle("is-forgot", !!step); $("co-forgot").hidden = !step;
+    $("co-forgot-ask").hidden = step === "set"; $("co-forgot-set").hidden = $("co-forgot-again").hidden = step !== "set";
+    $("co-forgot-go").textContent = step === "set" ? "Save and log in" : "Email me a code";
+    $("co-forgot-code").value = $("co-forgot-pass").value = ""; error($("co-forgot-error"), "");
+    if (step) $("co-login-title").textContent = "Choose a new password";
+    if (step) $(step === "set" ? "co-forgot-code" : "co-forgot-who").focus();
+  }
+  function forgotSubmit() {
+    var err = $("co-forgot-error"), btn = $("co-forgot-go"), setting = lost === "set", code = $("co-forgot-code").value.replace(/\s/g, ""), pass = $("co-forgot-pass").value;
+    if (btn.disabled) return;
+    var bad = !setting ? ($("co-forgot-who").value.trim() ? "" : "Enter your username or email address.") : !/^\d{6}$/.test(code) ? "Enter the 6-digit code from the email." :
+      pass.length < 8 ? "Choose a password of 8 characters or more." : "";
+    error(err, bad);
+    if (bad) return;
+    btn.disabled = true;
+    call("/api/web/forgot", setting ? { ticket: lostTicket, code: code, password: pass } : { who: $("co-forgot-who").value.trim() })
+      .then(function (d) {
+        if (!lost) return;      // went back meanwhile
+        if (!setting) {
+          forgot("set"); lostTicket = d.ticket;
+          $("co-forgot-sent").textContent = "We sent a code to " + d.email + ". It works for 10 minutes. If it isn't there, look in the spam folder.";
+          return;
+        }
+        setMode("old"); $("co-user").value = d.username; $("co-pass").value = pass; $("co-login-go").click();      // logs in with the new one
+      })
+      .catch(function (x) { error(err, x.message); })
+      .then(function () { btn.disabled = false; });
+  }
   function setMode(m) {
-    mode = m; codeStep("");
+    mode = m; codeStep(""); forgot("");
     document.querySelectorAll("#co-login [data-mode]").forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-mode") === m)); });
     $("co-pass-label").textContent = m === "new" ? "Password (8 characters or more)" : "Password";
     $("co-pass").setAttribute("autocomplete", m === "new" ? "new-password" : "current-password");
@@ -228,6 +260,9 @@
   $("co-other-link").addEventListener("click", function () { var plan = new URLSearchParams(location.search).get("plan"); try { sessionStorage.setItem("mtk_after_login", "/checkout" + (/^(basic|pro|max)$/.test(plan || "") ? "?plan=" + plan : "")); } catch (_) {} });
   $("co-switch").addEventListener("click", function () { askLogin("old"); window.scrollTo(0, 0); });
   $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
+  $("co-forgot-open").addEventListener("click", function () { $("co-forgot-who").value = $("co-user").value.trim(); forgot("ask"); });
+  $("co-forgot-again").addEventListener("click", function () { forgot("ask"); });
+  $("co-forgot-back").addEventListener("click", function () { setMode("old"); });
   $("co-code-back").addEventListener("click", function () { codeStep(""); error($("co-login-error"), ""); });
   function loggedIn(d) {
     setLogin(d.token); $("co-pass").value = ""; sent = null;
@@ -246,6 +281,7 @@
   });
   $("co-login").addEventListener("submit", function (e) {
     e.preventDefault();
+    if (lost) return forgotSubmit();
     var err = $("co-login-error"), user = $("co-user").value.trim(), pass = $("co-pass").value, mail = $("co-mail").value.trim(), btn = $("co-login-go"), was = btn.textContent;
     var bad = !user ? "Enter a username." : !pass ? "Enter a password." : mode === "new" && pass.length < 8 ? "Choose a password of 8 characters or more." :
       mode === "new" && !/^\S+@\S+\.\S+$/.test(mail) ? "Enter your email address." : ticket && !/\d{6}/.test($("co-code").value.replace(/\s/g, "")) ? "Enter the 6-digit code from the email." : "";

@@ -123,11 +123,16 @@ def _hash(ticket: str, code: str) -> str:
     return hashlib.sha256(f"{ticket}:{code}".encode()).hexdigest()
 
 
-def _send_code(email: str, code: str) -> None:
-    text = (f"Your Medical Toolkit code is {code}\n\nIt works for 10 minutes. Enter it on medicaltoolkit.app to continue.\n\n"
-            "If you didn't ask for it, you can ignore this email: nobody can get in without the code.")
+def _send_code(email: str, code: str, reset: str = "") -> None:
+    """reset: the username whose password is being changed."""
+    if reset:
+        text = (f"Your Medical Toolkit code is {code}\n\nEnter it to choose a new password. It works for 10 minutes.\n\n"
+                f"Your username: {reset}\n\nIf you didn't ask for it, you can ignore this email: your password stays as it is.")
+    else:
+        text = (f"Your Medical Toolkit code is {code}\n\nIt works for 10 minutes. Enter it on medicaltoolkit.app to continue.\n\n"
+                "If you didn't ask for it, you can ignore this email: nobody can get in without the code.")
     body = "".join(f"<p style=\"font:16px/1.5 sans-serif;color:#16283a\">{html.escape(p)}</p>" for p in text.split("\n\n")[1:])
-    payload = {"from": _env("EMAIL_FROM") or EMAIL_FROM_DEFAULT, "to": [email], "subject": f"{code} is your Medical Toolkit code",
+    payload = {"from": _env("EMAIL_FROM") or EMAIL_FROM_DEFAULT, "to": [email], "subject": f"{code} is your code for a new password" if reset else f"{code} is your Medical Toolkit code",
                "text": text, "html": f"<p style=\"font:16px/1.5 sans-serif;color:#16283a\">Your Medical Toolkit code is</p>"
                f"<p style=\"font:700 32px/1.2 sans-serif;letter-spacing:6px;color:#16283a\">{code}</p>{body}"}
     try:
@@ -141,7 +146,7 @@ def _send_code(email: str, code: str) -> None:
         raise SignupError("The email couldn't be sent. Please check the address, or try again later.")
 
 
-def email_start(raw_email, ip: str) -> str:
+def email_start(raw_email, ip: str, reset: str = "") -> str:
     """Sends a code; returns the ticket the browser sends back with it. Says the same whether or not an account exists."""
     if not options()["email"]:
         raise SignupError("Signing in by email isn't available.")
@@ -155,25 +160,50 @@ def email_start(raw_email, ip: str) -> str:
                      ("mailall", 300, 3600)]):
         raise SignupError("Too many codes were asked for. Please try again in an hour.")
     ticket, code = secrets.token_urlsafe(24), f"{secrets.randbelow(10 ** 6):06d}"
-    _send_code(email, code)
+    _send_code(email, code, *([reset] if reset else []))
     with _lock:
         _trim(_codes)
-        _codes[ticket] = {"email": email, "hash": _hash(ticket, code), "until": time.time() + CODE_SECONDS, "tries": 0}
+        _codes[ticket] = {"email": email, "hash": _hash(ticket, code), "until": time.time() + CODE_SECONDS, "tries": 0,
+                          "reset": reset}
     return ticket
 
 
 def email_check(ticket, code) -> str:
     """The email address this code proves. Raises SignupError."""
+    return _check_code(ticket, code, False)["email"]
+
+
+def reset_start(who, ip: str) -> dict:
+    """Forgot password (owner, 24 Dec 2026): a code to the email address on the account, found by username or email.
+    {ticket, email}, the address with most of it hidden. It says when there is no such account, as signing up does too."""
+    if not options()["email"]:
+        raise SignupError("A new password by email isn't available right now. Contact us and we'll help you.")
+    if not _allowed([(f"newtry:{promos._net_key(ip)}", PASSWORD_TRIES_PER_NETWORK, 3600)]):
+        raise SignupError("Too many tries. Please wait a while and try again.")
+    name, email = accounts.account_for_reset(who)
+    return {"ticket": email_start(email, ip, name), "email": promos._mask(email)}
+
+
+def reset_finish(ticket, code, password) -> dict:
+    """The code and a new password: {username}. Every device is signed out; the page then logs in with them."""
+    accounts.check_new_password(password)                 # before the code is used up
+    entry = _check_code(ticket, code, True)
+    accounts.reset_own_password(entry["reset"], entry["email"], password)
+    return {"username": entry["reset"]}
+
+
+def _check_code(ticket, code, reset: bool) -> dict:
+    """The entry of a right code, once. A code for a new password does nothing else, and the other way round."""
     ticket, code = str(ticket or ""), "".join(c for c in str(code or "") if c in "0123456789")
     with _lock:
         _trim(_codes)
         entry = _codes.get(ticket)
-        if entry is None:
+        if entry is None or bool(entry.get("reset")) != reset:
             raise SignupError("This code has expired. Ask for a new one.")
         entry["tries"] += 1
         if hmac.compare_digest(entry["hash"], _hash(ticket, code)):
             _codes.pop(ticket)
-            return entry["email"]
+            return entry
         if entry["tries"] >= CODE_TRIES:
             _codes.pop(ticket)
             raise SignupError("Too many wrong codes. Ask for a new one.")
@@ -259,10 +289,10 @@ def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "
     """The proven owner of `email` is signed in: {token, username, created, guest_moved}. `guest_id`: this browser's guest, if any.
     No account with it yet: {choose, email}, and choose_login makes it with the username and password they pick."""
     with _lock:
-        accounts.release_typed_email(email)      # proven here: it doesn't stay on a free account that only typed it
-        name = accounts.username_by_email(email)
+        held = accounts.email_held(email)        # not by a free account that only typed it: that one gives way in choose_login
+        name = accounts.username_by_email(email) if held else None
         if name is None:
-            if accounts.email_in_use(email):
+            if held:
                 raise SignupError("This account is disabled. Contact the admin.")
             if _full(f"new:{promos._net_key(ip)}", NEW_ACCOUNTS_PER_NETWORK):
                 raise SignupError("Too many new accounts from this network today. Please try again tomorrow.")

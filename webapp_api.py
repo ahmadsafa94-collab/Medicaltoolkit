@@ -4454,6 +4454,18 @@ def _can_choose(body: dict) -> None:
         raise ApiError(status_code=400, detail="Please reload this page and try again.")
 
 
+async def password_forgot(request: Request):
+    """{who: username or email} -> {ticket, email}: a code went to the account's address; again with {ticket, code,
+    password} -> {username}: the new password is set. Also inside Telegram."""
+    body = await _json_body(request)
+    try:
+        if body.get("ticket"):
+            return JSONResponse(await asyncio.to_thread(signup.reset_finish, body["ticket"], body.get("code"), body.get("password")))
+        return JSONResponse(await asyncio.to_thread(signup.reset_start, body.get("who"), _client_ip(request)))
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+
+
 async def choose_login(request: Request):
     """{choose, username, password} -> {token, username, created}: the login of a new free account."""
     body = await _json_body(request)
@@ -5181,6 +5193,7 @@ routes = [
     Route("/api/web/email/start", email_signin_start, methods=["POST"]),
     Route("/api/web/email/finish", email_signin_finish, methods=["POST"]),
     Route("/api/web/choose", choose_login, methods=["POST"]),
+    Route("/api/web/forgot", password_forgot, methods=["POST"]),
     Route("/api/web/google/start", google_signin_start, methods=["GET"]),
     Route("/api/web/google/callback", google_signin_callback, methods=["GET"]),
     Route("/api/web/google/finish", google_signin_finish, methods=["POST"]),

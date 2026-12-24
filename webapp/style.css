@@ -1645,6 +1645,9 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .is-choosing > :not(#signin-free):not(#web-login-logo):not(h2),
 .is-choosing > #signin-free > :not(#signin-login-box):not(#signin-error) { display: none !important; }
 #signin-login-box .link-btn { display: block; }
+.is-forgot > :not(#forgot-box):not(#web-login-logo):not(h2) { display: none !important; }
+.forgot-link { display: block; margin: 0 auto; background: none; color: var(--accent, #1a6fc4); text-decoration: underline; }
+#forgot-box .link-btn { display: block; }
 
 /* ---------- Voice for patient cases (voice.js) ---------- */
 .case-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; min-width: 48px; min-height: 46px; }

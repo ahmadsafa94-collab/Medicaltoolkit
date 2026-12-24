@@ -121,6 +121,7 @@ def _signup_rules(base):
     assert promos._account_for("buyer1@b.co") is None and not accounts.email_held("buyer1@b.co")
     # it gives way to whoever proves the address, buys with it or gets a bonus on it; also from a disabled account
     proven = signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")
+    assert accounts.account("buyer1")["email"] == "buyer1@b.co"            # only once the other account is made
     owner = signup.choose_login(proven["choose"], "the.owner", "Passw0rd!x", None, "5.5.5.5")["username"]
     assert owner != "buyer1" and accounts.account(owner)["email"] == "buyer1@b.co" and accounts.account("buyer1")["email"] is None
     assert accounts.email_held("buyer1@b.co")
@@ -452,6 +453,36 @@ def _browser(base):
                 page.fill("#co-pass", "wrong-one")
                 page.click("#co-login-go")
                 page.wait_for_selector("text=Wrong username or password")
+                # forgot password: a code to the account's address, a new password, logged in with it
+                sent = []
+                real, signup._send_code = signup._send_code, lambda mail, code, reset: sent.append((mail, code, reset))
+                os.environ["RESEND_API_KEY"] = "re_test"
+                page.click("#co-forgot-open")
+                assert page.input_value("#co-forgot-who") == "ann" and not tws._visible(page, "#co-user") and not tws._visible(page, "#co-login-go")
+                if shots:
+                    page.screenshot(path=f"{shots}/forgot.png", full_page=True)
+                page.click("#co-forgot-back")
+                assert tws._visible(page, "#co-user") and not tws._visible(page, "#co-forgot")
+                page.click("#co-forgot-open")
+                page.fill("#co-forgot-who", "nobody.here")
+                page.press("#co-forgot-who", "Enter")
+                page.wait_for_selector("text=No account has that username")
+                page.fill("#co-forgot-who", "ann")
+                page.click("#co-forgot-go")
+                page.wait_for_selector("#co-forgot-set:not([hidden])")
+                assert sent[0][0] == "ann@b.co" and sent[0][2] == "ann" and "a***@b.co" in page.inner_text("#co-forgot-sent")
+                page.fill("#co-forgot-code", sent[0][1])
+                page.fill("#co-forgot-pass", "New-pass-1")
+                if shots:
+                    page.screenshot(path=f"{shots}/newpass.png", full_page=True)
+                page.click("#co-forgot-go")
+                page.wait_for_selector("#co-form:not([hidden])")
+                signup._send_code = real
+                del os.environ["RESEND_API_KEY"]
+                accounts.reset_password("ann", "Passw0rd!x")                     # signed out again, as at the start
+                page.reload()
+                page.wait_for_selector("#co-login:not([hidden])")
+                page.fill("#co-user", "ann")
                 page.fill("#co-pass", "Passw0rd!x")
                 page.click("#co-login-go")
                 page.wait_for_selector("#co-form:not([hidden])")

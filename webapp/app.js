@@ -7414,6 +7414,7 @@ function showWebLogin(note) {
 // Free accounts (signup.py): sign up or in with Google or an emailed code. Each way shows once its keys are set.
 let signinOptions = { google: false, email: false };
 let signinTicket = null;
+let signinChoose = null;   // showChooseLogin
 const GOOGLE_ERRORS = {
   cancelled: "The Google sign-in was cancelled.",
   expired: "The Google sign-in expired. Please try again.",
@@ -7427,7 +7428,7 @@ async function loadSigninOptions() {
     const res = await fetch("/api/web/signin");
     if (res.ok) signinOptions = await res.json();
   } catch (_) { /* the username login still works */ }
-  document.getElementById("signin-free").hidden = !(signinOptions.google || signinOptions.email);
+  document.getElementById("signin-free").hidden = !(signinOptions.google || signinOptions.email || signinChoose);
   if (signinOptions.google || signinOptions.email) {
     document.getElementById("login-intro").textContent = "Create a free account, log in, or continue as a guest.";
   }
@@ -7450,7 +7451,6 @@ function signinError(text) {
 }
 
 // A new address: no account yet, the person picks its username and password first (signup.choose_login).
-let signinChoose = null;
 function showChooseLogin(data) {
   signinChoose = data ? data.choose : null;
   document.getElementById("login-pane").classList.toggle("is-choosing", !!data);
@@ -7552,12 +7552,89 @@ document.getElementById("signin-create").addEventListener("click", createChosenL
 document.getElementById("signin-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") createChosenLogin(); });
 document.getElementById("signin-user").addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("signin-pass").focus(); });
 document.getElementById("signin-restart").addEventListener("click", () => showChooseLogin(null));
-document.getElementById("signin-show").addEventListener("click", (e) => {
-  const p = document.getElementById("signin-pass"), show = p.type === "password";
+[["signin-show", "signin-pass"], ["forgot-show", "forgot-pass"]].forEach(([btn, input]) => document.getElementById(btn).addEventListener("click", (e) => {
+  const p = document.getElementById(input), show = p.type === "password";
   p.type = show ? "text" : "password";
   e.currentTarget.textContent = show ? "Hide password" : "Show password";
   e.currentTarget.setAttribute("aria-pressed", String(show));
+}));
+
+// Forgot password: a code to the account's email address, then a new password, and logged in with it (signup.reset_start).
+let forgotTicket = null;
+function showForgot(on) {
+  forgotTicket = null;
+  document.getElementById("login-pane").classList.toggle("is-forgot", on);
+  document.getElementById("forgot-box").hidden = !on;
+  document.getElementById("forgot-ask").hidden = false;
+  document.getElementById("forgot-set").hidden = true;
+  document.getElementById("forgot-pass").value = document.getElementById("forgot-code").value = "";
+  document.getElementById("login-error").hidden = true;
+  forgotError("");
+  if (on) {
+    document.getElementById("forgot-who").value = document.getElementById("login-user").value.trim();
+    document.getElementById("forgot-who").focus();
+  }
+}
+
+function forgotError(text) {
+  const err = document.getElementById("forgot-error");
+  err.hidden = !text;
+  err.textContent = text || "";
+}
+
+async function forgotSend() {
+  const btn = document.getElementById("forgot-send");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  forgotError("");
+  try {
+    const d = await signinPost("/api/web/forgot", { who: document.getElementById("forgot-who").value.trim() });
+    forgotTicket = d.ticket;
+    document.getElementById("forgot-sent").textContent = `We sent a code to ${d.email}. It works for 10 minutes. If it isn't there, look in the spam folder.`;
+    document.getElementById("forgot-ask").hidden = true;
+    document.getElementById("forgot-set").hidden = false;
+    document.getElementById("forgot-code").focus();
+  } catch (e) {
+    forgotError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function forgotSave() {
+  const code = document.getElementById("forgot-code").value.replace(/\s/g, "");
+  const password = document.getElementById("forgot-pass").value;
+  if (!/^\d{6}$/.test(code)) return forgotError("Enter the 6-digit code from the email.");
+  if (password.length < 8) return forgotError("Choose a password of 8 characters or more.");
+  const btn = document.getElementById("forgot-save");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  forgotError("");
+  try {
+    const { username } = await signinPost("/api/web/forgot", { ticket: forgotTicket, code, password });
+    showForgot(false);
+    document.getElementById("login-user").value = username;
+    document.getElementById("login-pass").value = password;
+    await doLogin();
+  } catch (e) {
+    forgotError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("login-forgot").addEventListener("click", () => showForgot(true));
+document.getElementById("forgot-back").addEventListener("click", () => showForgot(false));
+document.getElementById("forgot-again").addEventListener("click", () => {
+  const who = document.getElementById("forgot-who").value;
+  showForgot(true);
+  document.getElementById("forgot-who").value = who;
 });
+document.getElementById("forgot-send").addEventListener("click", forgotSend);
+document.getElementById("forgot-save").addEventListener("click", forgotSave);
+document.getElementById("forgot-who").addEventListener("keydown", (e) => { if (e.key === "Enter") forgotSend(); });
+document.getElementById("forgot-code").addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("forgot-pass").focus(); });
+document.getElementById("forgot-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") forgotSave(); });
 document.getElementById("signin-send").addEventListener("click", signinSend);
 document.getElementById("signin-go").addEventListener("click", signinFinish);
 document.getElementById("signin-email").addEventListener("keydown", (e) => { if (e.key === "Enter") signinSend(); });

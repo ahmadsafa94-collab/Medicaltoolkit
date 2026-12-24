@@ -11,8 +11,8 @@
 <link rel="canonical" href="https://medicaltoolkit.app/checkout">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
 <link rel="stylesheet" href="/site/landing.css?v=11">
-<link rel="stylesheet" href="/site/checkout.css?v=3">
-<script src="/site/checkout.js?v=5" defer></script>
+<link rel="stylesheet" href="/site/checkout.css?v=4">
+<script src="/site/checkout.js?v=6" defer></script>
 </head>
 <body class="co">
 <header class="top">
@@ -52,6 +52,25 @@
     </div>
     <p id="co-login-error" class="co-error" role="alert" hidden></p>
     <button type="submit" class="btn btn-main btn-lg" id="co-login-go">Create my account</button>
+    <p id="co-forgot-link" hidden><button type="button" class="co-link" id="co-forgot-open">Forgot your password?</button></p>
+    <div id="co-forgot" hidden>
+      <div id="co-forgot-ask">
+        <p>Enter your username or email. We send a code to the email address of your account, and you choose a new password.</p>
+        <label>Username or email
+          <input id="co-forgot-who" type="text" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="200"></label>
+      </div>
+      <div id="co-forgot-set" hidden>
+        <p id="co-forgot-sent" role="status"></p>
+        <label>Code from the email
+          <input id="co-forgot-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+        <label>New password (8 characters or more)
+          <input id="co-forgot-pass" type="password" autocomplete="new-password" maxlength="128"></label>
+      </div>
+      <p id="co-forgot-error" class="co-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-main btn-lg" id="co-forgot-go">Email me a code</button>
+      <p class="co-links"><button type="button" class="co-link" id="co-forgot-again" hidden>Get a new code</button>
+        <button type="button" class="co-link" id="co-forgot-back">Back to log in</button></p>
+    </div>
     <p id="co-code-links" class="co-links" hidden><button type="button" class="co-link" id="co-code-again">Send a new code</button>
       <button type="button" class="co-link" id="co-code-back">Change my email or username</button></p>
     <p id="co-other-ways" hidden><a href="/webapp/?login=1" id="co-other-link">Use Google or an email code instead</a></p>

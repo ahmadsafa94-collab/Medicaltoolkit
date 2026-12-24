@@ -136,6 +136,44 @@ def check_choosing():
     _reset()
 
 
+def check_forgot():
+    """Forgot password: a code to the account's own address (owner, 24 Dec 2026)."""
+    key = os.environ.pop("RESEND_API_KEY", None)
+    _fails(signup.reset_start, "x", "3.3.3.1", text="isn't available")
+    os.environ["RESEND_API_KEY"] = key or "re_test"
+    accounts.shop_create("lost.one", "Old-12345", "lost@example.com", "pro", 30, "Order #5 unit 1")
+    accounts.create_account("no.mail", "Old-12345")
+    accounts.create_account("off.one", "Old-12345", "", "off@example.com")
+    accounts.set_disabled("off.one", True)
+    accounts.create_account("chief", "Old-12345", "", "chief@example.com")
+    accounts._update("chief", lambda a: a.update(telegram_id=999001))
+    n = len(SENT)
+    for who in ("nobody", "nobody@example.com", "", None, "no.mail", "off.one", "off@example.com", "chief", "chief@example.com", ["lost.one"]):
+        _refused(signup.reset_start, who, "3.3.3.1")
+    assert len(SENT) == n
+    old = accounts.web_login("lost.one", "Old-12345", "3.3.3.9")[0]
+    for _ in range(12):
+        _refused(accounts.web_login, "lost.one", "wrong", f"3.3.4.{_}")
+    out = signup.reset_start(" Lost@Example.com ", "3.3.3.1")
+    assert out["email"] == "l***@example.com" and SENT[-1]["to"] == ["lost@example.com"] and "lost.one" in SENT[-1]["text"]
+    code, bad = _code(), "000000" if _code() != "000000" else "111111"
+    _refused(signup.reset_finish, out["ticket"], code, "short")                    # doesn't use the code up
+    _fails(signup.reset_finish, out["ticket"], bad, "New-12345", text="isn't right")
+    _fails(signup.email_check, out["ticket"], code, text="expired")                # a reset code signs nobody in
+    assert signup.reset_finish(out["ticket"], code, "New-12345") == {"username": "lost.one"}
+    _fails(signup.reset_finish, out["ticket"], code, "New-99999", text="expired")  # once
+    assert accounts.web_session(old) is None                                       # signed out everywhere
+    _refused(accounts.web_login, "lost.one", "Old-12345", "3.3.3.8")
+    assert accounts.web_login("lost.one", "New-12345", "3.3.3.7")[1] == "lost.one"
+    t = signup.email_start("lost@example.com", "3.3.3.1")
+    _fails(signup.reset_finish, t, _code(), "New-99999", text="expired")           # nor a sign-in code resets
+    out = signup.reset_start("LOST.ONE", "3.3.3.1")
+    accounts.set_email("lost.one", "moved@example.com")
+    _refused(signup.reset_finish, out["ticket"], _code(), "New-99999")             # the address is no longer its own
+    assert accounts.web_login("lost.one", "New-12345", "3.3.3.7")
+    _reset()
+
+
 def check_codes():
     for k in ("RESEND_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
         os.environ.pop(k, None)
@@ -379,6 +417,35 @@ def check_browser(base, url):
         _shot(page, "account")
         assert not errors, errors
         ctx.close()
+        # forgot password, from the login screen
+        ctx, page, errors = ws._new_page(browser)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(url + "?login=1")
+        ws._wait_for(page, "!document.getElementById('splash')")
+        page.fill("#login-user", "browser.mail")
+        page.fill("#login-pass", "forgotten")
+        page.click("#login-go")
+        page.wait_for_selector("#login-error:not([hidden])")
+        _shot(page, "wrong")
+        page.click("#login-forgot")
+        assert page.input_value("#forgot-who") == "browser.mail" and page.is_hidden("#login-user") and page.is_hidden("#login-guest")
+        _shot(page, "forgot")
+        page.click("#forgot-back")
+        assert page.is_visible("#login-user") and page.is_hidden("#forgot-box")
+        page.click("#login-forgot")
+        page.fill("#forgot-who", "nobody.here")
+        page.click("#forgot-send")
+        ws._wait_for(page, "document.getElementById('forgot-error').textContent.includes('No account')")
+        page.fill("#forgot-who", "browser.mail@example.com")
+        page.click("#forgot-send")
+        page.wait_for_selector("#forgot-code")
+        page.fill("#forgot-code", _code())
+        page.fill("#forgot-pass", "Brand-new-1")
+        _shot(page, "newpass")
+        page.click("#forgot-save")
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.mail'")
+        assert not errors, errors
+        ctx.close()
         # Google, from the login screen: cancelled, then done
         ctx, page, errors = ws._new_page(browser)
         page.set_viewport_size({"width": 390, "height": 844})
@@ -414,6 +481,7 @@ def main():
     try:
         check_codes()
         check_choosing()
+        check_forgot()
         check_guest_moves_in()
         check_existing()
         check_buying()
