@@ -257,7 +257,7 @@
     }).catch(function () {});
   }
   document.querySelectorAll("#co-login [data-mode]").forEach(function (b) { b.addEventListener("click", function () { setMode(b.getAttribute("data-mode")); }); });
-  $("co-other-link").addEventListener("click", function () { var plan = new URLSearchParams(location.search).get("plan"); try { sessionStorage.setItem("mtk_after_login", "/checkout" + (/^(basic|pro|max)$/.test(plan || "") ? "?plan=" + plan : "")); } catch (_) {} });
+  $("co-other-link").addEventListener("click", function () { var plan = new URLSearchParams(location.search).get("plan"); try { sessionStorage.setItem("mtk_after_login", "/checkout" + (/^(basic|pro|max|credits)$/.test(plan || "") ? "?plan=" + plan : "")); } catch (_) {} });
   $("co-switch").addEventListener("click", function () { askLogin("old"); window.scrollTo(0, 0); });
   $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
   $("co-forgot-open").addEventListener("click", function () { $("co-forgot-who").value = $("co-user").value.trim(); forgot("ask"); });
@@ -439,7 +439,7 @@
       if (!opts.items.length) throw new Error("There is nothing on sale right now. Please try again later.");
       var q = new URLSearchParams(location.search), want = q.get("plan");
       if (!item(pick.item) || (item(pick.item).kind === "credits" && noPlan())) {
-        var first = opts.items.filter(function (i) { return i.kind === "plan" && i.tier === (TIERS[want] ? want : "pro"); })[0] || opts.items[0];
+        var first = (want === "credits" && !noPlan() && opts.items.filter(function (i) { return i.kind === "credits"; })[0]) || opts.items.filter(function (i) { return i.kind === "plan" && i.tier === (TIERS[want] ? want : "pro"); })[0] || opts.items[0];
         pick.item = first.id; if (first.days) pick.days = first.days;
       }
       if (!opts.signed_in) return askLogin(getLogin() ? "old" : "new");     // had a login that ended: log in again
@@ -447,6 +447,7 @@
       drawPlans(); drawWho(); drawMethods();
       document.querySelectorAll("[data-contact]").forEach(function (b) { fill(b, contactLinks(opts.contact)); });
       $("co-loading").hidden = true; $("co-form").hidden = false;
+      if (want === "credits" && !$("co-packs-box").hidden) $("co-packs-box").scrollIntoView();
     }).catch(function (x) { if (mine === run) failed(x); });
   }
   function failed(x) { $("co-loading").hidden = true; $("co-login").hidden = true; $("co-form").hidden = true; $("co-order").hidden = true; $("co-failed-text").textContent = x.message; $("co-failed").hidden = false; }

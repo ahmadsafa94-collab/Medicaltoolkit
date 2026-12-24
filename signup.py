@@ -123,9 +123,12 @@ def _hash(ticket: str, code: str) -> str:
     return hashlib.sha256(f"{ticket}:{code}".encode()).hexdigest()
 
 
-def _send_code(email: str, code: str, reset: str = "") -> None:
-    """reset: the username whose password is being changed."""
-    if reset:
+def _send_code(email: str, code: str, reset: str = "", change: str = "") -> None:
+    """reset: the username whose password is being changed. change: what the code does, for a change in the account screen."""
+    if change:
+        text = (f"Your Medical Toolkit code is {code}\n\nEnter it in the app to {change}. It works for 10 minutes.\n\n"
+                "If you didn't ask for it, don't give this code to anyone: nothing changes without it.")
+    elif reset:
         text = (f"Your Medical Toolkit code is {code}\n\nEnter it to choose a new password. It works for 10 minutes.\n\n"
                 f"Your username: {reset}\n\nIf you didn't ask for it, you can ignore this email: your password stays as it is.")
     else:
@@ -146,7 +149,7 @@ def _send_code(email: str, code: str, reset: str = "") -> None:
         raise SignupError("The email couldn't be sent. Please check the address, or try again later.")
 
 
-def email_start(raw_email, ip: str, reset: str = "") -> str:
+def email_start(raw_email, ip: str, reset: str = "", change: dict | None = None) -> str:
     """Sends a code; returns the ticket the browser sends back with it. Says the same whether or not an account exists."""
     if not options()["email"]:
         raise SignupError("Signing in by email isn't available.")
@@ -156,21 +159,24 @@ def email_start(raw_email, ip: str, reset: str = "") -> str:
         raise SignupError(str(e))
     if not email:
         raise SignupError("Enter your email address.")
-    if not _allowed([(f"mail:{email}", 3, 3600), (f"mailday:{email}", 8, 86400), (f"mailnet:{promos._net_key(ip)}", 10, 3600),
+    # to the address already on the account, by someone logged in to it: counted apart, so three changes in a row work
+    own = bool(change) and not change["new"]
+    if not _allowed([(f"mail{'own' if own else ''}:{email}", 8 if own else 3, 3600),
+                     (f"mail{'own' if own else ''}day:{email}", 20 if own else 8, 86400), (f"mailnet:{promos._net_key(ip)}", 10, 3600),
                      ("mailall", 300, 3600)]):
         raise SignupError("Too many codes were asked for. Please try again in an hour.")
     ticket, code = secrets.token_urlsafe(24), f"{secrets.randbelow(10 ** 6):06d}"
-    _send_code(email, code, *([reset] if reset else []))
+    _send_code(email, code, **({"reset": reset} if reset else {}), **({"change": change["text"]} if change else {}))
     with _lock:
         _trim(_codes)
         _codes[ticket] = {"email": email, "hash": _hash(ticket, code), "until": time.time() + CODE_SECONDS, "tries": 0,
-                          "reset": reset}
+                          "for": "reset" if reset else "change" if change else "", "reset": reset, "change": change}
     return ticket
 
 
 def email_check(ticket, code) -> str:
     """The email address this code proves. Raises SignupError."""
-    return _check_code(ticket, code, False)["email"]
+    return _check_code(ticket, code, "")["email"]
 
 
 def reset_start(who, ip: str) -> dict:
@@ -187,18 +193,96 @@ def reset_start(who, ip: str) -> dict:
 def reset_finish(ticket, code, password) -> dict:
     """The code and a new password: {username}. Every device is signed out; the page then logs in with them."""
     accounts.check_new_password(password)                 # before the code is used up
-    entry = _check_code(ticket, code, True)
+    entry = _check_code(ticket, code, "reset")
     accounts.reset_own_password(entry["reset"], entry["email"], password)
     return {"username": entry["reset"]}
 
 
-def _check_code(ticket, code, reset: bool) -> dict:
-    """The entry of a right code, once. A code for a new password does nothing else, and the other way round."""
+# ---------------------------------------------------------------------------
+# My account (owner, 24 Dec 2026): another username, email or password, each with a code
+# ---------------------------------------------------------------------------
+
+CHANGES_PER_HOUR = 12
+
+
+def change_start(name: str, what, value, password, ip: str) -> dict:
+    """Someone logged in to `name` asks for a change: a code goes to the address on the account -> {ticket, email, step}.
+    An account without an address can only get one, with its password: that code goes to the new address."""
+    if not options()["email"]:
+        raise SignupError("Changes by an emailed code aren't available right now. Contact us and we'll help you.")
+    uid = accounts.account_data_id(name)
+    if uid is None:
+        raise SignupError("Log in to an account first.")
+    if not _allowed([(f"change:{uid}", CHANGES_PER_HOUR, 3600)]):
+        raise SignupError("Too many tries. Please try again in an hour.")
+    if what == "username":
+        value = accounts.check_rename(name, value)
+        text = f"change your username to {value}"
+    elif what == "email":
+        value = accounts.check_new_email(name, value if isinstance(value, str) else "")
+        text = f"change the email address of your account to {value}"
+    elif what == "password":
+        if accounts.is_admin_account(name):
+            raise SignupError("The password of this account can't be changed here.")
+        value, text = "", "choose a new password"
+    else:
+        raise SignupError("Choose what to change.")
+    now = accounts.account(name).get("email")
+    change = {"uid": uid, "what": what, "value": value, "from": now, "new": False, "text": text}
+    if now:
+        return {"ticket": email_start(now, ip, change=change), "email": now, "step": "code"}
+    if what != "email":
+        raise SignupError("Add an email address to your account first: the code is sent there.")
+    if not _allowed([(f"changepw:{uid}", 5, 3600)]):
+        raise SignupError("Too many tries. Please try again in an hour.")
+    if not accounts.password_matches(name, password):
+        raise SignupError("That isn't your password.")
+    return _code_to_new(name, change, ip)
+
+
+def _code_to_new(name: str, change: dict, ip: str) -> dict:
+    change = {**change, "new": True, "text": f"use this email address for the Medical Toolkit account {accounts.current_name(name)}"}
+    return {"ticket": email_start(change["value"], ip, change=change), "email": change["value"], "step": "new"}
+
+
+def change_finish(name: str, ticket, code, password, ip: str, token: str | None, telegram_id: int | None) -> dict:
+    """The code (and the new password): {done, username, email}. A new email address needs a second code, sent to it:
+    {ticket, email, step: "new"}. token / telegram_id: this device, which stays signed in after a new password."""
+    uid = accounts.account_data_id(name)
+    with _lock:
+        entry = _codes.get(str(ticket or "")) or {}
+    change = entry.get("change") or {}
+    if uid is None or change.get("uid") != uid:
+        raise SignupError("This code has expired. Ask for a new one.")
+    what, value = change["what"], change["value"]
+    if (accounts.account(name) or {}).get("email") != change["from"]:
+        raise SignupError("The email address of your account has changed. Please start again.")
+    # refused before the code is used up
+    if what == "username":
+        accounts.check_rename(name, value)
+    elif what == "email":
+        accounts.check_new_email(name, value)
+    else:
+        accounts.check_new_password(password)
+    _check_code(ticket, code, "change")
+    if what == "email" and not change["new"]:
+        return _code_to_new(name, change, ip)
+    if what == "username":
+        name = accounts.rename(name, value)
+    elif what == "email":
+        accounts.change_email(name, value)
+    else:
+        accounts.change_password(name, password, token, telegram_id)
+    return {"done": what, "username": accounts.current_name(name), "email": accounts.account(name).get("email")}
+
+
+def _check_code(ticket, code, use: str) -> dict:
+    """The entry of a right code, once. A code only does what it was sent for: "" (sign in or up), "reset" or "change"."""
     ticket, code = str(ticket or ""), "".join(c for c in str(code or "") if c in "0123456789")
     with _lock:
         _trim(_codes)
         entry = _codes.get(ticket)
-        if entry is None or bool(entry.get("reset")) != reset:
+        if entry is None or entry["for"] != use:
             raise SignupError("This code has expired. Ask for a new one.")
         entry["tries"] += 1
         if hmac.compare_digest(entry["hash"], _hash(ticket, code)):

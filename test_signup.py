@@ -175,6 +175,118 @@ def check_forgot():
     _reset()
 
 
+def _change(name, what, value="", ip="2.2.2.1", token=None, tg=None, password=None):
+    """The whole change, its code (or codes) read from the emails."""
+    out = signup.change_start(name, what, value, password, ip)
+    while "ticket" in out:
+        assert SENT[-1]["to"] == [out["email"]]
+        out = signup.change_finish(name, out["ticket"], _code(), password, ip, token, tg)
+    return out
+
+
+def check_changes():
+    """My account: another username, email or password, each with a code (owner, 24 Dec 2026)."""
+    note = "Order #70 unit 7"
+    accounts.shop_create("mia", "Old-12345", "mia@example.com", "max", 30, note)
+    accounts.create_account("other", "Old-12345", "", "other@example.com")
+    uid = accounts.account_data_id("mia")
+    limit, accounts.device_limit = accounts.device_limit, lambda name: 5          # the plans allow one: room for a second to be signed out
+    here, there = (accounts.web_login("mia", "Old-12345", "2.2.2.9")[0] for _ in range(2))
+    accounts.login(777321, "mia", "Old-12345")
+    # refused before any email
+    n = len(SENT)
+    for what, value in (("username", "other"), ("username", "MIA"), ("username", "a"), ("username", None), ("email", "other@example.com"),
+                        ("email", "mia@example.com"), ("email", "nope"), ("email", ""), ("email", ["x@y.co"]), ("tier", "max"), (None, "")):
+        _fails(signup.change_start, "mia", what, value, None, "2.2.2.1")
+    assert len(SENT) == n
+    _reset()
+    # the code goes to the address on the account, names the change, and does only that, for that account
+    out = signup.change_start("mia", "username", "Mia.K", None, "2.2.2.1")
+    code = _code()
+    assert out["email"] == "mia@example.com" and SENT[-1]["to"] == ["mia@example.com"] and "username to mia.k" in SENT[-1]["text"]
+    _fails(signup.email_check, out["ticket"], code, text="expired")
+    _fails(signup.reset_finish, out["ticket"], code, "New-12345", text="expired")
+    _fails(signup.change_finish, "other", out["ticket"], code, None, "2.2.2.1", None, None, text="expired")
+    _fails(signup.change_finish, "mia", out["ticket"], "000000" if code != "000000" else "111111", None, "2.2.2.1", None, None, text="isn't right")
+    done = signup.change_finish("mia", out["ticket"], code, None, "2.2.2.1", None, None)
+    assert done == {"done": "username", "username": "mia.k", "email": "mia@example.com"}
+    _fails(signup.change_finish, "mia.k", out["ticket"], code, None, "2.2.2.1", None, None, text="expired")          # once
+    t = signup.email_start("mia@example.com", "2.2.2.1")
+    _fails(signup.change_finish, "mia.k", t, _code(), None, "2.2.2.1", None, None, text="expired")   # a sign-in code changes nothing
+    # everything came along; the old name stays the account's own
+    assert accounts.account_data_id("mia.k") == uid and accounts.web_session(here)["username"] == "mia.k"
+    assert accounts.username_for(777321) == "mia.k" and accounts.username_for(uid) == "mia.k" and "mia" not in accounts._load()
+    assert '"login"' in open(os.path.join(accounts._LOG_DIR, "mia.k.jsonl")).read()
+    _refused(accounts.create_account, "mia", "Old-12345")
+    _refused(accounts.check_free_login, "mia", "Old-12345", "new@example.com")
+    _fails(signup.change_start, "other", "username", "mia", None, "2.2.2.1")
+    assert accounts.free_username_for_email("mia@x.co") == "mia2"
+    assert accounts.web_login("mia", "Old-12345", "2.2.2.9")[1] == "mia.k"
+    # an order placed under the old name still arrives, once
+    assert accounts.shop_create("mia", "Old-12345", "mia@example.com", "max", 30, note) ["again"]
+    end = accounts.account("mia.k")["expires_at"]
+    assert accounts.shop_renew("mia", "max", 30, "Order #71 unit 8")["changed"] and accounts.account("mia.k")["expires_at"] == end + 30 * 86400
+    assert not accounts.shop_renew("mia.k", "max", 30, "Order #71 unit 8")["changed"]
+    assert accounts.shop_credits_claim("mia", "Order #72 unit 9")
+    subscriptions.add_extra_credits(100, username="mia", order="Order #72 unit 9")
+    accounts.shop_credits_done("mia", "Order #72 unit 9", True)
+    assert not accounts.shop_credits_claim("mia.k", "Order #72 unit 9") and accounts.account("mia.k")["extra_credits"] >= 100
+    _refused(accounts.shop_renew, "other", "max", 30, "Order #71 unit 8")
+    assert [(p["order_id"], p["unit"]) for p in accounts.purchases("mia.k")] == [(72, 9), (71, 8), (70, 7)] and not accounts.purchases("other")
+    # back to the old name, and no more than three in a month
+    assert _change("mia.k", "username", "mia")["username"] == "mia" and accounts.account("mia")["old_names"] == ["mia.k"]
+    _change("mia", "username", "mia3")
+    _fails(signup.change_start, "mia3", "username", "mia4", None, "2.2.2.1")
+    _reset()
+    # an email needs both codes: the old address allows it, the new one proves itself
+    out = signup.change_start("mia3", "email", " Mia.New@Example.com ", None, "2.2.2.1")
+    assert out["step"] == "code" and SENT[-1]["to"] == ["mia@example.com"]
+    out = signup.change_finish("mia3", out["ticket"], _code(), None, "2.2.2.1", None, None)
+    assert out["step"] == "new" and out["email"] == "mia.new@example.com" == SENT[-1]["to"][0] and accounts.account("mia3")["email"] == "mia@example.com"
+    late, late_code = out["ticket"], _code()
+    _fails(signup.email_check, late, late_code, text="expired")
+    assert signup.change_finish("mia3", late, late_code, None, "2.2.2.1", None, None)["email"] == "mia.new@example.com"
+    assert _in("mia.new@example.com", "email", None, "2.2.2.5")["username"] == "mia3"      # proven: it signs in by code
+    out = signup.change_start("mia3", "password", "", None, "2.2.2.1")
+    stale, stale_code = out["ticket"], _code()
+    _change("mia3", "email", "mia.last@example.com")
+    _fails(signup.change_finish, "mia3", stale, stale_code, "New-12345", "2.2.2.1", None, None, text="has changed")   # sent to the address before
+    # a password: this device stays, the others are out
+    here = accounts.web_login("mia3", "Old-12345", "2.2.2.9")[0]
+    out = signup.change_start("mia3", "password", "", None, "2.2.2.1")
+    code = _code()
+    _fails(signup.change_finish, "mia3", out["ticket"], code, "short", "2.2.2.1", here, None)        # doesn't use the code up
+    signup.change_finish("mia3", out["ticket"], code, "New-12345", "2.2.2.1", here, None)
+    assert accounts.web_session(here) and accounts.web_session(there) is None and accounts.linked_account(777321) is None
+    _refused(accounts.web_login, "mia3", "Old-12345", "2.2.2.8")
+    accounts.login(777321, "mia3", "New-12345")
+    _change("mia3", "password", password="New-67890", tg=777321)
+    assert accounts.username_for(777321) == "mia3" and accounts.web_session(here) is None
+    accounts.device_limit = limit
+    # no address yet: only one can be added, with the password
+    accounts.create_account("bare", "Old-12345")
+    for what in ("username", "password"):
+        _fails(signup.change_start, "bare", what, "bare2", "Old-12345", "2.2.2.1", text="Add an email")
+    _fails(signup.change_start, "bare", "email", "bare@example.com", "wrong", "2.2.2.1", text="isn't your password")
+    out = signup.change_start("bare", "email", "bare@example.com", "Old-12345", "2.2.2.1")
+    assert out["step"] == "new" and SENT[-1]["to"] == ["bare@example.com"]
+    signup.change_finish("bare", out["ticket"], _code(), None, "2.2.2.1", None, None)
+    assert accounts.account("bare")["email"] == "bare@example.com"
+    _reset()
+    # the owner's own login isn't changed here; no emails, no changes
+    accounts.create_account("boss2", "Old-12345", "", "boss2@example.com")
+    accounts._update("boss2", lambda a: a.update(telegram_id=999001))
+    for what, value in (("username", "boss3"), ("email", "b3@example.com"), ("password", "")):
+        _fails(signup.change_start, "boss2", what, value, None, "2.2.2.1")
+    key = os.environ.pop("RESEND_API_KEY")
+    _fails(signup.change_start, "mia3", "password", "", None, "2.2.2.1", text="aren't available")
+    os.environ["RESEND_API_KEY"] = key
+    for _ in range(signup.CHANGES_PER_HOUR):
+        _fails(signup.change_start, "mia3", "username", "other", None, "2.2.2.1")
+    _fails(signup.change_start, "mia3", "username", "free.name", None, "2.2.2.1", text="Too many")
+    _reset()
+
+
 def check_forgot_unlocks(base):
     """Locked out by wrong tries, then a reset through the page's address: the new password works at once."""
     import httpx
@@ -433,9 +545,77 @@ def check_browser(base, url):
         page.reload()
         ws._wait_for(page, "me && me.free_account && me.tier === 'expired'")
         assert "Free account" in page.inner_text("#guest-banner")
+        ws._wait_for(page, "!document.getElementById('splash')")
         page.evaluate("openLoginSheet()")
-        assert "Your free account" in page.inner_text("#account-pane") and "Free account" in page.inner_text("#account-access")
+        assert "Your free account" in page.inner_text("#account-pane")
+        assert "browser.mail@example.com" in page.inner_text("#me-rows")
         _shot(page, "account")
+        page.click('[data-acctab="plan"]')
+        assert "Free account" in page.inner_text("#account-access") and page.is_hidden("#plan-credits") and page.is_hidden("#me-rows")
+        _shot(page, "plan")
+        page.click("#plan-buy")
+        assert page.locator("#plan-list .plan-card [data-buy-plan]").count() == 3 and page.is_hidden("#plan-buy")
+        _shot(page, "plans")
+        page.click("#plan-back")
+        assert page.is_visible("#plan-buy")
+        page.click('[data-acctab="purchases"]')
+        ws._wait_for(page, "document.getElementById('purchases-list').textContent.includes('No purchases yet')")
+        page.click('[data-acctab="support"]')
+        page.wait_for_selector('#support-ways a[href^="https://t.me/"]')
+        _shot(page, "support")
+        page.click('[data-acctab="me"]')
+        # another username, then another email (two codes), then a new password: this page stays signed in
+        page.click('[data-change="username"]')
+        page.fill("#me-new", "own1")
+        page.click("#me-go")
+        ws._wait_for(page, "document.getElementById('me-error').textContent.includes('already exists')")
+        page.fill("#me-new", "browser.two")
+        _shot(page, "change")
+        page.click("#me-go")
+        page.wait_for_selector("#me-code")
+        page.fill("#me-code", _code())
+        _shot(page, "change-code")
+        page.click("#me-go")
+        ws._wait_for(page, "document.getElementById('me-note').textContent.includes('username was changed')")
+        assert "browser.two" in page.inner_text("#me-rows") and "browser.two" in page.inner_text("#account-title")
+        page.click('[data-change="email"]')
+        page.fill("#me-new", "second.mail@example.com")
+        page.click("#me-go")
+        page.wait_for_selector("#me-code")
+        page.fill("#me-code", _code())
+        page.click("#me-go")
+        ws._wait_for(page, "document.getElementById('me-change-hint').textContent.includes('confirm the new address')")
+        assert SENT[-1]["to"] == ["second.mail@example.com"] and page.input_value("#me-code") == ""
+        page.fill("#me-code", _code())
+        page.click("#me-go")
+        ws._wait_for(page, "document.getElementById('me-rows').textContent.includes('second.mail@example.com')")
+        page.click('[data-change="password"]')
+        assert page.is_hidden("#me-new")
+        page.click("#me-go")
+        page.wait_for_selector("#me-pass")
+        page.fill("#me-code", _code())
+        page.fill("#me-pass", "Changed-1")
+        _shot(page, "change-password")
+        page.click("#me-go")
+        ws._wait_for(page, "document.getElementById('me-note').textContent.includes('password was changed')")
+        page.reload()
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.two'")
+        # a running plan: what is left, credits, renewing; a lower plan waits
+        accounts.set_access("browser.two", 30)
+        accounts.set_tier("browser.two", "pro")
+        page.reload()
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.plan.tier === 'pro' && !me.free_account")
+        ws._wait_for(page, "!document.getElementById('splash')")
+        page.evaluate("openLoginSheet()")
+        page.click('[data-acctab="plan"]')
+        assert page.is_visible("#plan-credits") and page.is_visible(".credit-meter") and "Renew or upgrade" in page.inner_text("#plan-buy")
+        _shot(page, "plan-running")
+        page.click("#plan-buy")
+        text = page.inner_text("#plan-list")
+        assert "Renew Pro" in text and "Upgrade to Max" in text and "once your Pro plan ends" in text, text
+        page.evaluate("document.querySelector('#plan-list [data-buy-plan=max]').scrollIntoView()")
+        _shot(page, "plans-running")
+        _reset()
         assert not errors, errors
         ctx.close()
         # forgot password, from the login screen
@@ -443,13 +623,13 @@ def check_browser(base, url):
         page.set_viewport_size({"width": 390, "height": 844})
         page.goto(url + "?login=1")
         ws._wait_for(page, "!document.getElementById('splash')")
-        page.fill("#login-user", "browser.mail")
+        page.fill("#login-user", "browser.two")
         page.fill("#login-pass", "forgotten")
         page.click("#login-go")
         page.wait_for_selector("#login-error:not([hidden])")
         _shot(page, "wrong")
         page.click("#login-forgot")
-        assert page.input_value("#forgot-who") == "browser.mail" and page.is_hidden("#login-user") and page.is_hidden("#login-guest")
+        assert page.input_value("#forgot-who") == "browser.two" and page.is_hidden("#login-user") and page.is_hidden("#login-guest")
         _shot(page, "forgot")
         page.click("#forgot-back")
         assert page.is_visible("#login-user") and page.is_hidden("#forgot-box")
@@ -457,14 +637,14 @@ def check_browser(base, url):
         page.fill("#forgot-who", "nobody.here")
         page.click("#forgot-send")
         ws._wait_for(page, "document.getElementById('forgot-error').textContent.includes('No account')")
-        page.fill("#forgot-who", "browser.mail@example.com")
+        page.fill("#forgot-who", "second.mail@example.com")
         page.click("#forgot-send")
         page.wait_for_selector("#forgot-code")
         page.fill("#forgot-code", _code())
         page.fill("#forgot-pass", "Brand-new-1")
         _shot(page, "newpass")
         page.click("#forgot-save")
-        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.mail'")
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.two'")
         assert not errors, errors
         ctx.close()
         # Google, from the login screen: cancelled, then done
@@ -503,6 +683,7 @@ def main():
         check_codes()
         check_choosing()
         check_forgot()
+        check_changes()
         check_forgot_unlocks(url.replace("/webapp/", ""))
         check_guest_moves_in()
         check_existing()

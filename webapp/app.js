@@ -6966,13 +6966,13 @@ function openTelegramUser(username) {
 
 // This site's own checkout page (owner, 23 Dec 2026), for the website and inside Telegram alike. In Telegram its launch
 // data goes along in the address, so the page (and the way back) still knows who it is.
-function openCheckout() {
+function openCheckout(plan) {
   let hash = "";
   if (INIT_DATA) {
     hash = "#tgWebAppData=" + encodeURIComponent(INIT_DATA) + "&tgWebAppVersion=" + encodeURIComponent((tg && tg.version) || "7.0") +
       "&tgWebAppPlatform=" + encodeURIComponent((tg && tg.platform) || "unknown");
   }
-  location.href = "/checkout" + hash;
+  location.href = "/checkout" + (plan ? "?plan=" + encodeURIComponent(plan) : "") + hash;
 }
 
 // Plans are bought in the checkout page; the sales bot stays as the other way.
@@ -7000,7 +7000,8 @@ function capText(n) {
 }
 
 // The three plans with prices and limits (me.plans, from config.TIERS).
-function planTableHtml() {
+// choose: the account screen's list, with a button on each plan.
+function planTableHtml(choose = false) {
   const plans = (me && me.plans) || (plansPublic && plansPublic.plans) || [];
   if (!plans.length) return "";
   const current = me && me.plan && me.plan.tier;
@@ -7023,12 +7024,27 @@ function planTableHtml() {
     return `<div class="plan-card${p.tier === current ? " is-current" : ""}">` +
       `<div class="plan-head"><strong>${escapeHtml(p.label)}</strong>${p.tier === current ? `<span class="acc-tag on">Your plan</span>` : ""}</div>` +
       `<div class="plan-prices">${priceText(p.prices_usd || {})}</div>` +
-      `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul></div>`;
+      `<ul>${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>${choose ? planPickHtml(p, plans) : ""}</div>`;
   }).join("") +
     `<p class="muted plan-note">Credits refill every month on the day your plan started. At 0, AI pauses until the refill; calculators, dose lookup and your books keep working.</p>` +
     (packs.length ? `<div class="plan-card plan-packs"><div class="plan-head"><strong>Extra credits</strong></div>` +
       `<div class="plan-prices">${packs.map((k) => `<span><b>$${escapeHtml(String(k.price_usd))}</b> ${escapeHtml(String(k.credits))} credits</span>`).join("")}</div>` +
-      `<ul><li>Used after your monthly credits</li><li>Don't expire while you have a plan</li></ul></div>` : "");
+      `<ul><li>Used after your monthly credits</li><li>Don't expire while you have a plan</li></ul>` +
+      (choose ? (canAddCredits() ? `<button class="btn" data-buy-plan="credits">Add credits</button>` : `<p class="muted">Extra credits can be added once you have a plan.</p>`) : "") +
+      `</div>` : "");
+}
+
+// A bought plan that is running (not a trial, not a free account): extra credits count on it, and it isn't replaced by a lower one.
+function planRunning() {
+  return !!(me && me.username && !me.is_admin && !me.free_account && me.tier === "account");
+}
+const canAddCredits = planRunning;
+
+function planPickHtml(p, plans) {
+  const at = plans.findIndex((x) => x.tier === (me.plan || {}).tier), i = plans.indexOf(p);
+  if (planRunning() && i < at) return `<p class="muted">You can move to this plan once your ${escapeHtml(plans[at].label)} plan ends.</p>`;
+  const word = planRunning() ? (i === at ? "Renew" : "Upgrade to") : "Buy";
+  return `<button class="btn" data-buy-plan="${escapeHtml(p.tier)}">${word} ${escapeHtml(p.label)}</button>`;
 }
 
 function fmtCreditDate(ts) {
@@ -7101,6 +7117,8 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-buy]");
   if (b) openTelegramUser(b.dataset.buy);
   if (e.target.closest("[data-checkout]")) openCheckout();
+  const pick = e.target.closest("[data-buy-plan]");
+  if (pick) openCheckout(pick.dataset.buyPlan);
   const c = e.target.closest("[data-contact]");
   if (c) toggleContact(c);
   const way = e.target.closest("[data-contact-ways] a");
@@ -7117,6 +7135,10 @@ async function toggleContact(btn) {
   box.hidden = !box.hidden;
   btn.setAttribute("aria-expanded", String(!box.hidden));
   if (box.hidden) return;
+  await fillContactWays(box);
+}
+
+async function fillContactWays(box) {
   const draw = () => {
     const c = contactInfo || {}, name = /^\w{4,32}$/.test(c.telegram || "") ? c.telegram : "uptodate_admin", wa = String(c.whatsapp || "").replace(/\D/g, "");
     box.innerHTML = `<a href="https://t.me/${name}" target="_blank" rel="noopener">Telegram<small>@${name}</small></a>` +
@@ -7313,38 +7335,214 @@ function openLoginSheet(note) {
   err.hidden = !note;
   err.textContent = note || "";
   document.getElementById("login-leave-guest").hidden = !(IS_WEB && WEB_GUEST && !WEB_TOKEN);
+  if (loggedIn) renderAccountPane("me");
   if (IS_WEB) {
     document.getElementById("guest-login-note").textContent =
       "Logging in with your account's username and password unlocks everything.";
   }
-  if (loggedIn) {
-    document.getElementById("account-title").textContent =
-      me.is_admin ? "Admin" : me.username ? `Logged in as ${me.username}` : "Premium";
-    const planLabel = (me.plan && me.plan.label) || "";
-    document.getElementById("account-sub").textContent = me.is_admin
-      ? "You have full access and manage the accounts."
-      : me.free_account
-        ? `Your free account: your books and work are saved here. Log in with your username and password on any device. To buy a plan for it, tap Buy a plan below.`
-      : me.tier === "expired"
-        ? "Your plan has ended, so guest limits apply for now. Renew it with Buy a plan below."
-        : me.username
-          ? `${planLabel} plan. This account is linked to your Telegram account.`
-          : `${planLabel} plan.`;
-    document.getElementById("account-access").innerHTML = accessDetailsHtml(me.access);
-    const planBox = document.getElementById("account-plan");
-    planBox.innerHTML = planUsageHtml(me.plan);
-    planBox.hidden = !planBox.innerHTML;
-    // Renewing and upgrading both happen in the checkout (or the sales bot).
-    const ended = !me.free_account && (me.tier === "expired" || (me.access && me.access.until && daysLeft(me.access.until) <= 0));
-    document.getElementById("account-renew").hidden = !!me.is_admin;
-    document.getElementById("account-renew-title").textContent = ended ? "Renew your plan:" : "Buy or upgrade your plan:";
-    renderSpecialtyChoice();
-    document.getElementById("account-manage").hidden = !me.is_admin;
-    document.getElementById("account-logout").hidden = !me.username;
-  }
   sheet.hidden = false;
   if (!loggedIn) setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
 }
+
+// ---------------------------------------------------------------------
+// The account screen's tabs: My account, My plan, Purchases, Support (owner, 24 Dec 2026)
+// ---------------------------------------------------------------------
+const byId = (id) => document.getElementById(id);
+
+function renderAccountPane(tab) {
+  byId("account-title").textContent = me.is_admin ? "Admin" : me.username ? `Logged in as ${me.username}` : "Premium";
+  byId("account-sub").textContent = me.is_admin
+    ? "You have full access and manage the accounts."
+    : me.free_account
+      ? "Your free account: your books and work are saved here. Log in with your username and password on any device."
+      : me.username ? "Log in with your username and password on any device." : "Your plan is on this Telegram account.";
+  byId("plan-sub").textContent = me.is_admin
+    ? "You have full access."
+    : me.free_account
+      ? "You have a free account. A plan opens the specialty books, more AI, uploads and exports."
+      : me.tier === "expired" ? "Your plan has ended, so guest limits apply for now." : "";
+  byId("account-access").innerHTML = accessDetailsHtml(me.access);
+  const planBox = byId("account-plan");
+  planBox.innerHTML = planUsageHtml(me.plan);
+  planBox.hidden = !planBox.innerHTML;
+  byId("plan-buy").innerHTML = `${ic("sparkles")} ` + (planRunning() ? "Renew or upgrade" : me.tier === "expired" && !me.free_account ? "Renew your plan" : "Buy a plan");
+  byId("plan-credits").hidden = !canAddCredits();
+  byId("plan-list").innerHTML = planTableHtml(true);
+  const sb = me.sales_bot || { username: "MedicAccounts_bot", name: "Medic SalesBot" };
+  byId("plan-bot").textContent = `Or buy in Telegram with ${sb.name}`;
+  byId("plan-bot").dataset.buy = sb.username;
+  document.querySelector('[data-acctab="purchases"]').hidden = !me.username;
+  renderMeRows();
+  renderSpecialtyChoice();
+  byId("account-manage").hidden = !me.is_admin;
+  byId("account-logout").hidden = !me.username;
+  showAccountTab(tab);
+}
+
+function showAccountTab(tab) {
+  document.querySelectorAll("[data-acctab]").forEach((b) => {
+    const on = b.dataset.acctab === tab;
+    b.classList.toggle("is-active", on);
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.querySelectorAll("[data-accpane]").forEach((p) => (p.hidden = p.dataset.accpane !== tab));
+  showPlanList(false);
+  meChange(null);
+  if (tab === "purchases") loadPurchases();
+  if (tab === "support") fillContactWays(byId("support-ways"));
+}
+
+function showPlanList(on) {
+  byId("plan-now").hidden = on;
+  byId("plan-choose").hidden = !on;
+  document.querySelector("#login-sheet .login-card").scrollTop = 0;
+}
+
+function renderMeRows() {
+  const box = byId("me-rows"), note = byId("me-note");
+  box.hidden = !me.username;
+  note.hidden = true;
+  if (!me.username) return;
+  const row = (what, label, value, action) => `<div class="access-row"><span>${label}</span><b>${escapeHtml(value)}</b>` +
+    (me.can_change ? `<button class="link-btn" data-change="${what}" aria-label="${action} ${label.toLowerCase()}">${action}</button>` : "") + `</div>`;
+  box.innerHTML = row("username", "Username", me.username, "Change") +
+    row("email", "Email", me.email || "None yet", me.email ? "Change" : "Add") +
+    row("password", "Password", "••••••••", "Change");
+  if (!me.can_change && !me.is_admin) meNote("To change any of these, write to us in Support.");
+}
+
+function meNote(text) {
+  byId("me-note").textContent = text;
+  byId("me-note").hidden = !text;
+}
+
+// One change at a time: { what, ticket, step }. step: "ask" (the new value), "code" (sent to the address on the
+// account), "new" (a new address proves itself with its own code).
+let meState = null;
+
+function meError(text) {
+  byId("me-error").textContent = text || "";
+  byId("me-error").hidden = !text;
+}
+
+function meChange(what) {
+  meState = what ? { what, step: "ask", ticket: "" } : null;
+  byId("me-change").hidden = !what;
+  byId("me-rows").hidden = !!what || !(me && me.username);
+  meError("");
+  ["me-new", "me-current", "me-code", "me-pass"].forEach((id) => (byId(id).value = ""));
+  mePasswordShown(false);
+  if (!what) return;
+  meNote("");
+  if (!me.email && what !== "email") {
+    meChange(null);
+    return meNote("Add your email address first: the code for this change is sent there.");
+  }
+  const input = byId("me-new");
+  input.type = what === "email" ? "email" : "text";
+  input.autocomplete = what === "email" ? "email" : "off";
+  input.maxLength = what === "email" ? 200 : 32;
+  input.placeholder = what === "email" ? "New email address" : "New username";
+  input.setAttribute("aria-label", input.placeholder);
+  drawMeChange();
+  (what === "password" ? byId("me-go") : input).focus();
+}
+
+function drawMeChange(sentTo) {
+  const { what, step } = meState, ask = step === "ask";
+  byId("me-change-title").textContent = { username: "Change your username", email: me.email ? "Change your email" : "Add your email", password: "Change your password" }[what];
+  byId("me-change-hint").textContent = ask
+    ? (me.email ? `We send a code to ${me.email} to confirm it's you.` : "We send a code to this address to confirm it's yours.") +
+      (what === "username" ? " 3 to 32 letters, numbers, dots, dashes or underscores." : "")
+    : (step === "new" && me.email ? "Now confirm the new address. " : "") +
+      `We sent a code to ${sentTo}. It works for 10 minutes. If it isn't there, look in the spam folder.` +
+      (what === "password" ? " Your other devices are logged out after the change." : "");
+  byId("me-new").hidden = !ask || what === "password";
+  byId("me-current").hidden = !ask || !!me.email;
+  byId("me-code").hidden = ask;
+  byId("me-pass").hidden = byId("me-show").hidden = ask || what !== "password";
+  byId("me-go").textContent = ask ? "Email me a code" : what === "email" && step === "code" ? "Continue" : "Save";
+}
+
+function mePasswordShown(on) {
+  byId("me-pass").type = on ? "text" : "password";
+  byId("me-show").textContent = on ? "Hide password" : "Show password";
+  byId("me-show").setAttribute("aria-pressed", String(on));
+}
+
+async function meGo() {
+  const state = meState, btn = byId("me-go");
+  if (!state || btn.disabled) return;
+  let body;
+  if (state.step === "ask") {
+    const value = byId("me-new").value.trim();
+    if (state.what !== "password" && !value) return meError(state.what === "email" ? "Enter your new email address." : "Enter a new username.");
+    if (!me.email && !byId("me-current").value) return meError("Enter your password.");
+    body = { what: state.what, value, password: byId("me-current").value };
+  } else {
+    const code = byId("me-code").value.replace(/\s/g, ""), password = byId("me-pass").value;
+    if (!/^\d{6}$/.test(code)) return meError("Enter the 6-digit code from the email.");
+    if (state.what === "password" && password.length < 8) return meError("Choose a password of 8 characters or more.");
+    body = { ticket: state.ticket, code, password };
+  }
+  btn.disabled = true;
+  meError("");
+  try {
+    const d = await signinPost("/api/account/change", body);
+    if (d.done) {
+      const word = { username: "username", email: "email address", password: "password" }[d.done];
+      me.username = d.username;
+      me.email = d.email;
+      renderAccountUI();
+      byId("account-title").textContent = `Logged in as ${me.username}`;
+      if (meState === state) meChange(null);
+      renderMeRows();
+      meNote(`✓ Your ${word} was changed.` + (d.done === "username" ? " Log in with the new one from now on." : ""));
+      return;
+    }
+    if (meState !== state) return;       // cancelled meanwhile
+    state.ticket = d.ticket;
+    state.step = d.step;
+    byId("me-code").value = "";
+    drawMeChange(d.email);
+    byId("me-code").focus();
+  } catch (e) {
+    if (meState === state) meError(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function loadPurchases() {
+  const box = byId("purchases-list");
+  box.innerHTML = `<p class="muted">Loading…</p>`;
+  try {
+    const { purchases, partial } = await api("/api/account/purchases");
+    box.innerHTML = purchases.length
+      ? purchases.map((p) => {
+        const when = p.bought_at ? Date.parse(/Z|[+-]\d\d:\d\d$/.test(p.bought_at) ? p.bought_at : p.bought_at + "Z") / 1000 : p.at;
+        const small = [when ? fmtDate(when) : "", `Order #${p.order_id}`, p.method || ""].filter(Boolean).join(" · ");
+        return `<div class="purchase"><span><b>${escapeHtml(p.title || "Medical Toolkit")}</b><small>${escapeHtml(small)}</small></span>` +
+          (p.total != null ? `<b>$${escapeHtml(Number(p.total).toFixed(2))}</b>` : "") + `</div>`;
+      }).join("") + (partial ? `<p class="muted">Some details can't be shown right now. Please try again later.</p>` : "")
+      : `<p class="muted">No purchases yet. Plans and credits you buy for this account are listed here.</p>`;
+  } catch (e) {
+    box.innerHTML = `<p class="muted">${escapeHtml(e.message)}</p>`;
+  }
+}
+
+document.querySelectorAll("[data-acctab]").forEach((b) => b.addEventListener("click", () => showAccountTab(b.dataset.acctab)));
+byId("plan-buy").addEventListener("click", () => showPlanList(true));
+byId("plan-back").addEventListener("click", () => showPlanList(false));
+byId("me-rows").addEventListener("click", (e) => { const b = e.target.closest("[data-change]"); if (b) meChange(b.dataset.change); });
+byId("me-go").addEventListener("click", meGo);
+byId("me-cancel").addEventListener("click", () => meChange(null));
+byId("me-show").addEventListener("click", () => mePasswordShown(byId("me-pass").type === "password"));
+["me-new", "me-current", "me-code", "me-pass"].forEach((id) => byId(id).addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const next = id === "me-new" ? byId("me-current") : id === "me-code" ? byId("me-pass") : null;
+  if (next && !next.hidden) next.focus(); else meGo();
+}));
 
 function closeLoginSheet() {
   document.getElementById("login-sheet").hidden = true;

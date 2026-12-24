@@ -94,6 +94,16 @@ async def options() -> dict:
     return _options["data"]
 
 
+async def purchases(units: list) -> dict:
+    """{(order_id, unit): {title, total, method, bought_at}} for units of the Toolkit's own orders the shop still knows."""
+    data = await _call("purchases", {"units": [list(u) for u in units[:200]]}, timeout=10)
+    out = {}
+    for p in data.get("purchases") or []:
+        if isinstance(p, dict):
+            out[(p.get("order_id"), p.get("unit"))] = {k: p.get(k) for k in ("title", "total", "method", "bought_at")}
+    return out
+
+
 @contextlib.contextmanager
 def receipt_slot(ip: str):
     if sum(_uploading.values()) >= RECEIPTS_AT_ONCE or _uploading.get(ip, 0) >= RECEIPTS_AT_ONCE_PER_NET:

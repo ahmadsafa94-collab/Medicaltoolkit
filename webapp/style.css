@@ -1659,3 +1659,21 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .case-voice-ai { font-size: 12px; }
 .case-say { border: 0; background: none; color: var(--link); padding: 6px 8px; margin: -6px 0 -6px 4px; font-size: 16px; cursor: pointer; }
 .case-input-row .btn { min-height: 46px; }
+
+/* The account screen's tabs (owner, 24 Dec 2026) */
+.account-tabs { padding: 0; gap: 5px; margin: 4px 0; }
+.account-tabs .subtab { flex: 1 1 auto; padding: 9px 5px; font-size: 13px; }
+.account-tabs .subtab[hidden], [data-accpane][hidden], #plan-now[hidden], #plan-choose[hidden], .me-change[hidden] { display: none; }
+[data-accpane], #plan-now, #plan-choose, .me-change { display: flex; flex-direction: column; gap: 8px; }
+[data-accpane] .btn { width: 100%; margin-left: 0; margin-right: 0; box-sizing: border-box; }
+#support-ways a { background: var(--button); border-color: var(--button); color: var(--button-text); }
+#support-ways a small { color: inherit; opacity: 0.9; }
+[data-accpane] .link-btn { align-self: flex-start; }
+#me-rows .access-row .link-btn { align-self: center; padding: 7px 12px; }
+.me-change p { margin: 0; }
+.me-change [hidden] { display: none; }
+#plan-list .btn { width: 100%; margin: 10px 0 2px; }
+.as-link { border: 0; background: none; padding: 0; font: inherit; color: var(--link); text-decoration: underline; cursor: pointer; }
+.purchase { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(128, 128, 128, 0.2); font-size: 14px; }
+.purchase span { min-width: 0; overflow-wrap: anywhere; }
+.purchase small { display: block; margin-top: 2px; color: var(--hint); font-size: 12.5px; }

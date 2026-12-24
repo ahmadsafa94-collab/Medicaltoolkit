@@ -4314,6 +4314,9 @@ async def me_endpoint(request: Request):
     out = {"tier": tier, "username": username, "is_admin": admin, "voice_cases": case_voice.state(admin), "full_access": full,
            "library_access": subscriptions.library_access(uid),   # the specialty books: a plan, not a guest or the trial
            "free_account": bool(username) and (accounts.account(username) or {}).get("access") == "free",
+           "email": (accounts.account(username) or {}).get("email") if username else None,
+           # My account: the owner's own login is only changed in Users
+           "can_change": bool(username) and not admin and not accounts.is_admin_account(username) and signup.options()["email"],
            "web": bool(user.get("web")), "web_guest": bool(user.get("guest")),
            "shop_url": panel_link.shop_url(),
            "access": _access_details(uid, admin, username),
@@ -4474,6 +4477,48 @@ async def password_forgot(request: Request):
         raise _signup_error(e)
 
 
+def _own_account(request: Request) -> tuple[dict, str]:
+    """(user, username) of someone logged in to an account."""
+    user = require_user(request)
+    name = None if user.get("guest") else user.get("username") if user.get("web") else accounts.username_for(user["id"])
+    if not name:
+        raise ApiError(status_code=400, detail="Log in to an account first.")
+    return user, name
+
+
+async def account_change(request: Request):
+    """The account screen's My account (signup.change_start / change_finish): {what: username|email|password, value,
+    password} -> {ticket, email, step}: a code was sent; {ticket, code, password} -> {done, username, email}."""
+    user, name = _own_account(request)
+    body = await _json_body(request)
+    ip = _client_ip(request)
+    try:
+        if body.get("ticket"):
+            out = await asyncio.to_thread(signup.change_finish, name, body["ticket"], body.get("code"), body.get("password"), ip,
+                                          _bearer_token(request) if user.get("web") else None,
+                                          None if user.get("web") else user["tg_id"])
+        else:
+            out = await asyncio.to_thread(signup.change_start, name, body.get("what"), body.get("value"), body.get("password"), ip)
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+    return JSONResponse(out)
+
+
+async def account_purchases(request: Request):
+    """The plans and credits bought for this account; the shop adds what each was and its price. Without the shop: the
+    order numbers and dates alone (partial)."""
+    _, name = _own_account(request)
+    mine = await asyncio.to_thread(accounts.purchases, name)
+    details, partial = {}, False
+    if mine:
+        try:
+            details = await checkout.purchases([(p["order_id"], p["unit"]) for p in mine])
+        except checkout.CheckoutError:
+            partial = True
+    return JSONResponse({"purchases": [{**p, **details.get((p["order_id"], p["unit"]), {})} for p in mine], "partial": partial},
+                        headers={"Cache-Control": "no-store"})
+
+
 async def choose_login(request: Request):
     """{choose, username, password} -> {token, username, created}: the login of a new free account."""
     body = await _json_body(request)
@@ -4603,6 +4648,7 @@ async def checkout_options(request: Request):
 
 def _plan_runs(name: str) -> bool:
     """Does this account have a running plan of its own (not only the free trial), so that extra credits count?"""
+    name = accounts.current_name(name)
     uid = accounts.account_data_id(name)
     return bool(uid) and subscriptions._plan(uid)[1] == ("account", name)
 
@@ -4912,7 +4958,7 @@ async def shop_account_renew(request: Request):
     result = await asyncio.to_thread(_account_call, accounts.shop_renew, body.get("username"), tier,
                                      body.get("days"), _text(body, "note", 200))
     await asyncio.to_thread(_shop_bought, body)
-    name = accounts.clean_username(body.get("username"))
+    name = accounts.current_name(accounts.clean_username(body.get("username")))
     await _tell_buyer(body, f"✅ Your plan is active on the account {name}." + _login_hint(body, name))
     return JSONResponse({"username": accounts.clean_username(body.get("username")), **result})
 
@@ -4931,7 +4977,7 @@ async def shop_account_credits(request: Request):
     note = _text(body, "note", 200)
 
     def run():
-        name = accounts.clean_username(body.get("username"))
+        name = accounts.current_name(accounts.clean_username(body.get("username")))
         if not accounts.shop_credits_claim(name, note):
             return name, False
         added = False
@@ -5202,6 +5248,8 @@ routes = [
     Route("/api/web/email/finish", email_signin_finish, methods=["POST"]),
     Route("/api/web/choose", choose_login, methods=["POST"]),
     Route("/api/web/forgot", password_forgot, methods=["POST"]),
+    Route("/api/account/change", account_change, methods=["POST"]),
+    Route("/api/account/purchases", account_purchases, methods=["GET"]),
     Route("/api/web/google/start", google_signin_start, methods=["GET"]),
     Route("/api/web/google/callback", google_signin_callback, methods=["GET"]),
     Route("/api/web/google/finish", google_signin_finish, methods=["POST"]),

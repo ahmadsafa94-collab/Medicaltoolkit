@@ -58,6 +58,9 @@ class Shop(BaseHTTPRequestHandler):
         got.append((self.path, dict(self.headers), body))
         if state["error"]:
             return self._send(*state["error"])
+        if name == "purchases":
+            return self._send(200, {"ok": True, "purchases": [{"order_id": 81, "unit": 2, "title": "Medical Toolkit Pro", "total": 24.99,
+                                                              "method": "Crypto", "bought_at": "2026-12-20T10:00:00", "payer": "x"}]})
         if name != "order" and body.get("token") != TOKEN:
             return self._send(404, {"ok": False, "error": "Order not found."})
         if name in ("order", "method"):
@@ -200,6 +203,20 @@ def _api(base):
     for h in ({}, {"Authorization": "Bearer nope"}, {"X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"}, {"X-Web-Guest": "1"}):
         assert call(base, "order", order, h)[0] == 401, h
     auth = {"Authorization": "Bearer " + _signup_rules(base)}
+    # the account's purchases: only orders applied to it, with what the shop says they were
+    assert call(base, "/api/account/purchases")[0] == 401 or call(base, "/api/account/purchases")[0] == 400
+    assert call(base, "/api/account/purchases", headers=auth) == (200, {"purchases": [], "partial": False})
+    accounts._update("buyer1", lambda a: a.update(shop_orders=["Order #81 unit 2", "Order #80 unit 1"]))
+    _, d = call(base, "/api/account/purchases", headers=auth)
+    assert got[-1][2] == {"units": [[81, 2], [80, 1]]} and got[-1][1]["X-Shop-Key"] == "tkkey" and not d["partial"]
+    assert d["purchases"] == [{"order_id": 81, "unit": 2, "at": None, "title": "Medical Toolkit Pro", "total": 24.99, "method": "Crypto",
+                               "bought_at": "2026-12-20T10:00:00"}, {"order_id": 80, "unit": 1, "at": None}], d
+    state["error"] = (500, {"ok": False})
+    _, d = call(base, "/api/account/purchases", headers=auth)
+    assert d["partial"] and [p["order_id"] for p in d["purchases"]] == [81, 80]
+    state["error"] = None
+    accounts._update("buyer1", lambda a: a.pop("shop_orders"))
+    n = len(got)
     _signup_code(base)
     assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
     assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
@@ -506,6 +523,9 @@ def _browser(base):
             page4.wait_for_selector("#co-form:not([hidden])")
             assert page4.is_checked('#co-who input[value="me"]') and page4.input_value("#co-email") == "doc@b.co"
             assert not tws._visible(page4, "#f-user")
+            page4.goto(base + "/checkout?plan=credits")                    # "Add credits" in the account screen
+            page4.wait_for_selector('#co-packs [aria-pressed="true"]')
+            assert page4.is_visible("#co-packs-box") and page4.locator('#co-plans [aria-pressed="true"]').count() == 0
             page4.click("#co-switch")                                      # another login, or back
             assert not tws._visible(page4, "#co-other-ways")
             page4.click("#co-login-cancel button")

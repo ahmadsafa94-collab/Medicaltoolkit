@@ -253,11 +253,24 @@ def chat_id_for(user_id: int) -> int | None:
     return acct["telegram_id"] if acct else None
 
 
+def _current(data: dict, username) -> str:
+    """The name an account has now, from this one or one it had before (rename): an old name stays its own, so an order
+    placed under it still reaches it. Unknown names come back as they are."""
+    name = str(username or "").strip().lower()
+    if not name or name in data:
+        return name
+    return next((n for n, a in data.items() if name in (a.get("old_names") or [])), name)
+
+
+def current_name(username) -> str:
+    return _current(_load(), username)
+
+
 def account_data_id(username) -> int | None:
     """The data id of an account (disabled or not), or None when there is no such account."""
     with _lock:
         data = _load()
-        acct = data.get(str(username or "").strip().lower())
+        acct = data.get(_current(data, username))
         if acct is None:
             return None
         if not acct.get("web_id"):
@@ -281,7 +294,7 @@ def login(telegram_id: int, username, password) -> str:
     if len(tg_fails) >= _MAX_FAILS_PER_TG:
         raise AccountError("Too many wrong attempts. Try again in 15 minutes.")
     try:
-        name = clean_username(username)
+        name = current_name(clean_username(username))
     except AccountError:
         tg_fails.append(now)
         raise AccountError("Wrong username or password.")
@@ -421,7 +434,7 @@ def create_account(username, password: str | None = None, note: str = "", email=
     now = time.time()
     with _lock:
         data = _load()
-        if name in data:
+        if _current(data, name) in data:
             raise AccountError("That username already exists.")
         if email and any(a.get("email") == email for a in data.values()):
             raise AccountError("Another account already uses that email address. Log in to it, or use another address.")
@@ -441,7 +454,7 @@ def check_free_login(username, password, email) -> tuple[str, str]:
     if not email:
         raise AccountError("Enter your email address.")
     name = clean_username(username)
-    if is_admin_account(name) or name in _load():
+    if is_admin_account(name) or current_name(name) in _load():
         raise AccountError("That username already exists.")
     check_new_password(password)
     return name, email
@@ -462,7 +475,7 @@ def account_for_reset(who) -> tuple[str, str]:
     who = str(who or "").strip()
     if not who:
         raise AccountError("Enter your username or email address.")
-    name = username_by_email(who) if "@" in who else who.lower()
+    name = username_by_email(who) if "@" in who else current_name(who)
     acct = _load().get(name) if name else None
     if not acct:
         raise AccountError("No account has that username or email. Check the spelling, or contact us.")
@@ -594,7 +607,7 @@ def _shop_note_state(note: str, name: str) -> str | None:
     entry = _load_shop_notes().get(note) if note else None
     if not entry:
         return None
-    if entry.get("username") != name:
+    if current_name(entry.get("username")) != name:
         raise AccountError(f"This order was already applied to another account ({entry.get('username')}).")
     return entry.get("state") or "done"
 
@@ -705,7 +718,8 @@ def free_username_for_email(email) -> str:
     base = re.sub(r"[^a-z0-9._-]", "", local).lstrip("._-")[:28] or "member"
     if len(base) < 3:
         base = (base + "member")[:8]
-    taken = set(_load())
+    data = _load()
+    taken = set(data).union(*(a.get("old_names") or [] for a in data.values()))
     if base not in taken:
         return base
     n = 2
@@ -724,6 +738,9 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
     if clean_days(days) is None:
         raise AccountError("Choose a number of days.")
     with _lock:
+        now_called = current_name(name)
+        if now_called != name and _load_shop_notes().get(note):
+            name = now_called       # the order sent again, after its account got another username
         made = _load().get(name)
         if note and made is not None and made.get("note") == note and not _shop_note_state(note, name):
             _set_shop_note(note, name, "done")      # made by this order; the note wasn't written (a crash)
@@ -761,7 +778,7 @@ def shop_renew(username, tier, days, note: str = "") -> dict:
     if d is None:
         raise AccountError("Choose a number of days.")
     note = str(note or "")[:200]
-    name = clean_username(username)
+    name = current_name(clean_username(username))
     with _lock:
         a = _load().get(name) or {}
         if _shop_note_state(note, name) or (note and note in (a.get("shop_orders") or [])):
@@ -804,7 +821,7 @@ def shop_credits_claim(username, note: str) -> bool:
     """Before a credit pack is added: claims the order for this account. False: it was added before (or is being
     added now). Raises for an unknown or disabled account, or an order applied to another account."""
     note = str(note or "")[:200]
-    name = clean_username(username)
+    name = current_name(clean_username(username))
     with _lock:
         a = _load().get(name)
         if a is None:
@@ -828,7 +845,7 @@ def shop_credits_done(username, note: str, added: bool) -> None:
     """After a claimed credit pack: marks it done, or frees the claim when adding failed."""
     note = str(note or "")[:200]
     with _lock:
-        _set_shop_note(note, clean_username(username), "done" if added else None)
+        _set_shop_note(note, current_name(clean_username(username)), "done" if added else None)
 
 
 def set_email(username, email) -> None:
@@ -861,7 +878,8 @@ def find_by_password(password: str) -> list[str]:
 
 def account(username) -> dict | None:
     """The stored record (without the password hash), or None."""
-    a = _load().get(str(username or "").strip().lower())
+    data = _load()
+    a = data.get(_current(data, username))
     if a is None:
         return None
     return {k: v for k, v in a.items() if k != "password"}
@@ -883,7 +901,7 @@ def _update(username: str, fn) -> dict:
     name = clean_username(username)
     with _lock:
         data = _load()
-        acct = data.get(name)
+        acct = data.get(_current(data, name))
         if acct is None:
             raise AccountError("No such account.")
         result = fn(acct) or {}
@@ -913,6 +931,123 @@ def reset_password(username, password: str | None = None) -> str:
 def unlink(username) -> None:
     _update(username, lambda a: a.__setitem__("telegram_id", None))
     log_event(clean_username(username), {"kind": "unlinked"})
+
+
+# --- Changed by the person themselves, in the app's account screen (owner, 24 Dec 2026; signup.change_start) ---
+RENAMES_PER_MONTH = 3
+
+
+def check_rename(username, new) -> str:
+    """The new username as it would be kept, when this account may take it; else AccountError."""
+    data = _load()
+    name, new = _current(data, username), clean_username(new)
+    a = data.get(name)
+    if a is None or is_admin_account(name):
+        raise AccountError("The username of this account can't be changed here.")
+    if new == name:
+        raise AccountError("That is already your username.")
+    if is_admin_account(new) or (_current(data, new) in data and _current(data, new) != name):
+        raise AccountError("That username already exists.")
+    if sum(1 for t in a.get("renamed") or [] if t > time.time() - 30 * 86400) >= RENAMES_PER_MONTH:
+        raise AccountError(f"A username can be changed {RENAMES_PER_MONTH} times in 30 days. Please try again later.")
+    return new
+
+
+def rename(username, new) -> str:
+    """Another username for this account. Its data, plan and sign-ins stay (they hang on its data id); the old name is
+    kept for it: nobody else can take it, and an order placed under it still arrives (_current)."""
+    with _lock:
+        new = check_rename(username, new)
+        data = _load()
+        name = _current(data, username)
+        a = data.pop(name)
+        a["old_names"] = [n for n in a.get("old_names") or [] if n != new] + [name]
+        a["renamed"] = [t for t in a.get("renamed") or [] if t > time.time() - 30 * 86400] + [time.time()]
+        data[new] = a
+        _save(data)
+        with _sessions_lock:
+            sessions = _load_sessions()
+            for s in sessions.values():
+                if s.get("username") == name:
+                    s["username"] = new
+            _save_sessions(sessions)
+    with _log_lock:
+        try:
+            os.replace(os.path.join(_LOG_DIR, f"{name}.jsonl"), os.path.join(_LOG_DIR, f"{new}.jsonl"))
+        except OSError:
+            pass
+    log_event(new, {"kind": "renamed", "detail": f"was {name}"})
+    return new
+
+
+def check_new_email(username, email) -> str:
+    """The address as it would be kept, when this account may take it; else AccountError."""
+    a, mail = account(username), clean_email(email)
+    if a is None or is_admin_account(current_name(username)):
+        raise AccountError("The email address of this account can't be changed here.")
+    if not mail:
+        raise AccountError("Enter your new email address.")
+    if mail == a.get("email"):
+        raise AccountError("That is already the email address of your account.")
+    if email_held(mail):
+        raise AccountError("Another account already uses that email address.")
+    return mail
+
+
+def change_email(username, email) -> str:
+    """The new address was proven by a code sent to it (and the change allowed by one to the old address). It now also
+    signs in by an emailed code, like an account made that way."""
+    with _lock:
+        mail = check_new_email(username, email)
+        release_typed_email(mail)
+
+        def apply(a):
+            a["email"] = mail
+            a["signup"] = a.get("signup") or "email"
+            a.pop("email_typed", None)
+        _update(username, apply)
+    log_event(current_name(username), {"kind": "email_changed"})
+    return mail
+
+
+def password_matches(username, password) -> bool:
+    data = _load()
+    return _check_account(str(password or ""), data.get(_current(data, username)))
+
+
+def change_password(username, password, keep_token: str | None = None, keep_telegram: int | None = None) -> None:
+    """A new password. Signs out every device but the one it was changed on (its website session or Telegram account)."""
+    check_new_password(password)
+    with _lock:
+        name = current_name(username)
+        if name not in _load() or is_admin_account(name):
+            raise AccountError("The password of this account can't be changed here.")
+
+        def apply(a):
+            a["password"] = _hash(password)
+            if a.get("telegram_id") and int(a["telegram_id"]) != int(keep_telegram or 0):
+                a["telegram_id"] = None
+        _update(name, apply)
+        end_web_sessions(name, keep=_token_hash(keep_token) if keep_token else None)
+    log_event(name, {"kind": "password_changed"})
+
+
+_ORDER_NOTE = re.compile(r"Order #(\d{1,12}) unit (\d{1,12})")
+
+
+def purchases(username) -> list[dict]:
+    """The shop orders applied to this very account, newest first: {order_id, unit, at}. Kept on the account itself, so
+    someone who gets a deleted account's username later doesn't see them."""
+    a = account(username)
+    if a is None:
+        return []
+    notes, out = _load_shop_notes(), {}
+    for note in [a.get("note"), *(a.get("shop_orders") or [])]:
+        m = _ORDER_NOTE.fullmatch(str(note or ""))
+        if m:
+            at = (notes.get(note) or {}).get("at") or (a.get("created") if note == a.get("note") else None)
+            out[note] = {"order_id": int(m[1]), "unit": int(m[2]), "at": at}
+    return sorted(out.values(), key=lambda p: (p["order_id"], p["unit"]), reverse=True)
 
 
 def set_disabled(username, disabled: bool) -> None:
@@ -1052,7 +1187,7 @@ def web_login(username, password, client: str, device: str = "") -> tuple[str, s
     if len(client_fails) >= _MAX_FAILS_PER_CLIENT:
         raise AccountError("Too many wrong attempts. Try again in 15 minutes.")
     try:
-        name = clean_username(username)
+        name = current_name(clean_username(username))
     except AccountError:
         client_fails.append(now)
         raise AccountError("Wrong username or password.")
@@ -1108,13 +1243,15 @@ def web_session(token: str) -> dict | None:
         if now - s.get("last_used", 0) > 3600:  # kept fresh without a write per request
             s["last_used"] = now
             _save_sessions(sessions)
-    acct = _load().get(s["username"])
+    data = _load()
+    name = _current(data, s["username"])     # renamed a moment ago
+    acct = data.get(name)
     if acct is None or acct.get("disabled"):
         return None
-    uid = _account_uid(s["username"])
+    uid = _account_uid(name)
     # "tg": the Telegram chat that messages for this session go to, if any.
     tg = acct.get("telegram_id")
-    return {"username": s["username"], "uid": uid, "tg": int(tg) if tg else None}
+    return {"username": name, "uid": uid, "tg": int(tg) if tg else None}
 
 
 def web_logout(token: str) -> None:
@@ -1124,12 +1261,13 @@ def web_logout(token: str) -> None:
             _save_sessions(sessions)
 
 
-def end_web_sessions(username) -> None:
-    """Sign an account out of the website and app on every device."""
+def end_web_sessions(username, keep: str | None = None) -> None:
+    """Sign an account out of the website and app on every device (but the session with the token hash `keep`)."""
     name = str(username or "").strip().lower()
+    names = {name, *((account(name) or {}).get("old_names") or [])}
     with _sessions_lock:
         sessions = _load_sessions()
-        kept = {k: v for k, v in sessions.items() if v.get("username") != name}
+        kept = {k: v for k, v in sessions.items() if v.get("username") not in names or k == keep}
         if len(kept) != len(sessions):
             _save_sessions(kept)
 

@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=105" />
+  <link rel="stylesheet" href="style.css?v=106" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -749,13 +749,28 @@
       </div>
       <div id="account-pane" hidden>
         <h2 id="account-title"></h2>
+        <!-- Four tabs (owner, 24 Dec 2026) -->
+        <div id="account-tabs" class="subtabs account-tabs" role="tablist" aria-label="Account">
+          <button class="subtab" role="tab" data-acctab="me">My account</button>
+          <button class="subtab" role="tab" data-acctab="plan">My plan</button>
+          <button class="subtab" role="tab" data-acctab="purchases">Purchases</button>
+          <button class="subtab" role="tab" data-acctab="support">Support</button>
+        </div>
+        <div data-accpane="me" role="tabpanel">
         <p id="account-sub" class="muted"></p>
-        <div id="account-access" class="account-access"></div>
-        <div id="account-plan" class="account-plan" hidden></div>
-        <div id="account-renew" class="buy-account" hidden>
-          <p><strong id="account-renew-title">Buy or upgrade your plan:</strong></p>
-          <div class="buy-buttons" data-buy-buttons></div>
-          <div class="plan-table" data-plan-table></div>
+        <div id="me-rows" class="access-card" hidden></div>
+        <p id="me-note" class="muted" role="status" hidden></p>
+        <!-- A change, each with an emailed code -->
+        <div id="me-change" class="me-change" hidden>
+          <p><strong id="me-change-title"></strong><br><span id="me-change-hint" class="muted" role="status"></span></p>
+          <input id="me-new" class="drug-input" autocapitalize="off" spellcheck="false" />
+          <input id="me-current" class="drug-input" type="password" autocomplete="current-password" maxlength="128" placeholder="Your password" aria-label="Your password" />
+          <input id="me-code" class="drug-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="6-digit code" aria-label="6-digit code" />
+          <input id="me-pass" class="drug-input" type="password" autocomplete="new-password" maxlength="128" placeholder="New password (8 characters or more)" aria-label="New password, 8 characters or more" />
+          <button id="me-show" class="link-btn" type="button" aria-pressed="false">Show password</button>
+          <p id="me-error" class="error-text" role="alert" hidden></p>
+          <button id="me-go" class="btn ask-send-btn"></button>
+          <button id="me-cancel" class="link-btn" type="button">Cancel</button>
         </div>
         <label class="vol-label" for="account-specialty">My specialty</label>
         <select id="account-specialty" class="ask-select"></select>
@@ -765,9 +780,32 @@
           <select id="account-language" class="ask-select lang-select"></select>
           <p class="muted account-spec-hint">For AI answers (Ask, Drug LookUp, summaries, quizzes) and the bot's messages.</p>
         </div>
-        <button class="btn secondary" data-feedback><svg class="ic" aria-hidden="true"><use href="#i-lightbulb"/></svg> Send feedback / suggestion</button>
         <button id="account-manage" class="btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-users"/></svg> Manage accounts</button>
         <button id="account-logout" class="btn secondary" hidden><svg class="ic" aria-hidden="true"><use href="#i-log-out"/></svg> Log out</button>
+        </div>
+        <div data-accpane="plan" role="tabpanel" hidden>
+          <div id="plan-now">
+            <p id="plan-sub" class="muted"></p>
+            <div id="account-access" class="account-access"></div>
+            <div id="account-plan" class="account-plan" hidden></div>
+            <button id="plan-buy" class="btn"></button>
+            <button id="plan-credits" class="btn secondary" data-buy-plan="credits" hidden><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add credits</button>
+          </div>
+          <div id="plan-choose" hidden>
+            <button id="plan-back" class="link-btn"><svg class="ic" aria-hidden="true"><use href="#i-chevron-left"/></svg> Back</button>
+            <div id="plan-list" class="plan-table"></div>
+            <button id="plan-bot" class="link-btn"></button>
+          </div>
+        </div>
+        <div data-accpane="purchases" role="tabpanel" hidden>
+          <div id="purchases-list" aria-live="polite"></div>
+          <p class="muted">An order that isn't paid or finished yet is on the <button class="as-link" data-checkout>checkout page</button>.</p>
+        </div>
+        <div data-accpane="support" role="tabpanel" hidden>
+          <p class="muted">Questions about your account, a payment or the app? Write to us.</p>
+          <div id="support-ways" class="contact-ways"></div>
+          <button class="btn secondary" data-feedback><svg class="ic" aria-hidden="true"><use href="#i-lightbulb"/></svg> Send feedback / suggestion</button>
+        </div>
       </div>
       <button id="login-close" class="login-close" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
@@ -895,7 +933,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=107"></script>
+  <script src="app.js?v=108"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>
