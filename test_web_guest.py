@@ -123,7 +123,7 @@ def test_web_guest():
     r = c.post("/api/t/ask", headers=GUEST_HDR)
     assert r.status_code == 429 and r.json()["limit"] == "quota" and r.json()["limit_feature"] == "questions", r.text
     assert "guest" in r.json()["detail"]
-    # Saving and uploads: refused as in the Mini App, with their own code.
+    # Notes are free (24 Dec 2026), but only on one's own books: another account's isn't there.
     acct, pw = accounts.create_account("dr.web", "Pw-12345", tier="pro", days=30)
     did = accounts.account_data_id(acct)
     folder = os.path.join(_tmp, str(did), "library")
@@ -132,7 +132,7 @@ def test_web_guest():
         f.write(b"%PDF-1")
     book = library.add_book(did, "Harrison", os.path.join(folder, "Harrison.pdf"), 10)
     r = c.post(f"/api/books/{book}/notes", json={"text": "x"}, headers=GUEST_HDR)
-    assert r.status_code == 403 and r.json()["limit"] == "guest_mode", r.text
+    assert r.status_code == 404, r.text
 
     # 3. A guest can't reach an account's data or the admin's endpoints.
     assert c.get("/api/books", headers=GUEST_HDR).json()["books"] == []
@@ -187,10 +187,16 @@ def test_web_guest():
     assert lc.post("/api/account/logout", headers=GUEST_HDR).status_code == 200
     assert web_guest.COOKIE_NAME not in lc.cookies
 
-    # 6. Limit codes for the other plan limits: a plan's feature (export) and a paid plan's used-up credits.
-    r = c.post("/api/ask/export", json={}, headers={"X-Telegram-Init-Data": init_data(5003)})
-    assert r.status_code == 403 and r.json()["limit"] == "feature", r.text
+    # 6. Limit codes for the other plan limits: a plan's feature (several books at once) and a paid plan's used-up credits.
     err = None
+    try:
+        try:
+            subscriptions.require_feature(5003, "multi_book")
+        except subscriptions.FeatureNotInPlan as e:
+            raise webapp_api.ApiError(status_code=403, detail=str(e))
+    except webapp_api.ApiError as e:
+        err = e
+    assert err is not None and webapp_api._limit_info(err) == {"limit": "feature", "limit_feature": "multi_book"}
     try:
         try:
             raise subscriptions.CreditsExhausted("pro", time.time() + 86400)

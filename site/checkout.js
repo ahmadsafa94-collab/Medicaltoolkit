@@ -5,8 +5,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var TIERS = { basic: ["Basic", "150 AI credits a month, up to 5 books"], pro: ["Pro", "350 AI credits a month, up to 30 books, exports"],
-                max: ["Max", "700 AI credits a month, unlimited books, exports"] };
+  var TIERS = { basic: ["Basic", "150 AI credits a month, up to 5 books"], pro: ["Pro", "350 AI credits a month, up to 30 books, ask several at once"],
+                max: ["Max", "700 AI credits a month, unlimited books, ask several at once"] };
   var ORDERS_KEY = "mtk_orders", opts = null, order = null, token = "", timer = 0;
   var run = 0, keep = "";   // run: a late answer never opens its view over a newer one; keep: whose login ended while ordering
   var pick = { days: 30, item: "", who: "me", method: "" };

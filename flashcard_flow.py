@@ -455,12 +455,6 @@ async def _advance(callback: CallbackQuery, state: FSMContext):
 async def handle_export(callback: CallbackQuery):
     book_id = callback.data.split(":", 2)[2]
     user_id = accounts.data_uid(callback.from_user.id)
-    try:
-        subscriptions.require_feature(user_id, "export")
-    except subscriptions.FeatureNotInPlan as e:
-        await callback.answer()
-        await callback.message.answer(str(e))
-        return
     await callback.answer("Building .apkg...")
     book = library.usable_book(user_id, book_id)
     if book is None:

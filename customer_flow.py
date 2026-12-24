@@ -62,7 +62,7 @@ def _plans_text() -> str:
         info = TIERS[t]
         prices = " · ".join(f"{days // 30} mo ${p}" if days < 365 else f"1 yr ${p}"
                             for days, p in sorted(info["prices_usd"].items()) if days in SALE_DURATIONS)
-        extras = [label for key, label in (("multi_book", "multi-book"), ("export", "export"))
+        extras = [label for key, label in (("multi_book", "multi-book"),)
                   if info.get(key)]
         lines.append(
             f"\n*{info['label']}* -- {prices}\n"

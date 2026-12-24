@@ -301,7 +301,6 @@ SALES_BOT_NAME = "Medic SalesBot"
 # What else a tier sets:
 #   shelf_books  books kept on the shelf at once (None = unlimited)
 #   multi_book   asking several books in one question
-#   export       PDF / Anki exports
 #   daily_cases  patient practice cases a day (case_practice.py). A cap
 #                on top of credits: one case is a whole conversation, so
 #                this keeps a heavy user's month of credits from going on
@@ -329,7 +328,6 @@ TIERS = {
         "monthly_credits": 150,
         "shelf_books": 5,
         "multi_book": False,
-        "export": False,
         "devices": 1,
         "prices_usd": {30: 5, 90: 12, 180: 16, 365: 29},
     },
@@ -340,7 +338,6 @@ TIERS = {
         "monthly_credits": 350,
         "shelf_books": 30,
         "multi_book": True,
-        "export": True,
         "devices": 1,
         "prices_usd": {30: 10, 90: 25, 180: 34, 365: 59},
     },
@@ -351,7 +348,6 @@ TIERS = {
         "monthly_credits": 700,
         "shelf_books": None,
         "multi_book": True,
-        "export": True,
         "devices": 1,
         "prices_usd": {30: 19, 90: 49, 180: 69, 365: 119},
     },

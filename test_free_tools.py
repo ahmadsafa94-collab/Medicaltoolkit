@@ -1,7 +1,7 @@
 """
 Owner, 24 Dec 2026: what costs nothing is free for everyone (interaction checks, patient lists, drug look-up,
 calculators), the AI keeps its limits; the trial's welcome has big buttons; a window that is open keeps the page behind it
-still; a wrong address gets a page, the app's own calls keep JSON; the website can be zoomed.
+still; exports, highlights, notes and bookmarks need no plan; a wrong address gets a page, the app's own calls keep JSON; the website can be zoomed.
 Run: python test_free_tools.py  (prints "FREE TOOLS OK"), or with pytest.
 """
 import os
@@ -56,6 +56,41 @@ def _api():
     for path, h in (("/api/nope", html), ("/api/books/zz", html), ("/nope", {"Accept": "*/*"})):
         r = c.get(path, headers=h)
         assert "detail" in r.json(), (path, r.text[:100])
+
+
+def _marks_and_files():
+    """Owner, 24 Dec 2026: highlights, notes, bookmarks and PDF / Anki files are free for everyone (no AI in them)."""
+    import flashcards
+    import library
+    c = TestClient(webapp_api.app, base_url="https://testserver", raise_server_exceptions=False, headers={**GUEST, "X-Deliver": "download"})
+    gid = web_guest.new_guest("203.0.113.78")
+    c.cookies.set(web_guest.COOKIE_NAME, web_guest.make_cookie(gid))
+    assert subscriptions.tier_of(gid) is None
+    bid = library.add_book(gid, "Mine", "/x/mine.pdf", 30)
+    b = f"/api/books/{bid}"
+    before = subscriptions.usage_summary(gid)["usage"]
+    assert c.post(f"{b}/notes", json={"text": "remember", "page": 3}).status_code == 200
+    hl = {"page": 2, "text": "murmur", "color": "yellow", "anchor": {"s": 1, "so": 0, "e": 1, "eo": 6}}
+    r = c.post(f"{b}/highlights", json=hl); assert r.status_code == 200, r.text
+    assert c.patch(f"{b}/highlights/{r.json()['id']}", json={"color": "blue"}).status_code == 200
+    r = c.post(f"{b}/bookmark", json={"page": 4}); assert r.status_code == 200, r.text
+    flashcards.add_cards(gid, bid, "Mine", "Heart", [0], [{"front": "S3?", "back": "Volume overload"}])
+    for path, body, magic in ((f"{b}/highlights/export", {}, b"%PDF"), (f"{b}/flashcards/export-pdf", {}, b"%PDF"),
+                              (f"{b}/flashcards/export", {}, b"PK"), (f"{b}/summarize/export", {"title": "Heart", "text": "Text"}, b"%PDF")):
+        r = c.post(path, json=body); assert r.status_code == 200 and r.content.startswith(magic), (path, r.status_code, r.text[:200])
+    pid = c.post("/api/patients", json={"label": "P", "drugs": [{"name": "Warfarin"}, {"name": "Ibuprofen"}]}).json()
+    r = c.post(f"/api/patients/{(pid.get('patient') or pid)['id']}/export", json={}); assert r.status_code == 200 and r.content.startswith(b"%PDF"), r.text[:200]
+    assert subscriptions.usage_summary(gid)["usage"] == before   # nothing of the AI's was used
+    # an hour's limit, for the server's sake; the next person isn't held up
+    codes = [c.post(f"{b}/highlights/export", json={}).status_code for _ in range(56)]
+    assert codes == [200] * 55 + [429], codes
+    webapp_api._export_calls.clear()
+    # a plan's texts: no word of exports as a reason to buy; what costs money still needs one
+    for t in ("basic", "pro", "max"): assert "export" not in subscriptions.TIERS[t]
+    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "site", "pages", "plans.html"), encoding="utf-8").read()
+    assert "<li>PDF and Anki exports</li>" not in page and "exports are free too" in page
+    for f in ("summaries", "quizzes", "flashcards", "cases", "books"): assert subscriptions.limit_for(None, f) == 0, f
+    assert c.post(f"{b}/index", json={}).status_code == 402
 
 
 def _swipe(cdp, x, y, dist):
@@ -127,6 +162,7 @@ def _browser(browser, url):
 
 def test_free_tools():
     _api()
+    _marks_and_files()
     exe = tws._chromium()
     if not exe:
         print("no Chromium: the browser part is skipped"); return

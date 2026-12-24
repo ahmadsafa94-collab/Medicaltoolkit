@@ -95,10 +95,10 @@ FEATURE_LABELS = {
     "interactions": "drug interaction checks",
     "cases": "patient practice cases",
 }
-# Tier features that are on or off (config.TIERS), as customers read them.
+# Tier features that are on or off (config.TIERS), as customers read them. Exports (PDF, Anki), highlights, notes and
+# bookmarks are free for everyone since 24 Dec 2026 (owner: they use no AI).
 TIER_FEATURE_LABELS = {
     "multi_book": "Asking several books at once",
-    "export": "Exporting (PDF and Anki)",
 }
 
 SALES_BOT = f"@{SALES_BOT_USERNAME}"
@@ -178,7 +178,7 @@ class GuestNetworkLimit(QuotaExceeded):
 
 
 class FeatureNotInPlan(Exception):
-    """Raised when the user's tier doesn't include a feature (multi-book, export)."""
+    """Raised when the user's tier doesn't include a feature (multi-book)."""
 
     def __init__(self, feature: str, tier: str | None):
         self.feature = feature
@@ -426,7 +426,7 @@ LIBRARY_LOCKED = "The specialty books come with a plan: Basic, Pro or Max."
 
 
 def has_feature(user_id: int, feature: str) -> bool:
-    """A tier on/off feature (multi_book, export). The admin has all; guests none."""
+    """A tier on/off feature (multi_book). The admin has all; guests none."""
     tier = tier_of(user_id)
     if tier == "admin":
         return True

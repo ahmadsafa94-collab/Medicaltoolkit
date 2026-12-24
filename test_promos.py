@@ -75,7 +75,7 @@ def main() -> None:
     m = me(101)
     assert m["tier"] == "premium" and m["plan"]["tier"] == "basic" and m["plan"]["shelf_limit"] == 5, m["plan"]
     assert m["promo"]["kind"] == "trial" and m["promo"]["days_left"] == 3, m.get("promo")
-    assert m["plan"]["credits"]["monthly"] == TRIAL_CREDITS and m["plan"]["features"]["export"] is False
+    assert m["plan"]["credits"]["monthly"] == TRIAL_CREDITS and m["plan"]["features"] == {"multi_book": False}
     assert len(sent) == 1 and sent[0][0] == 101 and sent[0][1].startswith("🎁 You have 3 days of Medical Toolkit Basic free:")
     sub = subscriptions.get_status(101)
     assert sub["premium_source"] == "trial" and abs(sub["premium_until"] - time.time() - 3 * DAY) < 60
@@ -274,7 +274,7 @@ def main() -> None:
     subscriptions.consume(401, "questions")
     subscriptions.check(402, "questions")
     try:
-        subscriptions.require_feature(401, "export")
+        subscriptions.require_feature(401, "multi_book")
     except subscriptions.FeatureNotInPlan:
         pass
     got = {(w, k) for w, k, _ in __import__("sqlite3").connect(funnel._path()).execute("SELECT * FROM events")}

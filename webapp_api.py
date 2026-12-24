@@ -145,8 +145,8 @@ def _limit_info(exc: BaseException) -> dict:
     {"limit": code, "limit_feature": feature} for an error that is a plan limit
     (else {}). Codes: quota (a guest's daily/weekly cap), network (a website
     guest's network used today's guest allowance), credits (a plan's credits),
-    feature (not in the plan: multi-book, export), shelf, guest_mode (saving,
-    uploads, exports: not for guests), plan (needs a plan), guest_sessions
+    feature (not in the plan: multi-book), shelf, guest_mode (uploads:
+    not for guests), plan (needs a plan), guest_sessions
     (too many guest starts). Most come from the subscriptions exception the
     ApiError was raised while handling (its __context__), so no call site has
     to say it twice.
@@ -183,7 +183,7 @@ async def _api_error_handler(request: Request, exc: HTTPException):
     if exc.status_code in (402, 403, 429):
         body.update(_limit_info(exc))
         if body.get("limit"):
-            import funnel   # 📊 "hit a limit" (saving / uploads / exports in guest mode come only through here)
+            import funnel   # 📊 "hit a limit" (uploads in guest mode come only through here)
             funnel.record(_request_user_id.get(), "limit")
     return JSONResponse(body, status_code=exc.status_code)
 
@@ -2471,21 +2471,30 @@ async def _deliver_file(request: Request, user: dict, data: bytes, filename: str
         )
     return JSONResponse({"sent": True})
 
-def _plan_only(endpoint, feature: str):
-    """The endpoint needs a tier feature (config.TIERS: multi_book, export): 403 with what to buy otherwise."""
+
+_EXPORTS_PER_HOUR = 60
+_export_calls: dict[int, list[float]] = {}
+
+
+def _export(endpoint):
+    """PDF / Anki files are free for everyone (owner, 24 Dec 2026: no AI in them, only our own server's work), so only
+    how many one person makes in an hour is limited."""
     async def guarded(request: Request):
-        user = require_user(request)
-        try:
-            subscriptions.require_feature(user["id"], feature)
-        except subscriptions.FeatureNotInPlan as e:
-            raise ApiError(status_code=403, detail=str(e))
+        uid, now = require_user(request)["id"], time.time()
+        if len(_export_calls) > 5000:   # forget who hasn't exported in the last hour
+            for k in [k for k, v in _export_calls.items() if now - v[-1] >= 3600]:
+                del _export_calls[k]
+        calls = [t for t in _export_calls.get(uid, []) if now - t < 3600]
+        if len(calls) >= _EXPORTS_PER_HOUR:
+            raise ApiError(status_code=429, detail="That's a lot of files in one hour. Please try again later.")
+        _export_calls[uid] = calls + [now]
         return await endpoint(request)
     guarded.__name__ = endpoint.__name__
     return guarded
 
 
 def _full_only(endpoint, what: str):
-    """Guests can't save or export: the endpoint answers 403 with a pointer to logging in."""
+    """Not for guests: the endpoint answers 403 with a pointer to logging in."""
     async def guarded(request: Request):
         user = require_user(request)
         if not has_full_access(user["id"]):
@@ -5178,17 +5187,17 @@ routes = [
     Route("/api/books/{book_id}", delete_book, methods=["DELETE"]),
     Route("/api/books/{book_id}/rename", rename_book, methods=["POST"]),
     Route("/api/books/{book_id}/cover", set_cover_color, methods=["POST"]),
-    Route("/api/books/{book_id}/bookmark", _full_only(set_bookmark, "Saving bookmarks"), methods=["POST"]),
+    Route("/api/books/{book_id}/bookmark", set_bookmark, methods=["POST"]),
     Route("/api/books/{book_id}/file", get_book_file, methods=["GET"]),
     Route("/api/books/{book_id}/jobs/{job_type}", get_job_status, methods=["GET"]),
     Route("/api/jobs", list_user_jobs, methods=["GET"]),
     Route("/api/books/{book_id}/chapters", divide_into_chapters, methods=["POST"]),
     Route("/api/books/{book_id}/chapters/send", _full_only(send_chapter_files, "Sending chapter files"), methods=["POST"]),
     Route("/api/books/{book_id}/summarize", summarize, methods=["POST"]),
-    Route("/api/books/{book_id}/summarize/export", _plan_only(export_summary_pdf, "export"), methods=["POST"]),
+    Route("/api/books/{book_id}/summarize/export", _export(export_summary_pdf), methods=["POST"]),
     Route("/api/books/{book_id}/index", index_book, methods=["POST"]),
     Route("/api/books/{book_id}/ask", ask_book, methods=["POST"]),
-    Route("/api/books/{book_id}/ask/export", _plan_only(export_answer_pdf, "export"), methods=["POST"]),
+    Route("/api/books/{book_id}/ask/export", _export(export_answer_pdf), methods=["POST"]),
     Route("/api/books/{book_id}/qa/sessions", list_qa_sessions_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/qa/sessions/{session_id}", get_qa_session_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/case", create_case, methods=["POST"]),
@@ -5199,27 +5208,27 @@ routes = [
     Route("/api/cases/{case_id}/hear", case_hear, methods=["POST"]),
     Route("/api/cases/{case_id}/say/{index:int}", case_say, methods=["GET"]),
     Route("/api/cases/{case_id}/finish", case_finish, methods=["POST"]),
-    Route("/api/cases/{case_id}/export", _plan_only(case_export, "export"), methods=["POST"]),
+    Route("/api/cases/{case_id}/export", _export(case_export), methods=["POST"]),
     Route("/api/calculators", calc_catalog, methods=["GET"]),
     Route("/api/calculators/{calc_id}", calc_compute, methods=["POST"]),
     Route("/api/books/{book_id}/quiz", create_quiz, methods=["POST"]),
     Route("/api/books/{book_id}/quiz/attempts", save_quiz_attempt_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/quiz/attempts", list_quiz_attempts_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/quiz/attempts/{attempt_id}", get_quiz_attempt_endpoint, methods=["GET"]),
-    Route("/api/books/{book_id}/quiz/attempts/{attempt_id}/export", _plan_only(export_quiz_attempt_pdf, "export"), methods=["POST"]),
-    Route("/api/books/{book_id}/flashcards/export-pdf", _plan_only(export_flashcards_pdf, "export"), methods=["POST"]),
+    Route("/api/books/{book_id}/quiz/attempts/{attempt_id}/export", _export(export_quiz_attempt_pdf), methods=["POST"]),
+    Route("/api/books/{book_id}/flashcards/export-pdf", _export(export_flashcards_pdf), methods=["POST"]),
     Route("/api/books/{book_id}/flashcards", list_flashcards_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/flashcards", delete_flashcards_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/flashcards/generate", generate_flashcards_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/flashcards/review", review_flashcard_endpoint, methods=["POST"]),
-    Route("/api/books/{book_id}/flashcards/export", _plan_only(export_flashcards_endpoint, "export"), methods=["POST"]),
+    Route("/api/books/{book_id}/flashcards/export", _export(export_flashcards_endpoint), methods=["POST"]),
     Route("/api/books/{book_id}/notes", list_notes_endpoint, methods=["GET"]),
-    Route("/api/books/{book_id}/notes", _full_only(add_note_endpoint, "Saving notes"), methods=["POST"]),
+    Route("/api/books/{book_id}/notes", add_note_endpoint, methods=["POST"]),
     Route("/api/books/{book_id}/notes/{note_id}", delete_note_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/highlights", list_highlights_endpoint, methods=["GET"]),
-    Route("/api/books/{book_id}/highlights", _full_only(add_highlight_endpoint, "Highlighting"), methods=["POST"]),
-    Route("/api/books/{book_id}/highlights/export", _plan_only(export_highlights_pdf, "export"), methods=["POST"]),
-    Route("/api/books/{book_id}/highlights/{hl_id}", _full_only(update_highlight_endpoint, "Highlighting"), methods=["PATCH"]),
+    Route("/api/books/{book_id}/highlights", add_highlight_endpoint, methods=["POST"]),
+    Route("/api/books/{book_id}/highlights/export", _export(export_highlights_pdf), methods=["POST"]),
+    Route("/api/books/{book_id}/highlights/{hl_id}", update_highlight_endpoint, methods=["PATCH"]),
     Route("/api/books/{book_id}/highlights/{hl_id}", delete_highlight_endpoint, methods=["DELETE"]),
     Route("/api/books/{book_id}/search", search_book_endpoint, methods=["GET"]),
     Route("/api/books/{book_id}/explain", explain_selection_endpoint, methods=["POST"]),
@@ -5233,7 +5242,7 @@ routes = [
     Route("/api/patients/{patient_id}", patient_delete, methods=["DELETE"]),
     Route("/api/patients/{patient_id}/review", patient_review, methods=["POST"]),
     Route("/api/patients/{patient_id}/dismiss", patient_dismiss, methods=["POST"]),
-    Route("/api/patients/{patient_id}/export", _plan_only(patient_export, "export"), methods=["POST"]),
+    Route("/api/patients/{patient_id}/export", _export(patient_export), methods=["POST"]),
     Route("/api/drugs/interactions", drug_interactions, methods=["POST"]),
     Route("/api/drugs/ask", drug_ask, methods=["POST"]),
     Route("/api/drugs/websites", drug_websites, methods=["GET"]),
@@ -5289,7 +5298,7 @@ routes = [
     Route("/api/ask/topics", ask_topics, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic, methods=["GET"]),
     Route("/api/ask/topics/{topic_id}", ask_topic_delete, methods=["DELETE"]),
-    Route("/api/ask/export", _plan_only(ask_export, "export"), methods=["POST"]),
+    Route("/api/ask/export", _export(ask_export), methods=["POST"]),
     Route("/api/admin/web/sites", web_sites, methods=["GET"]),
     Route("/api/admin/web/sites/{site_id}", web_site_update, methods=["POST"]),
     Route("/api/admin/web/sites/{site_id}", web_site_delete, methods=["DELETE"]),

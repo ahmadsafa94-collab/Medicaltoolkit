@@ -7042,7 +7042,7 @@ function planTableHtml(choose = false) {
     .join("");
   const packs = (me && me.credit_packs) || (plansPublic && plansPublic.credit_packs) || [];
   return plans.map((p) => {
-    const extras = [p.multi_book && "ask several books at once", p.export && "PDF & Anki export"].filter(Boolean);
+    const extras = [p.multi_book && "ask several books at once"].filter(Boolean);
     const lines = [
       "All the specialty books, to read and to ask",
       `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
@@ -7110,7 +7110,7 @@ function planUsageHtml(plan) {
   if (!plan || plan.tier === "admin") return "";
   if (plan.credits && !plan.credits.unlimited) {
     const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
-      .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
+      .map(([f]) => ({ multi_book: "asking several books at once" }[f] || f));
     const caseLimit = (plan.limits || {}).cases;
     const caseRow = caseLimit != null
       ? `<div class="access-card"><div class="access-row${((plan.usage || {}).cases || 0) >= caseLimit ? " is-full" : ""}">${ic("stethoscope")}<span>Patient cases today</span>` +
@@ -7128,7 +7128,7 @@ function planUsageHtml(plan) {
       `<b>${limit == null ? `${used} · no limit` : `${used} / ${limit}`}</b></div>`;
   });
   const missing = Object.entries(plan.features || {}).filter(([, on]) => !on)
-    .map(([f]) => ({ multi_book: "asking several books at once", export: "PDF & Anki export" }[f] || f));
+    .map(([f]) => ({ multi_book: "asking several books at once" }[f] || f));
   return `<div class="access-card">${rows.join("")}</div>` +
     (missing.length ? `<p class="muted">Not in your plan: ${escapeHtml(missing.join(", "))}.</p>` : "");
 }
@@ -7185,7 +7185,7 @@ async function fillContactWays(box) {
 
 // ---------------------------------------------------------------------
 // Upgrade to keep going: whenever a plan limit is hit (a guest's daily
-// questions or weekly interaction checks, saving/uploads/exports in guest
+// questions, uploads in guest
 // mode, a feature not in the plan, used-up credits, an ended plan), the
 // server's error carries a "limit" code and this sheet lists the plans
 // with where to buy them.
@@ -7389,7 +7389,7 @@ function renderAccountPane(tab) {
   byId("plan-sub").textContent = me.is_admin
     ? "You have full access."
     : me.free_account
-      ? "You have a free account. A plan opens the specialty books, more AI, uploads and exports."
+      ? "You have a free account. A plan opens the specialty books, more AI and uploading your own books."
       : me.tier === "expired" ? "Your plan has ended, so guest limits apply for now." : "";
   byId("account-access").innerHTML = accessDetailsHtml(me.access);
   const planBox = byId("account-plan");

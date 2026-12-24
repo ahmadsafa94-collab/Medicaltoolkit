@@ -200,7 +200,7 @@ clinical judgement.</p>
   <li>The app writes flashcards from that text.</li>
   <li>Review them and rate each one <b>Again</b>, <b>Hard</b>, <b>Good</b> or <b>Easy</b>. The app brings each
     card back when it is due, using the SM-2 spaced-repetition method that Anki is built on.</li>
-  <li>On Pro and Max, export the deck to Anki.</li>
+  <li>Export the deck to Anki, on any plan.</li>
 </ol>
 <h2>Summaries and quizzes from the same chapter</h2>
 <p>From the same chapters you can make a <b>summary</b> of the key points, management steps and pitfalls, and a
@@ -208,7 +208,7 @@ clinical judgement.</p>
 results are kept, so you can see what to go back to.</p>
 """,
         "faq": [
-            ("Can I export to Anki?", "Yes, on the Pro and Max plans."),
+            ("Can I export to Anki?", "Yes, on every plan and in the free trial."),
             ("Do flashcards use credits?", "Making flashcards, summaries and quizzes uses AI credits from your plan. "
              "Reviewing your cards doesn't."),
             ("Can I try it free?", "Yes: 3 days of Basic with 50 AI credits, no payment and no sign-up."),
