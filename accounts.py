@@ -448,24 +448,34 @@ def create_free(email, how: str) -> str:
     return name
 
 
-def create_free_login(username, password, email) -> str:
-    """A free account with a username, password and email of the person's own choice (signup.password_account, before
-    buying a plan). The email is required (owner, 24 Dec 2026) but only typed, never proven ("email_typed"): it finds no
-    iMD bonus while the account is free (promos._account_for) and never signs anyone in. Returns the username."""
+def check_free_login(username, password, email) -> tuple[str, str]:
+    """(username, email) as they'd be kept, when a new free account can have them (create_free_login); else AccountError."""
     email = clean_email(email)
     if not email:
         raise AccountError("Enter your email address.")
+    name = clean_username(username)
+    if is_admin_account(name) or name in _load():
+        raise AccountError("That username already exists.")
+    if len(str(password or "")) < 8:
+        raise AccountError("Choose a password of 8 characters or more.")
+    if len(str(password)) > 128:
+        raise AccountError("That password is too long.")
+    return name, email
+
+
+def create_free_login(username, password, email, proven: bool = False) -> str:
+    """A free account with a username, password and email of the person's own choice (signup.password_account, before
+    buying a plan). The email is required (owner, 24 Dec 2026). proven: a code sent to it was entered, so it also signs
+    in by an emailed code or Google ("signup"). Else it is only typed ("email_typed"): it finds no iMD bonus while the
+    account is free (promos._account_for) and never signs anyone in. Returns the username."""
     with _lock:
-        name = clean_username(username)
-        if is_admin_account(name):
-            raise AccountError("That username already exists.")
-        if len(str(password or "")) < 8:
-            raise AccountError("Choose a password of 8 characters or more.")
-        if len(str(password)) > 128:
-            raise AccountError("That password is too long.")
-        create_account(name, str(password or ""), note="Signed up on the website (password)", email=email, days=1, tier="basic")
+        name, email = check_free_login(username, password, email)
+        if proven:
+            release_typed_email(email)
+        create_account(name, str(password), note="Signed up on the website (password)", email=email, days=1, tier="basic")
         now = time.time()
-        _update(name, lambda a: a.update(access="free", email_typed=True, access_days=0, expires_at=now))
+        mark = {"signup": "email"} if proven else {"email_typed": True}
+        _update(name, lambda a: a.update(access="free", access_days=0, expires_at=now, **mark))
     return name
 
 

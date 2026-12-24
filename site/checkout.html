@@ -11,8 +11,8 @@
 <link rel="canonical" href="https://medicaltoolkit.app/checkout">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
 <link rel="stylesheet" href="/site/landing.css?v=11">
-<link rel="stylesheet" href="/site/checkout.css?v=2">
-<script src="/site/checkout.js?v=4" defer></script>
+<link rel="stylesheet" href="/site/checkout.css?v=3">
+<script src="/site/checkout.js?v=5" defer></script>
 </head>
 <body class="co">
 <header class="top">
@@ -31,7 +31,13 @@
 
   <form id="co-login" class="co-card co-form2" hidden novalidate>
     <h1 id="co-login-title">First, your account</h1>
-    <p>Create an account or log in. Then you choose your plan and how to pay.</p>
+    <p id="co-login-intro">Create an account or log in. Then you choose your plan and how to pay.</p>
+    <div id="co-code-box" hidden>
+      <p id="co-code-sent" role="status"></p>
+      <label>Code from the email
+        <input id="co-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+    </div>
+    <div id="co-login-fields">
     <div class="co-seg" role="group" aria-label="Account">
       <button type="button" data-mode="new">Create an account</button>
       <button type="button" data-mode="old">Log in</button>
@@ -43,8 +49,11 @@
         <button type="button" id="co-eye" aria-pressed="false">Show</button></span></label>
     <label id="f-mail">Email
       <input id="co-mail" type="email" autocomplete="email" inputmode="email" maxlength="200"></label>
+    </div>
     <p id="co-login-error" class="co-error" role="alert" hidden></p>
     <button type="submit" class="btn btn-main btn-lg" id="co-login-go">Create my account</button>
+    <p id="co-code-links" class="co-links" hidden><button type="button" class="co-link" id="co-code-again">Send a new code</button>
+      <button type="button" class="co-link" id="co-code-back">Change my email or username</button></p>
     <p id="co-other-ways" hidden><a href="/webapp/?login=1" id="co-other-link">Use Google or an email code instead</a></p>
     <p id="co-login-cancel" hidden><button type="button" class="co-link">Back</button></p>
     <p class="co-msg" id="co-guest-note" hidden>You're using the app as a guest. Books you uploaded as a guest don't come along when

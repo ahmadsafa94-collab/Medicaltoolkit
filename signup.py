@@ -14,7 +14,8 @@ Both prove who owns the email address, and the address is what an account is fou
 A plan is bought for the free account by its username (shop: Renewal, accounts.shop_renew) and keeps
 everything in it. A new account can't be bought with its email: that would let anyone who types it in.
 
-A third way needs no keys: a username, password and email typed on the checkout page (password_account). That email is
+A third way: a username, password and email on the checkout page (password_account). With the email key set a code sent to
+the address must be entered (owner, 24 Dec 2026), and the account is then like one made by a code. Without it the address is
 not proven: it signs nobody in, and while that account is free it gives way to whoever proves the address or buys with it
 (accounts.release_typed_email).
 
@@ -278,19 +279,39 @@ def _session(name: str, how: str, guest_id: int | None, device: str, created: bo
             "guest_moved": moved}
 
 
-def password_account(username, password, email, guest_id: int | None, ip: str, device: str = "") -> dict:
-    """A free account with a username, password and (typed, not proven) email, made on the checkout before buying (owner, 23 Dec 2026: "a signup or
-    login should be required"). Needs no keys. Same limits as the other new accounts, and as sign_in's answer."""
+def password_account(username, password, email, ticket, code, guest_id: int | None, ip: str, device: str = "") -> dict:
+    """A free account with a username, password and email, made on the checkout before buying (owner, 23 Dec 2026: "a
+    signup or login should be required"). With the email key set the address must be confirmed: the first call sends a
+    code and answers {ticket}, the second brings both back; the account gets the address the code proved, whatever is
+    typed by then. Without the key the typed address is taken as it is. Answers like sign_in once the account is made."""
     net = promos._net_key(ip)
     if not _allowed([(f"newtry:{net}", PASSWORD_TRIES_PER_NETWORK, 3600)]):    # it also tells whether a username is taken
         raise SignupError("Too many tries. Please wait a while and try again.")
-    with _lock:
+    email = email if isinstance(email, str) else ""
+    confirm = options()["email"]
+
+    def room(count: bool = False) -> None:
         now = time.time()
         keys = ((f"new:{net}", NEW_ACCOUNTS_PER_NETWORK), ("newpw:all", PASSWORD_ACCOUNTS_PER_DAY))
         if any(sum(1 for t in _hits.get(k, ()) if t > now - 86400) >= n for k, n in keys):
             raise SignupError("Too many new accounts today. Please try again tomorrow, or log in to an account you have.")
-        name = accounts.create_free_login(username, password, email if isinstance(email, str) else "")     # a refused username or password uses nothing up
-        _allowed([(k, n, 86400) for k, n in keys])
+        if count:
+            _allowed([(k, n, 86400) for k, n in keys])
+
+    if confirm and not ticket:
+        with _lock:
+            room()
+            _, address = accounts.check_free_login(username, password, email)
+            if accounts.email_held(address):
+                raise SignupError("Another account already uses that email address. Log in to it, or use another address.")
+        return {"ticket": email_start(address, ip), "email": address, "guest_moved": False}
+    with _lock:
+        room()
+        accounts.check_free_login(username, password, email)     # before the code is used up: it works once
+        if confirm:
+            email = email_check(ticket, code)
+        name = accounts.create_free_login(username, password, email, proven=confirm)     # a refused one uses nothing up
+        room(count=True)
     return _session(name, "password", guest_id, device, True)
 
 

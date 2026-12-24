@@ -4403,10 +4403,12 @@ async def signin_options(request: Request):
 
 
 async def password_signup(request: Request):
-    """{username, password, email} -> {token, username, created}: a free account, made before buying a plan (site/checkout.js)."""
+    """{username, password, email} -> {ticket, email}: a code was sent there; again with {ticket, code} -> {token,
+    username, created}: a free account, made before buying a plan (site/checkout.js). Without the email key at once."""
     body = await _json_body(request)
     try:
-        return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"), body.get("email"))
+        return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"), body.get("email"),
+                                body.get("ticket"), body.get("code"))
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)
 

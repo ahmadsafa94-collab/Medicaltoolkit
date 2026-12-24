@@ -24,7 +24,7 @@ OPTIONS = {"items": [{"id": "mtk_basic_30", "price": 5, "kind": "plan", "tier": 
                      {"id": "mtk_pro_30", "price": 10, "kind": "plan", "tier": "pro", "days": 30},
                      {"id": "mtk_pro_90", "price": 25, "kind": "plan", "tier": "pro", "days": 90},
                      {"id": "mtk_credits_100", "price": 2, "kind": "credits", "credits": 100}],
-           "methods": {"international": [{"id": "card", "name": "Visa / Mastercard"}, {"id": "Ria", "name": "Ria"}, {"id": "Newpay", "name": "Newpay"}],
+           "methods": {"international": [{"id": "card", "name": "Visa / Mastercard"}, {"id": "Ria", "name": "Ria"}, {"id": "Newpay", "name": "Newpay"}, {"id": "Cryptocurrency", "name": "Crypto"}],
                        "local": [{"id": "Jordan", "name": "Jordan", "flag": "J", "currency": "JOD"}]}, "contact": CONTACT}
 
 
@@ -153,6 +153,36 @@ def _signup_rules(base):
     return d["token"]
 
 
+def _signup_code(base):
+    """With the email key the address must be confirmed first (owner, 24 Dec 2026)."""
+    sent = []
+    real, signup._send_code = signup._send_code, lambda mail, code: sent.append((mail, code))
+    os.environ["RESEND_API_KEY"] = "re_test"
+    try:
+        def go(**kw):
+            return call(base, "/api/web/signup", {"username": "coded", "password": "Passw0rd!x", "email": "Coded@b.co", **kw})
+        assert go(username="buyer1")[0] == 400 and go(password="x")[0] == 400 and go(email="nope")[0] == 400
+        assert go(email="shop@b.co")[0] == 400 and not sent                        # taken: no email goes out
+        accounts.create_free_login("typed.three", "Passw0rd!x", "coded@b.co")      # only typed there: no obstacle
+        st, d = go()
+        assert st == 200 and set(d) == {"ticket", "email"} and sent[0][0] == "coded@b.co" and accounts.account("coded") is None, d
+        code = sent[0][1]
+        bad = "000000" if code != "000000" else "111111"
+        for kw in ({"code": bad}, {"code": None}, {"code": code, "ticket": "other"}):
+            assert go(**{"ticket": d["ticket"], **kw})[0] == 400 and accounts.account("coded") is None, kw
+        assert go(ticket=d["ticket"], code=code, username="buyer1")[0] == 400      # a taken name doesn't use the code up
+        st, out = go(ticket=d["ticket"], code=code, email="someone.else@b.co")     # the address the code proved counts
+        a = accounts.account("coded")
+        assert st == 200 and out["token"] and a["email"] == "coded@b.co" and a["signup"] == "email" and not a.get("email_typed"), a
+        assert a["access"] == "free" and accounts.account("typed.three")["email"] is None
+        assert go(ticket=d["ticket"], code=code, username="coded2")[0] == 400      # once
+        assert signup.sign_in("coded@b.co", "email", None, "5.5.5.6")["username"] == "coded"
+    finally:
+        signup._send_code = real
+        del os.environ["RESEND_API_KEY"]
+        signup._hits.clear()
+
+
 def _api(base):
     st, d = call(base, "options")
     assert st == 200 and d["me"] is None and d["items"] == OPTIONS["items"] and d["contact"] == CONTACT, d
@@ -166,6 +196,7 @@ def _api(base):
     for h in ({}, {"Authorization": "Bearer nope"}, {"X-Telegram-Init-Data": "user=%7B%22id%22%3A5%7D&hash=00"}, {"X-Web-Guest": "1"}):
         assert call(base, "order", order, h)[0] == 401, h
     auth = {"Authorization": "Bearer " + _signup_rules(base)}
+    _signup_code(base)
     assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
     assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
     d = call(base, "options", None, auth)[1]
@@ -263,8 +294,33 @@ def _browser(base):
             assert not tws._visible(page, "#f-mail")
             page.click('[data-mode="new"]')
             page.fill("#co-mail", "ann@b.co")
+            sent = []
+            real, signup._send_code = signup._send_code, lambda mail, code: sent.append(code)
+            os.environ["RESEND_API_KEY"] = "re_test"
+            page.click("#co-login-go")
+            page.wait_for_selector("#co-code-box:not([hidden])")
+            assert "ann@b.co" in page.inner_text("#co-code-sent") and not tws._visible(page, "#co-user")
+            if shots:
+                page.screenshot(path=f"{shots}/code.png", full_page=True)
+            page.click("#co-login-go")
+            assert "6-digit" in page.inner_text("#co-login-error")
+            page.click("#co-code-back")
+            assert tws._visible(page, "#co-user") and page.input_value("#co-mail") == "ann@b.co"
+            page.click("#co-login-go")
+            page.wait_for_selector("#co-code-box:not([hidden])")
+            page.click("#co-code-again")
+            page.wait_for_selector("text=New code sent")
+            assert len(sent) == 3
+            page.fill("#co-code", "000000" if sent[-1] != "000000" else "111111")
+            page.click("#co-login-go")
+            page.wait_for_selector("text=That code isn't right")
+            assert page.inner_text("#co-login-go") == "Confirm and continue"
+            page.fill("#co-code", sent[-1])
             page.click("#co-login-go")
             page.wait_for_selector("#co-form:not([hidden])")
+            signup._send_code = real
+            del os.environ["RESEND_API_KEY"]
+            assert accounts.account("ann")["signup"] == "email"
             assert page.input_value("#co-email") == "ann@b.co"                 # the order's email starts as the account's
             assert page.inner_text("#co-name") == "ann" and accounts.account("ann")["access"] == "free"
             assert page.evaluate("localStorage.getItem('mtk_web_guest') === null && !!localStorage.getItem('mtk_web_token')")
@@ -308,6 +364,35 @@ def _browser(base):
             if shots:
                 os.makedirs(shots, exist_ok=True)
                 page.screenshot(path=f"{shots}/order.png", full_page=True)
+            # the screenshot is asked for at the top, in red, before the payment details
+            assert "take a screenshot" in page.inner_text(".co-shot")
+            assert page.evaluate("document.querySelector('.co-shot').getBoundingClientRect().top < document.querySelector('.co-amount').getBoundingClientRect().top")
+            # with a button to the payment page the address isn't written out as well
+            link = "https://pay.example/g_1_MD"
+            state["more"] = {"pay": {"amount": "$5.00", "link": link, "text": f"1. Open the payment link below\n2. Pay\n\nPayment link: {link}"}}
+            page.reload()
+            page.wait_for_selector("text=Open the payment page")
+            body = page.inner_text("#co-order")
+            assert link not in body and "Payment link:" not in body and "2. Pay" in body, body
+            assert page.locator(f'a[href="{link}"]').count() == 1
+            if shots:
+                page.screenshot(path=f"{shots}/pay.png", full_page=True)
+            state["more"] = None
+            # crypto: the transaction ID instead of the payer's name
+            page.click("text=Choose another payment method")
+            page.click('.co-change [data-method="Cryptocurrency"]')
+            page.wait_for_selector("text=Transaction ID (TXID)")
+            assert "Full name" not in page.inner_text("#co-order")
+            page.set_input_files("#co-files", receipt)
+            page.fill("#co-payer", "abc")
+            page.click("text=Send my receipt")
+            assert "TXID" in page.inner_text(".co-error.dyn")
+            page.fill("#co-payer", "0x" + "a" * 64)
+            page.click("text=Send my receipt")
+            page.wait_for_selector("text=S:awaiting_confirmation")
+            assert got[-1][2]["payer_name"] == "TXID: 0x" + "a" * 64 and len(got[-1][2]["receipts"]) == 1
+            state["status"] = "awaiting_receipt"
+            page.reload()
             page.click("text=Choose another payment method")
             page.click('.co-change [data-method="Ria"]')
             page.wait_for_selector("text=Pay with Ria")
