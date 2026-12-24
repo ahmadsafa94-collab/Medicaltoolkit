@@ -4406,6 +4406,8 @@ async def password_signup(request: Request):
     """{username, password, email} -> {ticket, email}: a code was sent there; again with {ticket, code} -> {token,
     username, created}: a free account, made before buying a plan (site/checkout.js). Without the email key at once."""
     body = await _json_body(request)
+    if "ticket" not in body and signup.options()["email"]:      # a page opened before it had a box for the code
+        raise ApiError(status_code=400, detail="Please reload this page and try again.")
     try:
         return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"), body.get("email"),
                                 body.get("ticket"), body.get("code"))

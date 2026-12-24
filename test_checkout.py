@@ -160,7 +160,9 @@ def _signup_code(base):
     os.environ["RESEND_API_KEY"] = "re_test"
     try:
         def go(**kw):
-            return call(base, "/api/web/signup", {"username": "coded", "password": "Passw0rd!x", "email": "Coded@b.co", **kw})
+            return call(base, "/api/web/signup", {"username": "coded", "password": "Passw0rd!x", "email": "Coded@b.co", "ticket": "", **kw})
+        st, d = call(base, "/api/web/signup", {"username": "coded", "password": "Passw0rd!x", "email": "coded@b.co"})
+        assert st == 400 and "reload" in str(d) and not sent                       # a page from before the code step
         assert go(username="buyer1")[0] == 400 and go(password="x")[0] == 400 and go(email="nope")[0] == 400
         assert go(email="shop@b.co")[0] == 400 and not sent                        # taken: no email goes out
         accounts.create_free_login("typed.three", "Passw0rd!x", "coded@b.co")      # only typed there: no obstacle
@@ -308,9 +310,10 @@ def _browser(base):
             assert tws._visible(page, "#co-user") and page.input_value("#co-mail") == "ann@b.co"
             page.click("#co-login-go")
             page.wait_for_selector("#co-code-box:not([hidden])")
+            assert len(sent) == 1                      # the same address: its code still works, no second email
             page.click("#co-code-again")
             page.wait_for_selector("text=New code sent")
-            assert len(sent) == 3
+            assert len(sent) == 2
             page.fill("#co-code", "000000" if sent[-1] != "000000" else "111111")
             page.click("#co-login-go")
             page.wait_for_selector("text=That code isn't right")
@@ -387,7 +390,7 @@ def _browser(base):
             page.fill("#co-payer", "abc")
             page.click("text=Send my receipt")
             assert "TXID" in page.inner_text(".co-error.dyn")
-            page.fill("#co-payer", "0x" + "a" * 64)
+            page.fill("#co-payer", "https://tronscan.org/#/transaction/0x" + "a" * 64 + "?lang=en")
             page.click("text=Send my receipt")
             page.wait_for_selector("text=S:awaiting_confirmation")
             assert got[-1][2]["payer_name"] == "TXID: 0x" + "a" * 64 and len(got[-1][2]["receipts"]) == 1

@@ -192,9 +192,9 @@
   });
 
   // ---- before it: an account (owner, 23 Dec 2026: "a signup or login should be required")
-  var mode = "new", ticket = "";      // ticket: a code was emailed, this browser's half of it
+  var mode = "new", ticket = "", sent = null;      // ticket: a code was emailed, this browser's half of it; sent: the last one, {t, mail}
   function codeStep(t, mail) {
-    ticket = t;
+    ticket = t; if (t) sent = { t: t, mail: mail };
     $("co-code-box").hidden = $("co-code-links").hidden = !t; $("co-login-fields").hidden = !!t;
     $("co-login-title").textContent = t ? "Confirm your email" : "First, your account";
     $("co-login-intro").hidden = !!t; $("co-code").value = "";
@@ -229,11 +229,18 @@
   $("co-switch").addEventListener("click", function () { askLogin("old"); window.scrollTo(0, 0); });
   $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
   $("co-code-back").addEventListener("click", function () { codeStep(""); error($("co-login-error"), ""); });
+  function loggedIn(d) {
+    setLogin(d.token); $("co-pass").value = ""; sent = null;
+    if (!keep || keep !== d.username) { $("co-email").value = ""; $("co-for").value = ""; pick.who = "me"; }   // the same person: the order as it was
+    keep = "";
+    if ($("co-login").hidden) return;      // an order was opened meanwhile
+    window.scrollTo(0, 0); return start();
+  }
   $("co-code-again").addEventListener("click", function () {
     var b = this; if ($("co-login-go").disabled) return;
     b.disabled = $("co-login-go").disabled = true; error($("co-login-error"), "");
-    call("/api/web/signup", { username: $("co-user").value.trim(), password: $("co-pass").value, email: $("co-mail").value.trim() })
-      .then(function (d) { codeStep(d.ticket, d.email); $("co-code-sent").textContent = "New code sent. " + $("co-code-sent").textContent; })
+    call("/api/web/signup", { username: $("co-user").value.trim(), password: $("co-pass").value, email: $("co-mail").value.trim(), ticket: "" })
+      .then(function (d) { if (!d.ticket) return loggedIn(d); codeStep(d.ticket, d.email); $("co-code-sent").textContent = "New code sent. " + $("co-code-sent").textContent; })
       .catch(function (x) { error($("co-login-error"), x.message); })
       .then(function () { b.disabled = $("co-login-go").disabled = false; });
   });
@@ -244,15 +251,12 @@
       mode === "new" && !/^\S+@\S+\.\S+$/.test(mail) ? "Enter your email address." : ticket && !/\d{6}/.test($("co-code").value.replace(/\s/g, "")) ? "Enter the 6-digit code from the email." : "";
     error(err, bad);
     if (bad || btn.disabled) return;
+    if (mode === "new" && !ticket && sent && sent.mail === mail.toLowerCase()) return codeStep(sent.t, sent.mail);   // back from a change of username: its code still works
     btn.disabled = true; btn.textContent = "One moment…";
     call(mode === "new" ? "/api/web/signup" : "/api/web/login", mode === "new" ? { username: user, password: pass, email: mail, ticket: ticket, code: $("co-code").value } : { username: user, password: pass })
       .then(function (d) {
-        if (d.ticket) { return codeStep(d.ticket, d.email); }
-        setLogin(d.token); $("co-pass").value = "";
-        if (!keep || keep !== d.username) { $("co-email").value = ""; $("co-for").value = ""; pick.who = "me"; }   // the same person: the order as it was
-        keep = "";
-        if ($("co-login").hidden) return;      // an order was opened meanwhile
-        window.scrollTo(0, 0); return start();
+        if (!d.ticket) return loggedIn(d);
+        if (mode === "new") codeStep(d.ticket, d.email); else sent = { t: d.ticket, mail: d.email };      // switched to Log in meanwhile
       })
       .catch(function (x) { error(err, x.message); })
       .then(function () { btn.disabled = false; if (btn.textContent === "One moment…") btn.textContent = was; });
@@ -351,7 +355,7 @@
   }
   function receiptCard(o) {
     // crypto: the transaction ID instead of a name; the shop shows it to the owner where the payer's name stands
-    var tx = crypto(o), name = el("input", { type: "text", maxlength: tx ? "90" : "100", autocomplete: tx ? "off" : "name", autocapitalize: tx ? "off" : null, spellcheck: "false", id: "co-payer" });
+    var tx = crypto(o), name = el("input", { type: "text", maxlength: tx ? "300" : "100", autocomplete: tx ? "off" : "name", autocapitalize: tx ? "off" : null, spellcheck: "false", id: "co-payer" });
     var files = el("input", { type: "file", accept: "image/*,application/pdf", multiple: true, id: "co-files" });
     var btn = el("button", { type: "submit", class: "btn btn-main btn-lg", text: "Send my receipt" });
     var f = el("form", { class: "co-form2", novalidate: true }, [
@@ -361,7 +365,8 @@
       e.preventDefault();
       var list = Array.prototype.slice.call(files.files), size = list.reduce(function (a, x) { return a + x.size; }, 0), mb = 1048576;
       var payer = name.value.trim();
-      var bad = tx && payer.replace(/\s/g, "").length < 6 ? "Enter the transaction ID (TXID). Your wallet or exchange shows it in the details of the transfer." : payer.length < 2 ? "Enter the full name of the person who paid." : !list.length ? "Add a photo or PDF of your receipt." :
+      if (tx) payer = (payer.split("/").filter(Boolean).pop() || "").replace(/[?#].*$/, "").trim();      // a pasted explorer link: its ID
+      var bad = tx && payer.replace(/\s/g, "").length < 6 ? "Enter the transaction ID (TXID). Your wallet or exchange shows it in the details of the transfer." : tx && payer.length > 90 ? "That is too long for a transaction ID. Paste only the ID." : payer.length < 2 ? "Enter the full name of the person who paid." : !list.length ? "Add a photo or PDF of your receipt." :
         list.length > 5 ? "Send at most 5 files." : list.some(function (x) { return x.size > 10 * mb; }) || size > 20 * mb ? "Those files are too big: at most 10 MB each, 20 MB together." : "";
       if (bad) return say(btn, bad);
       btn.disabled = true; btn.textContent = "Sending…";
