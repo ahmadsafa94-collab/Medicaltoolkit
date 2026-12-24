@@ -15,7 +15,8 @@ A plan is bought for the free account by its username (shop: Renewal, accounts.s
 everything in it. A new account can't be bought with its email: that would let anyone who types it in.
 
 A third way needs no keys: a username, password and email typed on the checkout page (password_account). That email is
-not proven, so it counts as the "any other account" above: it signs nobody in.
+not proven: it signs nobody in, and while that account is free it gives way to whoever proves the address or buys with it
+(accounts.release_typed_email).
 
 Codes and Google sign-ins in progress are kept in memory only (minutes; a restart means asking again). A code is stored as
 a hash, works once, for 10 minutes and 5 tries, and only together with the random ticket its own browser was given.
@@ -249,6 +250,7 @@ def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "
     """The proven owner of `email` is signed in: {token, username, created, guest_moved}. `guest_id`: this browser's guest, if any."""
     created = False
     with _lock:
+        accounts.release_typed_email(email)      # proven here: it doesn't stay on a free account that only typed it
         name = accounts.username_by_email(email)
         if name is None:
             if accounts.email_in_use(email):

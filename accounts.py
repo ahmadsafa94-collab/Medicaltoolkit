@@ -424,7 +424,7 @@ def create_account(username, password: str | None = None, note: str = "", email=
         if name in data:
             raise AccountError("That username already exists.")
         if email and any(a.get("email") == email for a in data.values()):
-            raise AccountError("Another account already uses that email address.")
+            raise AccountError("Another account already uses that email address. Log in to it, or use another address.")
         data[name] = {"password": _hash(password), "created": now, "telegram_id": None,
                       "disabled": False, "note": str(note or "")[:200], "email": email,
                       "access_start": now, "access_days": days, "tier": tier,
@@ -611,6 +611,35 @@ def email_in_use(email) -> bool:
     return bool(email) and any(a.get("email") == email for a in _load().values())
 
 
+def _typed_only(a: dict) -> bool:
+    """A free account whose email was only typed at sign-up (create_free_login), so it may be someone else's."""
+    return a.get("access") == "free" and bool(a.get("email_typed"))
+
+
+def email_held(email) -> bool:
+    """Is this address taken for someone buying a new account? Not by a free account it was only typed on."""
+    email = clean_email(email)
+    return bool(email) and any(a.get("email") == email and not _typed_only(a) for a in _load().values())
+
+
+def release_typed_email(email) -> None:
+    """The address goes to someone who proved it or buys with it: a free account it was only typed on loses it (its
+    username and password work as before)."""
+    email = clean_email(email)
+    if not email:
+        return
+    with _lock:
+        data = _load()
+        names = [n for n, a in data.items() if a.get("email") == email and _typed_only(a)]
+        for n in names:
+            data[n]["email"] = None
+            data[n].pop("email_typed", None)
+        if names:
+            _save(data)
+    for n in names:
+        log_event(n, {"kind": "email_changed", "detail": "the address went to its owner's account"})
+
+
 def _first_plan(a: dict, now: float) -> None:
     """A free account gets its first plan. What it used before isn't charged to the plan's credits: spending is counted
     by whole days, so today's use so far is kept to be taken off (subscriptions._status_for)."""
@@ -670,8 +699,11 @@ def shop_create(username, password: str, email, tier, days, note: str = "") -> d
                     "again": True}
         # The email of a free account (signup.py), made after the check before payment: the order isn't refused, the new
         # account just goes without it. A bought email is only typed, never proven, so it can't open that account.
-        holder = username_by_email(email)
-        if holder and (_load().get(holder) or {}).get("access") == "free":
+        # One only typed at a free sign-up gives way instead: the address goes to the account bought with it.
+        if name not in _load():
+            release_typed_email(email)
+        mail = clean_email(email)
+        if mail and any(a.get("email") == mail and a.get("access") == "free" for a in _load().values()):
             email = None
         create_account(name, password, note, email, days, tier)
         _set_shop_note(note, name, "done")

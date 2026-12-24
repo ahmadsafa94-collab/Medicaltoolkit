@@ -118,12 +118,29 @@ def _signup_rules(base):
     assert "already uses that email" in new("buyer2", email="BUYER1@b.co")[1]["detail"]         # one account per address
     # typed, not proven: a customer's iMD bonus never goes to it, and it signs nobody in
     import promos
-    assert promos._account_for("buyer1@b.co") is None
+    assert promos._account_for("buyer1@b.co") is None and not accounts.email_held("buyer1@b.co")
+    # it gives way to whoever proves the address, buys with it or gets a bonus on it; also from a disabled account
+    owner = signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")["username"]
+    assert owner != "buyer1" and accounts.account(owner)["email"] == "buyer1@b.co" and accounts.account("buyer1")["email"] is None
+    assert accounts.email_held("buyer1@b.co")
+    accounts.create_free_login("typed.one", "Passw0rd!x", "shop@b.co")
+    accounts.set_disabled("typed.one", True)
+    accounts.shop_create("shopper", "Passw0rd!x", "shop@b.co", "basic", 30, "order #77")
+    assert accounts.account("shopper")["email"] == "shop@b.co" and accounts.account("typed.one")["email"] is None
+    accounts.create_free_login("typed.two", "Passw0rd!x", "gift@b.co")
+    key, pw = "k1", "B0nus-pass"
+    state, _, _, name = promos._new_account_for("gift@b.co", pw, key, 7)
+    again = promos._new_account_for("gift@b.co", pw, key, 7)            # cut off before it was noted: the same account answers
+    assert state == again[0] == "applied" and name == again[3] != "typed.two" and accounts.account(name)["email"] == "gift@b.co"
+    # a bought account keeps its address
+    accounts.release_typed_email("shop@b.co")
+    assert accounts.account("shopper")["email"] == "shop@b.co"
     try:
-        signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")
-        raise AssertionError("signed in with an unproven address")
-    except signup.SignupError:
+        accounts.create_free_login("late", "Passw0rd!x", "shop@b.co")
+        raise AssertionError("took a bought account's address")
+    except accounts.AccountError:
         pass
+    accounts.set_email("buyer1", "buyer1.new@b.co")
     # limits count an IPv6 line, not each of its addresses
     assert promos.network("2001:db8:1:2:aaaa::1") == promos.network("2001:db8:1:2:bbbb::9") != promos.network("2001:db8:1:3::1")
     assert promos.network("::ffff:1.2.3.4") == promos.network("1.2.3.4") == "1.2.3.4" and promos.network("?") == "?"
@@ -152,7 +169,7 @@ def _api(base):
     assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
     assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
     d = call(base, "options", None, auth)[1]
-    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": "buyer1@b.co", "plan": False}, d
+    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": "buyer1.new@b.co", "plan": False}, d
     # extra credits only for an account with a running plan
     pack = {**order, "item": "mtk_credits_100"}
     assert "running plan" in call(base, "order", pack, auth)[1]["detail"] and len(got) == n

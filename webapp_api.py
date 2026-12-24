@@ -4857,7 +4857,7 @@ async def shop_account_check(request: Request):
     if body.get("email"):
         try:
             email = accounts.clean_email(body.get("email"))
-            out["email_taken"] = accounts.email_in_use(email)
+            out["email_taken"] = accounts.email_held(email)
         except accounts.AccountError as e:
             out["email_problem"] = str(e)
     return JSONResponse(out)
