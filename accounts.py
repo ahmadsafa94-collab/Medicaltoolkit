@@ -448,9 +448,13 @@ def create_free(email, how: str) -> str:
     return name
 
 
-def create_free_login(username, password) -> str:
-    """A free account with a username and password of the person's own choice (signup.password_account, before buying a
-    plan). No email is kept: nobody proved one. Returns the username."""
+def create_free_login(username, password, email) -> str:
+    """A free account with a username, password and email of the person's own choice (signup.password_account, before
+    buying a plan). The email is required (owner, 24 Dec 2026) but only typed, never proven ("email_typed"): it finds no
+    iMD bonus while the account is free (promos._account_for) and never signs anyone in. Returns the username."""
+    email = clean_email(email)
+    if not email:
+        raise AccountError("Enter your email address.")
     with _lock:
         name = clean_username(username)
         if is_admin_account(name):
@@ -459,9 +463,9 @@ def create_free_login(username, password) -> str:
             raise AccountError("Choose a password of 8 characters or more.")
         if len(str(password)) > 128:
             raise AccountError("That password is too long.")
-        create_account(name, str(password or ""), note="Signed up on the website (password)", days=1, tier="basic")
+        create_account(name, str(password or ""), note="Signed up on the website (password)", email=email, days=1, tier="basic")
         now = time.time()
-        _update(name, lambda a: a.update(access="free", access_days=0, expires_at=now))
+        _update(name, lambda a: a.update(access="free", email_typed=True, access_days=0, expires_at=now))
     return name
 
 
@@ -767,6 +771,7 @@ def set_email(username, email) -> None:
         if email and any(a.get("email") == email for n, a in data.items() if n != name):
             raise AccountError("Another account already uses that email address.")
         if data[name].get("email") != email:
+            data[name].pop("email_typed", None)
             data[name].pop("signup", None)      # the new address isn't proven: no Google or email sign-in (signup.py)
         data[name]["email"] = email
         _save(data)

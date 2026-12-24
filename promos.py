@@ -312,22 +312,25 @@ def promo_info(user_id) -> dict | None:
 # The website: a guest's trial
 # ---------------------------------------------------------------------------
 
-def _net_key(ip) -> str:
-    """A keyed hash of the client's network: an IPv4 address, or an IPv6 address's /64 (one home or phone line gets a
+def network(ip) -> str:
+    """The client's network, for limits: an IPv4 address, or an IPv6 address's /64 (one home or phone line gets a
     whole /64, so a new address in it is still the same network)."""
-    import web_guest
     text = str(ip or "?").strip()
     try:
         addr = ipaddress.ip_address(text)
-        if addr.version == 6 and addr.ipv4_mapped:
-            addr = addr.ipv4_mapped
-        if addr.version == 6:
-            text = str(ipaddress.ip_network(f"{addr}/64", strict=False).network_address) + "/64"
-        else:
-            text = str(addr)
     except ValueError:
-        pass
-    return "net:" + web_guest._ip_key(text)
+        return text
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if addr.version == 6:
+        return str(ipaddress.ip_network(f"{addr.exploded.split('%')[0]}/64", strict=False).network_address) + "/64"
+    return str(addr)
+
+
+def _net_key(ip) -> str:
+    """A keyed hash of the client's network."""
+    import web_guest
+    return "net:" + web_guest._ip_key(network(ip))
 
 
 def start_web_trial(guest_id, ip) -> float | None:
@@ -558,7 +561,7 @@ def _apply(gift: dict, key: str) -> tuple[str, float | None, str]:
             _mark_trial(tg, {"by": GIFT, "at": time.time()})
             funnel.record(tg, "imd_gift")
         return state, until, detail
-    name = accounts.username_by_email(gift.get("email"))
+    name = _account_for(gift.get("email"))
     if not name:
         return "pending", None, "no account with that email yet"
     state, until, detail = _apply_to_account(name, key, days)
@@ -567,6 +570,14 @@ def _apply(gift: dict, key: str) -> tuple[str, float | None, str]:
         if did:
             funnel.record(did, "imd_gift")
     return state, until, detail
+
+
+def _account_for(email) -> str | None:
+    """The account a website customer's bonus for this email goes on. Not a free account whose email was only typed at
+    sign-up: anyone could type a customer's address to collect their bonus. That customer gets an account of their own."""
+    name = accounts.username_by_email(email)
+    a = (accounts.account(name) or {}) if name else {}
+    return None if a.get("access") == "free" and a.get("email_typed") else name
 
 
 def _finish(data: dict, key: str, state: str, until, detail: str) -> None:
@@ -639,7 +650,7 @@ def grant_imd_gift(key: str, telegram_id=None, email=None, days: int = IMD_GIFT_
         _save(data)
         username, new_account = None, False
         if mail and tg is None:
-            username = accounts.username_by_email(mail)
+            username = _account_for(mail)
             if username and password and (accounts.account(username) or {}).get("note") == f"bonus {key}"[:200]:
                 username = None   # made by this very key before a crash: shop_create answers it again (same password)
         if mail and tg is None and not username and password:
@@ -662,7 +673,7 @@ def _new_account_for(mail: str, password: str, key: str, days: int):
     """A website customer's bonus with no Toolkit account yet: a Basic account for `days` with their email.
     (state, until, detail, username)."""
     try:
-        made = accounts.username_by_email(mail)   # made by this key before a crash (its note says so)
+        made = _account_for(mail)   # made by this key before a crash (its note says so)
         name = made or accounts.free_username_for_email(mail)
         r = accounts.shop_create(name, password, mail, "basic", days, note=f"bonus {key}"[:200])
     except accounts.AccountError as e:

@@ -126,6 +126,13 @@ def web_gates():
     tok_paid = accounts.web_login("paid.one", "Pw-12345", "1.1.1.1")[0]
     tok_ended = accounts.web_login("ended.one", "Pw-12345", "1.1.1.2")[0]
     h = lambda t: {"Authorization": f"Bearer {t}"}
+    # a cover colour that isn't text is refused, not a server error
+    real, webapp_api._book_or_404 = webapp_api._book_or_404, lambda *a: {}
+    try:
+        for colour in (5, ["#8a5a3c"], {}, True, "red", "#8a5a3c\n"):
+            assert client.post("/api/books/b1/cover", json={"color": colour}, headers=h(tok_paid)).status_code == 400, colour
+    finally:
+        webapp_api._book_or_404 = real
     # a specialty-library PDF: not for someone without a plan (the paying user gets past the gate to a 404)
     assert client.get("/api/books/sh1234/file", headers=h(tok_ended)).status_code == 402
     assert client.get("/api/books/sh1234/file", headers=h(tok_paid)).status_code == 404

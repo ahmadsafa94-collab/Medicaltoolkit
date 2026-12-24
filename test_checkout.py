@@ -96,8 +96,8 @@ def call(base, name, body=None, headers=None):
 
 def _signup_rules(base):
     """/api/web/signup; returns the login of the account buyer1."""
-    def new(user, password="Passw0rd!x", headers=None):
-        return call(base, "/api/web/signup", {"username": user, "password": password}, headers)
+    def new(user, password="Passw0rd!x", email=""):
+        return call(base, "/api/web/signup", {"username": user, "password": password, "email": f"{user}@b.co" if email == "" else email})
     real = accounts.is_admin_account
     accounts.is_admin_account = lambda n: n == "the.boss" or real(n)
     try:
@@ -106,13 +106,27 @@ def _signup_rules(base):
         accounts.is_admin_account = real
     for user, pw in (("ab", "Passw0rd!x"), ("buyer1", "short12"), ("buyer1", ""), ("buyer1", None), ("buyer1", "x" * 129)):
         assert new(user, pw)[0] == 400, (user, pw)
+    for mail in (None, " ", "nope", 5, ["a@b.co"], "a b@c.co"):                                # the email is a must
+        assert new("buyer1", email=mail)[0] == 400, mail
     assert accounts.account("buyer1") is None
     st, d = new("Buyer1")
     a = accounts.account("buyer1")
-    assert st == 200 and d["username"] == "buyer1" and a["access"] == "free" and not a.get("email") and not a.get("signup"), (d, a)
+    assert st == 200 and d["username"] == "buyer1" and a["access"] == "free" and a["email"] == "buyer1@b.co" and not a.get("signup"), (d, a)
     assert webapp_api.subscriptions.tier_of(accounts.account_data_id("buyer1")) is None      # free: no plan from signing up
     assert accounts.shop_renew_problem(a, "basic", 30) is None
     assert "exists" in new("buyer1")[1]["detail"]
+    assert "already uses that email" in new("buyer2", email="BUYER1@b.co")[1]["detail"]         # one account per address
+    # typed, not proven: a customer's iMD bonus never goes to it, and it signs nobody in
+    import promos
+    assert promos._account_for("buyer1@b.co") is None
+    try:
+        signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")
+        raise AssertionError("signed in with an unproven address")
+    except signup.SignupError:
+        pass
+    # limits count an IPv6 line, not each of its addresses
+    assert promos.network("2001:db8:1:2:aaaa::1") == promos.network("2001:db8:1:2:bbbb::9") != promos.network("2001:db8:1:3::1")
+    assert promos.network("::ffff:1.2.3.4") == promos.network("1.2.3.4") == "1.2.3.4" and promos.network("?") == "?"
     for i in range(signup.NEW_ACCOUNTS_PER_NETWORK - 1):                                     # refused ones didn't count
         assert new(f"more{i}")[0] == 200
     assert new("onemore")[0] == 400 and accounts.account("onemore") is None
@@ -138,7 +152,7 @@ def _api(base):
     assert call(base, "order", {**order, "account": {"account_type": "new", "username": "x"}}, auth)[0] == 400
     assert call(base, "order", {**order, "account": None}, auth)[0] == 400 and len(got) == n
     d = call(base, "options", None, auth)[1]
-    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": "", "plan": False}, d
+    assert d["signed_in"] == "buyer1" and d["me"] == {"username": "buyer1", "email": "buyer1@b.co", "plan": False}, d
     # extra credits only for an account with a running plan
     pack = {**order, "item": "mtk_credits_100"}
     assert "running plan" in call(base, "order", pack, auth)[1]["detail"] and len(got) == n
@@ -227,7 +241,14 @@ def _browser(base):
                 assert want in page.inner_text("#co-login-error"), want
             page.fill("#co-pass", "Passw0rd!x")
             page.click("#co-login-go")
+            assert "email" in page.inner_text("#co-login-error")
+            page.click('[data-mode="old"]')
+            assert not tws._visible(page, "#f-mail")
+            page.click('[data-mode="new"]')
+            page.fill("#co-mail", "ann@b.co")
+            page.click("#co-login-go")
             page.wait_for_selector("#co-form:not([hidden])")
+            assert page.input_value("#co-email") == "ann@b.co"                 # the order's email starts as the account's
             assert page.inner_text("#co-name") == "ann" and accounts.account("ann")["access"] == "free"
             assert page.evaluate("localStorage.getItem('mtk_web_guest') === null && !!localStorage.getItem('mtk_web_token')")
             assert not [c for c in ctx.cookies() if c["name"] == webapp_api.web_guest.COOKIE_NAME and c["value"]]
@@ -248,6 +269,7 @@ def _browser(base):
             assert not tws._visible(page, "#co-packs-box")                 # no plan yet: no extra credits
             page.click('[data-item="mtk_basic_30"]')
             page.click('#co-who input[value="renew"]')
+            page.fill("#co-email", "")
             for sel, value, want in (("#co-for", "", "username"), ("#co-for", "buyer1", "email")):
                 page.fill(sel, value)
                 page.click("#co-submit")

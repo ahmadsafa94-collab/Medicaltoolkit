@@ -12,7 +12,7 @@
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
 <link rel="stylesheet" href="/site/landing.css?v=11">
 <link rel="stylesheet" href="/site/checkout.css?v=2">
-<script src="/site/checkout.js?v=3" defer></script>
+<script src="/site/checkout.js?v=4" defer></script>
 </head>
 <body class="co">
 <header class="top">
@@ -41,6 +41,8 @@
     <label><span id="co-pass-label">Password (8 characters or more)</span>
       <span class="co-pass"><input id="co-pass" type="password" autocomplete="new-password" maxlength="128">
         <button type="button" id="co-eye" aria-pressed="false">Show</button></span></label>
+    <label id="f-mail">Email
+      <input id="co-mail" type="email" autocomplete="email" inputmode="email" maxlength="200"></label>
     <p id="co-login-error" class="co-error" role="alert" hidden></p>
     <button type="submit" class="btn btn-main btn-lg" id="co-login-go">Create my account</button>
     <p id="co-other-ways" hidden><a href="/webapp/?login=1" id="co-other-link">Use Google or an email code instead</a></p>

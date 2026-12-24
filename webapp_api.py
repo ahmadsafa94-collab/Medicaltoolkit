@@ -635,7 +635,7 @@ async def set_cover_color(request: Request):
     body = await _json_body(request)
 
     color = body.get("color")
-    if color is not None and not _VALID_HEX_COLOR.match(color):
+    if color is not None and not (isinstance(color, str) and _VALID_HEX_COLOR.fullmatch(color)):
         raise ApiError(status_code=400, detail="Color must be a hex value like '#8a5a3c', or null to reset.")
 
     library.set_cover_color(user["id"], book_id, color)
@@ -4365,9 +4365,11 @@ def _client_ip(request: Request) -> str:
     # whatever the caller typed, so a guesser could give every attempt a new
     # "address" and never hit the limit: take the proxy's own header, else
     # the last (proxy-added) hop.
+    # An IPv6 address counts as its network (promos.network): one phone or home has billions of them.
     real = request.headers.get("x-real-ip", "").strip()
     fwd = request.headers.get("x-forwarded-for", "")
-    return real or (fwd.split(",")[-1].strip() if fwd else "") or (request.client.host if request.client else "?")
+    import promos
+    return promos.network(real or (fwd.split(",")[-1].strip() if fwd else "") or (request.client.host if request.client else "?"))
 
 
 async def web_login_endpoint(request: Request):
@@ -4401,10 +4403,10 @@ async def signin_options(request: Request):
 
 
 async def password_signup(request: Request):
-    """{username, password} -> {token, username, created}: a free account, made before buying a plan (site/checkout.js)."""
+    """{username, password, email} -> {token, username, created}: a free account, made before buying a plan (site/checkout.js)."""
     body = await _json_body(request)
     try:
-        return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"))
+        return await _signed_in(request, signup.password_account, body.get("username"), body.get("password"), body.get("email"))
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)
 

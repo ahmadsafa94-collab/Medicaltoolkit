@@ -14,7 +14,8 @@ Both prove who owns the email address, and the address is what an account is fou
 A plan is bought for the free account by its username (shop: Renewal, accounts.shop_renew) and keeps
 everything in it. A new account can't be bought with its email: that would let anyone who types it in.
 
-A third way needs no keys: a username and password chosen on the checkout page (password_account). No email is kept with it.
+A third way needs no keys: a username, password and email typed on the checkout page (password_account). That email is
+not proven, so it counts as the "any other account" above: it signs nobody in.
 
 Codes and Google sign-ins in progress are kept in memory only (minutes; a restart means asking again). A code is stored as
 a hash, works once, for 10 minutes and 5 tries, and only together with the random ticket its own browser was given.
@@ -275,8 +276,8 @@ def _session(name: str, how: str, guest_id: int | None, device: str, created: bo
             "guest_moved": moved}
 
 
-def password_account(username, password, guest_id: int | None, ip: str, device: str = "") -> dict:
-    """A free account with a username and password, made on the checkout before buying (owner, 23 Dec 2026: "a signup or
+def password_account(username, password, email, guest_id: int | None, ip: str, device: str = "") -> dict:
+    """A free account with a username, password and (typed, not proven) email, made on the checkout before buying (owner, 23 Dec 2026: "a signup or
     login should be required"). Needs no keys. Same limits as the other new accounts, and as sign_in's answer."""
     net = promos._net_key(ip)
     if not _allowed([(f"newtry:{net}", PASSWORD_TRIES_PER_NETWORK, 3600)]):    # it also tells whether a username is taken
@@ -286,7 +287,7 @@ def password_account(username, password, guest_id: int | None, ip: str, device: 
         keys = ((f"new:{net}", NEW_ACCOUNTS_PER_NETWORK), ("newpw:all", PASSWORD_ACCOUNTS_PER_DAY))
         if any(sum(1 for t in _hits.get(k, ()) if t > now - 86400) >= n for k, n in keys):
             raise SignupError("Too many new accounts today. Please try again tomorrow, or log in to an account you have.")
-        name = accounts.create_free_login(username, password)     # a refused username or password uses nothing up
+        name = accounts.create_free_login(username, password, email if isinstance(email, str) else "")     # a refused username or password uses nothing up
         _allowed([(k, n, 86400) for k, n in keys])
     return _session(name, "password", guest_id, device, True)
 

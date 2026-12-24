@@ -199,7 +199,7 @@
     $("co-pass-label").textContent = m === "new" ? "Password (8 characters or more)" : "Password";
     $("co-pass").setAttribute("autocomplete", m === "new" ? "new-password" : "current-password");
     $("co-login-go").textContent = m === "new" ? "Create my account" : "Log in";
-    $("co-login-note").hidden = m !== "new";
+    $("co-login-note").hidden = m !== "new"; $("f-mail").hidden = m !== "new";
     var guest = false;
     try { guest = !initData && localStorage.getItem("mtk_web_guest") === "1"; } catch (_) {}
     $("co-guest-note").hidden = m === "new" || !guest;
@@ -222,12 +222,13 @@
   $("co-login-cancel").addEventListener("click", function () { $("co-login").hidden = true; $("co-form").hidden = false; });
   $("co-login").addEventListener("submit", function (e) {
     e.preventDefault();
-    var err = $("co-login-error"), user = $("co-user").value.trim(), pass = $("co-pass").value, btn = $("co-login-go"), was = btn.textContent;
-    var bad = !user ? "Enter a username." : !pass ? "Enter a password." : mode === "new" && pass.length < 8 ? "Choose a password of 8 characters or more." : "";
+    var err = $("co-login-error"), user = $("co-user").value.trim(), pass = $("co-pass").value, mail = $("co-mail").value.trim(), btn = $("co-login-go"), was = btn.textContent;
+    var bad = !user ? "Enter a username." : !pass ? "Enter a password." : mode === "new" && pass.length < 8 ? "Choose a password of 8 characters or more." :
+      mode === "new" && !/^\S+@\S+\.\S+$/.test(mail) ? "Enter your email address." : "";
     error(err, bad);
     if (bad || btn.disabled) return;
     btn.disabled = true; btn.textContent = "One moment…";
-    call(mode === "new" ? "/api/web/signup" : "/api/web/login", { username: user, password: pass })
+    call(mode === "new" ? "/api/web/signup" : "/api/web/login", mode === "new" ? { username: user, password: pass, email: mail } : { username: user, password: pass })
       .then(function (d) { 
         setLogin(d.token); $("co-pass").value = "";
         if (!keep || keep !== d.username) { $("co-email").value = ""; $("co-for").value = ""; pick.who = "me"; }   // the same person: the order as it was
