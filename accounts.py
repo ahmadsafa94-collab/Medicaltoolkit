@@ -14,7 +14,7 @@ endpoint, status, time taken), its errors with their message, and logins.
 The admin sees it, with statistics, in Accounts.
 
 Kinds of account ("access"):
-  free   made by its owner on the website with Google or an emailed code
+  free   made by its owner on the website, the email confirmed by Google or a code
          (signup.py): guest limits, plus what was left of their free trial,
          kept as the data id's own Premium days; a purchase makes it "full"
   full   created by the admin: its tier's access until its end date
@@ -435,19 +435,6 @@ def create_account(username, password: str | None = None, note: str = "", email=
     return name, password
 
 
-def create_free(email, how: str) -> str:
-    """A free account for the proven owner of this email address (signup.py). Returns its username. The password is
-    random and never shown: they sign in the same way again."""
-    with _lock:
-        # with digits, so it can't take a username someone is just buying
-        base = free_username_for_email(clean_email(email))[:24].rstrip("._-")
-        name = next(n for n in (f"{base}.{secrets.randbelow(9000) + 1000}" for _ in range(1000)) if n not in _load())
-        create_account(name, note=f"Signed up on the website ({how})", email=email, days=1, tier="basic")
-        now = time.time()
-        _update(name, lambda a: a.update(access="free", signup=how, access_days=0, expires_at=now))
-    return name
-
-
 def check_free_login(username, password, email) -> tuple[str, str]:
     """(username, email) as they'd be kept, when a new free account can have them (create_free_login); else AccountError."""
     email = clean_email(email)
@@ -463,18 +450,18 @@ def check_free_login(username, password, email) -> tuple[str, str]:
     return name, email
 
 
-def create_free_login(username, password, email, proven: bool = False) -> str:
-    """A free account with a username, password and email of the person's own choice (signup.password_account, before
-    buying a plan). The email is required (owner, 24 Dec 2026). proven: a code sent to it was entered, so it also signs
-    in by an emailed code or Google ("signup"). Else it is only typed ("email_typed"): it finds no iMD bonus while the
+def create_free_login(username, password, email, proven: str = "") -> str:
+    """A free account with a username, password and email of the person's own choice (signup.py). The email is required
+    (owner, 24 Dec 2026). proven: how its owner showed it is theirs ("email": a code sent to it, "google"), so it also
+    signs in by an emailed code or Google ("signup"). Else it is only typed ("email_typed"): it finds no iMD bonus while the
     account is free (promos._account_for) and never signs anyone in. Returns the username."""
     with _lock:
         name, email = check_free_login(username, password, email)
         if proven:
             release_typed_email(email)
-        create_account(name, str(password), note="Signed up on the website (password)", email=email, days=1, tier="basic")
+        create_account(name, str(password), note=f"Signed up on the website ({proven or 'password'})", email=email, days=1, tier="basic")
         now = time.time()
-        mark = {"signup": "email"} if proven else {"email_typed": True}
+        mark = {"signup": proven} if proven else {"email_typed": True}
         _update(name, lambda a: a.update(access="free", access_days=0, expires_at=now, **mark))
     return name
 

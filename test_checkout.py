@@ -120,7 +120,8 @@ def _signup_rules(base):
     import promos
     assert promos._account_for("buyer1@b.co") is None and not accounts.email_held("buyer1@b.co")
     # it gives way to whoever proves the address, buys with it or gets a bonus on it; also from a disabled account
-    owner = signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")["username"]
+    proven = signup.sign_in("buyer1@b.co", "email", None, "5.5.5.5")
+    owner = signup.choose_login(proven["choose"], "the.owner", "Passw0rd!x", None, "5.5.5.5")["username"]
     assert owner != "buyer1" and accounts.account(owner)["email"] == "buyer1@b.co" and accounts.account("buyer1")["email"] is None
     assert accounts.email_held("buyer1@b.co")
     accounts.create_free_login("typed.one", "Passw0rd!x", "shop@b.co")

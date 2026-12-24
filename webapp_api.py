@@ -4439,10 +4439,26 @@ async def email_signin_start(request: Request):
 
 
 async def email_signin_finish(request: Request):
-    """{ticket, code} -> {token, username, created}."""
+    """{ticket, code, choose: true} -> {token, username, created}, or for a new address {choose, email}: choose_login is next."""
     body = await _json_body(request)
+    _can_choose(body)
     try:
         return await _signed_in(request, signup.sign_in, signup.email_check(body.get("ticket"), body.get("code")), "email")
+    except (signup.SignupError, accounts.AccountError) as e:
+        raise _signup_error(e)
+
+
+def _can_choose(body: dict) -> None:
+    """Pages opened before 24 Dec 2026 can't ask for a username and password; checked before the code is used up."""
+    if body.get("choose") is not True:
+        raise ApiError(status_code=400, detail="Please reload this page and try again.")
+
+
+async def choose_login(request: Request):
+    """{choose, username, password} -> {token, username, created}: the login of a new free account."""
+    body = await _json_body(request)
+    try:
+        return await _signed_in(request, signup.choose_login, body.get("choose"), body.get("username"), body.get("password"))
     except (signup.SignupError, accounts.AccountError) as e:
         raise _signup_error(e)
 
@@ -4475,6 +4491,7 @@ async def google_signin_callback(request: Request):
 
 
 async def google_signin_finish(request: Request):
+    _can_choose(await _json_body(request))
     try:
         response = await _signed_in(request, signup.sign_in, signup.google_finish(request.cookies.get(signup.GOOGLE_COOKIE)), "google")
     except (signup.SignupError, accounts.AccountError) as e:
@@ -5163,6 +5180,7 @@ routes = [
     Route("/api/web/signup", password_signup, methods=["POST"]),
     Route("/api/web/email/start", email_signin_start, methods=["POST"]),
     Route("/api/web/email/finish", email_signin_finish, methods=["POST"]),
+    Route("/api/web/choose", choose_login, methods=["POST"]),
     Route("/api/web/google/start", google_signin_start, methods=["GET"]),
     Route("/api/web/google/callback", google_signin_callback, methods=["GET"]),
     Route("/api/web/google/finish", google_signin_finish, methods=["POST"]),

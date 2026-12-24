@@ -5,8 +5,8 @@ Nothing shows until the owner adds the keys (Railway variables):
   email   RESEND_API_KEY (the same service the shop uses) and, if wanted, EMAIL_FROM
 
 Both prove who owns the email address, and the address is what an account is found by:
-  * no account with it: a free account (accounts.create_free: access "free", so guest limits), and a guest's work moves
-    in: their books, notes and cards, and what is left of their 3 free days (promos). No new trial comes with it.
+  * no account with it: they choose a username and password (owner, 24 Dec 2026; choose_login), and only then is there a
+    free account (accounts.create_free_login: access "free", so guest limits), and a guest's work moves in: their books, notes and cards, and what is left of their 3 free days (promos). No new trial comes with it.
   * an account that was made this way (also once it has a plan): signed in to it, and a guest's work joins it.
   * any other account with it is refused: its username and password are the way in. The email on a bought account was
     only typed at the shop, never proven, so its owner and the owner of the address may be two people.
@@ -47,6 +47,7 @@ logger = logging.getLogger(__name__)
 CODE_SECONDS = 600
 CODE_TRIES = 5
 GOOGLE_SECONDS = 600
+CHOOSE_SECONDS = 1800
 NEW_ACCOUNTS_PER_NETWORK = 5      # a day
 PASSWORD_ACCOUNTS_PER_DAY = 500   # all networks together
 PASSWORD_TRIES_PER_NETWORK = 30   # an hour
@@ -58,6 +59,7 @@ GOOGLE_COOKIE_PATH = "/api/web/google"
 
 _lock = threading.RLock()
 _codes: dict[str, dict] = {}      # ticket -> {email, hash, until, tries}
+_chosen: dict[str, dict] = {}     # ticket -> {email, how, until}: proven, a username and password still to be chosen
 _google: dict[str, dict] = {}     # cookie value -> {state, nonce, verifier, until, email}
 _hits: dict[str, list] = {}       # rate limits: key -> times
 _MAX_PENDING = 5000
@@ -97,6 +99,12 @@ def _allowed(checks) -> bool:
         for key, _, secs in checks:
             _hits[key] = [t for t in _hits.get(key, ()) if t > now - secs] + [now]
     return True
+
+
+def _full(key: str, limit: int) -> bool:
+    """No room left today, without counting a use."""
+    now = time.time()
+    return sum(1 for t in _hits.get(key, ()) if t > now - 86400) >= limit
 
 
 def _trim(table: dict) -> None:
@@ -248,22 +256,43 @@ def google_finish(key) -> str:
 # ---------------------------------------------------------------------------
 
 def sign_in(email: str, how: str, guest_id: int | None, ip: str, device: str = "") -> dict:
-    """The proven owner of `email` is signed in: {token, username, created, guest_moved}. `guest_id`: this browser's guest, if any."""
-    created = False
+    """The proven owner of `email` is signed in: {token, username, created, guest_moved}. `guest_id`: this browser's guest, if any.
+    No account with it yet: {choose, email}, and choose_login makes it with the username and password they pick."""
     with _lock:
         accounts.release_typed_email(email)      # proven here: it doesn't stay on a free account that only typed it
         name = accounts.username_by_email(email)
         if name is None:
             if accounts.email_in_use(email):
                 raise SignupError("This account is disabled. Contact the admin.")
-            if not _allowed([(f"new:{promos._net_key(ip)}", NEW_ACCOUNTS_PER_NETWORK, 86400)]):
+            if _full(f"new:{promos._net_key(ip)}", NEW_ACCOUNTS_PER_NETWORK):
                 raise SignupError("Too many new accounts from this network today. Please try again tomorrow.")
-            name = accounts.create_free(email, how)
-            created = True
+            _trim(_chosen)
+            ticket = secrets.token_urlsafe(24)
+            _chosen[ticket] = {"email": email, "how": how, "until": time.time() + CHOOSE_SECONDS}
+            return {"choose": ticket, "email": email, "guest_moved": False}
     acct = accounts.account(name) or {}
     if accounts.is_admin_account(name) or not acct.get("signup"):
         raise SignupError("This email belongs to an account with a username and password. Log in with those.")
-    return _session(name, how, guest_id, device, created)
+    return _session(name, how, guest_id, device, False)
+
+
+def choose_login(ticket, username, password, guest_id: int | None, ip: str, device: str = "") -> dict:
+    """The account of someone sign_in told to choose a username and password. Answers like sign_in; a refused choice
+    leaves the ticket for another try."""
+    net = promos._net_key(ip)
+    if not _allowed([(f"newtry:{net}", PASSWORD_TRIES_PER_NETWORK, 3600)]):    # it also tells whether a username is taken
+        raise SignupError("Too many tries. Please wait a while and try again.")
+    with _lock:
+        _trim(_chosen)
+        entry = _chosen.get(str(ticket or ""))
+        if entry is None:
+            raise SignupError("This took too long. Please start again with your email.")
+        if _full(f"new:{net}", NEW_ACCOUNTS_PER_NETWORK):
+            raise SignupError("Too many new accounts from this network today. Please try again tomorrow.")
+        name = accounts.create_free_login(username, password, entry["email"], proven=entry["how"])
+        _chosen.pop(str(ticket))
+        _allowed([(f"new:{net}", NEW_ACCOUNTS_PER_NETWORK, 86400)])
+    return _session(name, entry["how"], guest_id, device, True)
 
 
 def _session(name: str, how: str, guest_id: int | None, device: str, created: bool) -> dict:
@@ -291,9 +320,8 @@ def password_account(username, password, email, ticket, code, guest_id: int | No
     confirm = options()["email"]
 
     def room(count: bool = False) -> None:
-        now = time.time()
         keys = ((f"new:{net}", NEW_ACCOUNTS_PER_NETWORK), ("newpw:all", PASSWORD_ACCOUNTS_PER_DAY))
-        if any(sum(1 for t in _hits.get(k, ()) if t > now - 86400) >= n for k, n in keys):
+        if any(_full(k, n) for k, n in keys):
             raise SignupError("Too many new accounts today. Please try again tomorrow, or log in to an account you have.")
         if count:
             _allowed([(k, n, 86400) for k, n in keys])
@@ -310,7 +338,7 @@ def password_account(username, password, email, ticket, code, guest_id: int | No
         accounts.check_free_login(username, password, email)     # before the code is used up: it works once
         if confirm:
             email = email_check(ticket, code)
-        name = accounts.create_free_login(username, password, email, proven=confirm)     # a refused one uses nothing up
+        name = accounts.create_free_login(username, password, email, proven="email" if confirm else "")     # a refused one uses nothing up
         room(count=True)
     return _session(name, "password", guest_id, device, True)
 

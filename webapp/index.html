@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=104" />
+  <link rel="stylesheet" href="style.css?v=105" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=64" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -685,6 +685,15 @@
             <button id="signin-go" class="btn ask-send-btn">Continue</button>
             <button id="signin-again" class="link-btn">Use another email or get a new code</button>
           </div>
+          <!-- A new free account: its own username and password (owner, 24 Dec 2026) -->
+          <div id="signin-login-box" hidden>
+            <p><strong>Choose your username and password</strong><br><span id="signin-login-note" class="muted"></span></p>
+            <input id="signin-user" class="drug-input" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32" placeholder="Username" aria-label="Username" />
+            <input id="signin-pass" class="drug-input" type="password" autocomplete="new-password" maxlength="128" placeholder="Password (8 characters or more)" aria-label="Password, 8 characters or more" />
+            <button id="signin-show" class="link-btn" type="button" aria-pressed="false">Show password</button>
+            <button id="signin-create" class="btn ask-send-btn">Create my account</button>
+            <button id="signin-restart" class="link-btn" type="button">Start again with another email</button>
+          </div>
           <p id="signin-error" class="error-text" role="alert" hidden></p>
           <p class="muted signin-terms">By continuing you agree to the <a href="/terms" target="_blank" rel="noopener">Terms</a> and the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
           <p class="signin-or">or log in with a username</p>
@@ -867,7 +876,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=106"></script>
+  <script src="app.js?v=107"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>

@@ -7324,7 +7324,7 @@ function openLoginSheet(note) {
     document.getElementById("account-sub").textContent = me.is_admin
       ? "You have full access and manage the accounts."
       : me.free_account
-        ? `Your free account: your books and work are saved here. Sign in the same way on any device. To buy a plan for it, tap Buy a plan below.`
+        ? `Your free account: your books and work are saved here. Log in with your username and password on any device. To buy a plan for it, tap Buy a plan below.`
       : me.tier === "expired"
         ? "Your plan has ended, so guest limits apply for now. Renew it with Buy a plan below."
         : me.username
@@ -7449,7 +7449,42 @@ function signinError(text) {
   if (text) err.scrollIntoView({ block: "center" });
 }
 
+// A new address: no account yet, the person picks its username and password first (signup.choose_login).
+let signinChoose = null;
+function showChooseLogin(data) {
+  signinChoose = data ? data.choose : null;
+  document.getElementById("login-pane").classList.toggle("is-choosing", !!data);
+  document.getElementById("signin-login-box").hidden = !data;
+  document.getElementById("signin-code-box").hidden = true;
+  document.getElementById("signin-email-box").hidden = !signinOptions.email;
+  document.getElementById("signin-pass").value = "";
+  document.getElementById("signin-go").disabled = false;
+  signinError("");
+  if (!data) return;
+  document.getElementById("signin-free").hidden = false;
+  document.getElementById("signin-login-note").textContent = `${data.email} is confirmed. You log in to the app with this username and password on every device, so keep them.`;
+  document.getElementById("signin-user").focus();
+}
+
+async function createChosenLogin() {
+  const username = document.getElementById("signin-user").value.trim();
+  const password = document.getElementById("signin-pass").value;
+  if (!username) return signinError("Choose a username.");
+  if (password.length < 8) return signinError("Choose a password of 8 characters or more.");
+  const btn = document.getElementById("signin-create");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  signinError("");
+  try {
+    signedIn(await signinPost("/api/web/choose", { choose: signinChoose, username, password }));
+  } catch (e) {
+    signinError(e.message);
+    btn.disabled = false;
+  }
+}
+
 function signedIn(data) {
+  if (data.choose) return showChooseLogin(data);
   setWebGuest(false);  // the server moved the guest visit's work into the account and dropped its cookie
   setWebLoginWanted(false);
   setWebToken(data.token);
@@ -7469,7 +7504,9 @@ const signinPost = (path, body) => api(path, {
 
 async function finishGoogle() {
   try {
-    signedIn(await signinPost("/api/web/google/finish"));
+    const data = await signinPost("/api/web/google/finish", { choose: true });
+    if (data.choose) showWebLogin();
+    signedIn(data);
     return true;
   } catch (e) {
     showWebLogin();
@@ -7504,13 +7541,23 @@ async function signinFinish() {
   btn.disabled = true;
   signinError("");
   try {
-    signedIn(await signinPost("/api/web/email/finish", { ticket: signinTicket, code: document.getElementById("signin-code").value }));
+    signedIn(await signinPost("/api/web/email/finish", { choose: true, ticket: signinTicket, code: document.getElementById("signin-code").value }));
   } catch (e) {
     signinError(e.message);
     btn.disabled = false;
   }
 }
 
+document.getElementById("signin-create").addEventListener("click", createChosenLogin);
+document.getElementById("signin-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") createChosenLogin(); });
+document.getElementById("signin-user").addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("signin-pass").focus(); });
+document.getElementById("signin-restart").addEventListener("click", () => showChooseLogin(null));
+document.getElementById("signin-show").addEventListener("click", (e) => {
+  const p = document.getElementById("signin-pass"), show = p.type === "password";
+  p.type = show ? "text" : "password";
+  e.currentTarget.textContent = show ? "Hide password" : "Show password";
+  e.currentTarget.setAttribute("aria-pressed", String(show));
+});
 document.getElementById("signin-send").addEventListener("click", signinSend);
 document.getElementById("signin-go").addEventListener("click", signinFinish);
 document.getElementById("signin-email").addEventListener("keydown", (e) => { if (e.key === "Enter") signinSend(); });

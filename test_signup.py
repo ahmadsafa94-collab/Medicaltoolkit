@@ -14,7 +14,6 @@ import base64
 import http.server
 import json
 import os
-import re
 import shutil
 import threading
 import time
@@ -98,6 +97,45 @@ def _guest(ip, book=True):
     return gid, path
 
 
+def _refused(fn, *args):
+    try:
+        fn(*args)
+    except accounts.AccountError:
+        return
+    raise AssertionError(f"accepted: {args}")
+
+
+def _in(email, how, gid, ip):
+    """Signs in; a new address then chooses its username and password."""
+    out = signup.sign_in(email, how, gid, ip)
+    if "choose" not in out:
+        return out
+    assert set(out) == {"choose", "email", "guest_moved"} and not accounts.email_in_use(email)      # nothing made yet
+    return signup.choose_login(out["choose"], "my." + email.split("@")[0], "Pw-12345", gid, ip)
+
+
+def check_choosing():
+    """A new address picks its own username and password (owner, 24 Dec 2026)."""
+    accounts.create_account("taken", "Pw-12345")
+    t = signup.sign_in("own@example.com", "email", None, "4.4.4.1")["choose"]
+    for user, pw in (("taken", "Pw-12345"), ("", "Pw-12345"), ("my own", "Pw-12345"), ("own1", "short"), ("own1", None), ("own1", "x" * 129)):
+        _refused(signup.choose_login, t, user, pw, None, "4.4.4.1")
+    assert not accounts.email_in_use("own@example.com")
+    for bad in ("other", "", None):
+        _fails(signup.choose_login, bad, "own1", "Pw-12345", None, "4.4.4.1", text="start again")
+    twin = signup.sign_in("own@example.com", "email", None, "4.4.4.1")["choose"]
+    out = signup.choose_login(t, "Own1", "Pw-12345", None, "4.4.4.1")
+    assert out["created"] and out["username"] == "own1" and accounts.account("own1")["signup"] == "email"
+    assert accounts.web_login("own1", "Pw-12345", "4.4.4.2")[0]                    # logs in with them later
+    assert _in("own@example.com", "email", None, "4.4.4.2")["username"] == "own1"  # and still with a code
+    _fails(signup.choose_login, t, "own2", "Pw-12345", None, "4.4.4.1", text="start again")     # once
+    _refused(signup.choose_login, twin, "own2", "Pw-12345", None, "4.4.4.1")       # the address has its account by now
+    t = signup.sign_in("late2@example.com", "google", None, "4.4.4.1")["choose"]
+    signup._chosen[t]["until"] = time.time() - 1
+    _fails(signup.choose_login, t, "own3", "Pw-12345", None, "4.4.4.1", text="start again")
+    _reset()
+
+
 def check_codes():
     for k in ("RESEND_API_KEY", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"):
         os.environ.pop(k, None)
@@ -137,9 +175,9 @@ def check_guest_moves_in():
     gid, path = _guest("5.5.5.1")
     end = subscriptions.get_status(gid)["premium_until"]
     assert end > time.time()
-    out = signup.sign_in("ann.lee@example.com", "email", gid, "5.5.5.1")
+    out = _in("ann.lee@example.com", "email", gid, "5.5.5.1")
     name = out["username"]
-    assert out["created"] and out["guest_moved"] and re.fullmatch(r"ann\.lee\.\d{4}", name)
+    assert out["created"] and out["guest_moved"] and name == "my.ann.lee"
     s = accounts.web_session(out["token"])
     uid = s["uid"]
     assert not accounts.is_guest_id(uid) and accounts.is_data_id(uid)
@@ -156,7 +194,7 @@ def check_guest_moves_in():
     assert os.path.exists(path) and library.list_books(uid)
     # another browser, another guest's trial: the same account, its work joins, the trial isn't longer
     gid2, path2 = _guest("5.5.5.2")
-    again = signup.sign_in("ann.lee@example.com", "google", gid2, "5.5.5.2")
+    again = _in("ann.lee@example.com", "google", gid2, "5.5.5.2")
     assert not again["created"] and again["username"] == name and len(library.list_books(uid)) == 2 and os.path.exists(path2)
     assert abs(subscriptions.get_status(uid)["premium_until"] - end) < 1
     # after the trial: guest limits, the books are still there
@@ -164,15 +202,15 @@ def check_guest_moves_in():
     assert subscriptions.tier_of(uid) is None and len(library.list_books(uid)) == 2
     assert ws.webapp_api._access_details(uid, False, name)["kind"] == "free"
     # no guest at all, and a guest without a trial (its network had one)
-    assert subscriptions.tier_of(accounts.account_data_id(signup.sign_in("solo@example.com", "email", None, "5.5.5.3")["username"])) is None
+    assert subscriptions.tier_of(accounts.account_data_id(_in("solo@example.com", "email", None, "5.5.5.3")["username"])) is None
     gid3, _ = _guest("5.5.5.1", book=False)
     assert subscriptions.tier_of(gid3) is None
-    n = signup.sign_in("late@example.com", "email", gid3, "5.5.5.1")["username"]
+    n = _in("late@example.com", "email", gid3, "5.5.5.1")["username"]
     assert subscriptions.tier_of(accounts.account_data_id(n)) is None
     for i in range(signup.NEW_ACCOUNTS_PER_NETWORK):
-        signup.sign_in(f"many{i}@example.com", "email", None, "5.5.5.9")
-    _fails(signup.sign_in, "many9@example.com", "email", None, "5.5.5.9", text="Too many new accounts")
-    assert not signup.sign_in("many0@example.com", "email", None, "5.5.5.9")["created"]       # an old one still gets in
+        _in(f"many{i}@example.com", "email", None, "5.5.5.9")
+    _fails(_in, "many9@example.com", "email", None, "5.5.5.9", text="Too many new accounts")
+    assert not _in("many0@example.com", "email", None, "5.5.5.9")["created"]       # an old one still gets in
     _reset()
 
 
@@ -182,23 +220,23 @@ def check_existing():
     accounts.create_account("boss", "Pw-12345", "", "boss@example.com", None, "max")
     accounts._update("boss", lambda a: a.update(telegram_id=999001, signup="email"))
     for mail in ("buyer@example.com", "boss@example.com"):
-        _fails(signup.sign_in, mail, "email", None, "6.6.6.1", text="username and password")
-    n = signup.sign_in("gone@example.com", "email", None, "6.6.6.1")["username"]
+        _fails(_in, mail, "email", None, "6.6.6.1", text="username and password")
+    n = _in("gone@example.com", "email", None, "6.6.6.1")["username"]
     accounts.set_disabled(n, True)
-    _fails(signup.sign_in, "gone@example.com", "email", None, "6.6.6.1", text="disabled")
+    _fails(_in, "gone@example.com", "email", None, "6.6.6.1", text="disabled")
     # the admin puts another address on a free account: not proven
-    n = signup.sign_in("first@example.com", "email", None, "6.6.6.1")["username"]
+    n = _in("first@example.com", "email", None, "6.6.6.1")["username"]
     accounts.set_email(n, "second@example.com")
-    _fails(signup.sign_in, "second@example.com", "email", None, "6.6.6.1", text="username and password")
+    _fails(_in, "second@example.com", "email", None, "6.6.6.1", text="username and password")
     # a failed move keeps the guest cookie, and the next sign-in brings the work
     gid, _ = _guest("6.6.6.2")
     real = signup.data_migration.merge_user_data
     signup.data_migration.merge_user_data = lambda *a: 1 / 0
-    out = signup.sign_in("retry@example.com", "email", gid, "6.6.6.2")
+    out = _in("retry@example.com", "email", gid, "6.6.6.2")
     signup.data_migration.merge_user_data = real
     uid = accounts.account_data_id(out["username"])
     assert not out["guest_moved"] and not library.list_books(uid)
-    assert signup.sign_in("retry@example.com", "email", gid, "6.6.6.2")["guest_moved"] and len(library.list_books(uid)) == 1
+    assert _in("retry@example.com", "email", gid, "6.6.6.2")["guest_moved"] and len(library.list_books(uid)) == 1
     assert subscriptions.tier_of(uid) == "basic"                 # with the rest of its trial
     # refused requests take no memory
     before = len(signup._hits)
@@ -209,7 +247,7 @@ def check_existing():
     ws.web_guest.current_ip.set("6.6.6.7")
     asked = 0
     for i in range(5):
-        u = accounts.account_data_id(signup.sign_in(f"net{i}@example.com", "email", None, "6.6.6.7")["username"])
+        u = accounts.account_data_id(_in(f"net{i}@example.com", "email", None, "6.6.6.7")["username"])
         try:
             for _ in range(3):
                 subscriptions.consume(u, "questions")
@@ -223,7 +261,7 @@ def check_existing():
 
 def check_buying():
     gid, _ = _guest("7.7.7.1")
-    old = signup.sign_in("kim@example.com", "email", gid, "7.7.7.1")
+    old = _in("kim@example.com", "email", gid, "7.7.7.1")
     name, uid = old["username"], accounts.account_data_id(old["username"])
     cost_ledger.record_carried(uid, 0.2, 1)
     assert subscriptions.credit_status(uid)["used"] == 20 and accounts.email_in_use("kim@example.com")
@@ -244,11 +282,11 @@ def check_buying():
     assert subscriptions.account_credit_status(name)["used"] == 5
     assert not accounts.shop_renew(name, "max", 30, "Order #2 unit 1")["changed"]
     gid2, path2 = _guest("7.7.7.5")
-    assert signup.sign_in("kim@example.com", "google", gid2, "7.7.7.1")["username"] == name
+    assert _in("kim@example.com", "google", gid2, "7.7.7.1")["username"] == name
     promos.purge_ended_guests(time.time() + 90 * 86400)
     assert len(library.list_books(uid)) == 2 and os.path.exists(path2)           # a guest's work joins a paid one too
     # the admin gives one days
-    n = signup.sign_in("gift@example.com", "email", None, "7.7.7.4")["username"]
+    n = _in("gift@example.com", "email", None, "7.7.7.4")["username"]
     accounts.set_access(n, 10)
     assert subscriptions.tier_of(accounts.account_data_id(n)) == "basic"
     _reset()
@@ -318,7 +356,18 @@ def check_browser(base, url):
         _shot(page, "code")
         page.fill("#signin-code", code)
         page.click("#signin-go")
-        ws._wait_for(page, "me && me.username.startsWith('browser.mail.') && me.promo && me.promo.kind === 'trial'")
+        page.wait_for_selector("#signin-login-box:not([hidden])")
+        assert page.is_hidden("#login-user") and page.is_hidden("#login-guest") and page.is_hidden("#signin-send")
+        _shot(page, "choose")
+        page.fill("#signin-user", "own1")
+        page.click("#signin-create")
+        assert "8 characters" in page.inner_text("#signin-error")
+        page.fill("#signin-pass", "Pw-12345")
+        page.click("#signin-create")
+        ws._wait_for(page, "document.getElementById('signin-error').textContent.includes('already exists')")
+        page.fill("#signin-user", "browser.mail")
+        page.click("#signin-create")
+        ws._wait_for(page, "me && me.username === 'browser.mail' && me.promo && me.promo.kind === 'trial'")
         assert page.is_hidden("#save-work") and page.is_visible("#promo-banner") and page.is_hidden("#guest-banner")
         assert not [c for c in ctx.cookies() if c["name"] == ws.web_guest.COOKIE_NAME]
         subscriptions.end_trial(accounts.account_data_id(page.evaluate("me.username")))
@@ -343,7 +392,12 @@ def check_browser(base, url):
         assert "google_error" not in page.url and "login" not in page.url, page.url       # a reload starts clean
         ANSWER["cancel"] = False
         page.click("#signin-google")
-        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username.startsWith('browser.google.')")
+        page.wait_for_selector("#signin-login-box:not([hidden])")
+        assert "is confirmed" in page.inner_text("#signin-login-note") and page.is_hidden("#login-user")
+        page.fill("#signin-user", "browser.google")
+        page.fill("#signin-pass", "Pw-12345")
+        page.press("#signin-pass", "Enter")
+        ws._wait_for(page, "typeof me !== 'undefined' && me && me.username === 'browser.google'")
         assert "google" not in page.url and not errors, (page.url, errors)
         browser.close()
 
@@ -359,6 +413,7 @@ def main():
     server, url = ws._serve()
     try:
         check_codes()
+        check_choosing()
         check_guest_moves_in()
         check_existing()
         check_buying()
