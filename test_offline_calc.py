@@ -144,7 +144,7 @@ def check_browser():
             page.goto(url)
             ws._wait_for(page, "!!(navigator.serviceWorker && navigator.serviceWorker.controller)")
             page.wait_for_selector(".app-dialog-msg")
-            page.click(".app-dialog-actions button")
+            page.click(".trial-welcome button[data-v='1']")
             # the connection drops with a calculator open
             page.evaluate("showView('view-calc'); openCalculators()")
             page.wait_for_selector(".calc-row")

@@ -15,9 +15,9 @@ html[data-theme="sky"] {
   --bg: #f2f8fe;
   --secondary-bg: #ffffff;
   --text: #11283f;
-  --hint: #6a7f96;
-  --link: #1f7fd8;
-  --button: #2b8ce8;
+  --hint: #566a80;
+  --link: #1a69b8;
+  --button: #1f74cc;
   --button-text: #ffffff;
   --primary-soft: #e2f0fd;
   --border: #d4e4f4;
@@ -39,7 +39,7 @@ html[data-theme="midnight"] {
   --text: #e5edf8;
   --hint: #8ea2bd;
   --link: #6db3ff;
-  --button: #3d95f5;
+  --button: #2a72cc;
   --button-text: #ffffff;
   --primary-soft: #1c3150;
   --border: #243756;

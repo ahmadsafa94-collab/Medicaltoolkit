@@ -99,6 +99,10 @@ def _date(ts: float) -> str:
 # ---------------------------------------------------------------------------
 
 def trial_start_text(ends_at: float, web: bool = False) -> str:
+    if web:   # shown over big buttons (app.js trialWelcome): no list of things to try
+        return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free, until {_date(ends_at)} (UTC), with "
+                f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). No payment, no sign-up. "
+                "The specialty books come with a plan.")
     return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free: every Basic tool on your own books, with "
             f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). The specialty books come with a plan. "
             "Things to try:\n"
@@ -106,8 +110,7 @@ def trial_start_text(ends_at: float, web: bool = False) -> str:
             "• 📝 Make a chapter summary, a quiz or flashcards\n"
             "• 🩺 Practise a patient case\n"
             "• 💊 Ask about a drug or check interactions\n\n"
-            f"Your free Basic runs until {_date(ends_at)} (UTC)."
-            + ("" if web else " Tap 📚 Book Shelf (the menu button) to open the app."))
+            f"Your free Basic runs until {_date(ends_at)} (UTC). Tap 📚 Book Shelf (the menu button) to open the app.")
 
 
 # The bot's /start for someone not paying (owner, 20 Dec 2026: "/start sells"): what they get and three things to try,
@@ -151,7 +154,8 @@ def start_text(tg_id) -> str | None:
             head = f"🎁 You get {TRIAL_DAYS} days of Medical Toolkit Basic free: no payment, no sign-up."
         else:
             tries = START_TRY_GUEST
-            head = (f"Guest mode is free: a few drug questions and interaction checks, and the calculators. A plan from "
+            head = (f"Guest mode is free: unlimited interaction checks, the drug look-up, the calculators and a few AI "
+                    f"questions a day. A plan from "
                     f"@{SALES_BOT_USERNAME} opens your books, the specialty books and everything else.")
     except Exception:
         logger.exception("promo: start text for %s failed", tg_id)

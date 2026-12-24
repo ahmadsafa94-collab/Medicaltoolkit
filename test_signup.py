@@ -512,7 +512,7 @@ def check_browser(base, url):
         page.set_viewport_size({"width": 390, "height": 844})
         page.goto(url)                                                          # a guest, its trial starts
         page.wait_for_selector(".app-dialog-msg")
-        page.click(".app-dialog-actions button")
+        page.click(".trial-welcome button[data-v='1']")
         ws._wait_for(page, "!document.getElementById('splash')")
         page.wait_for_selector("#save-work")
         _shot(page, "banner")

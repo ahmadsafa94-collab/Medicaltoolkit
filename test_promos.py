@@ -319,7 +319,7 @@ def web_trial(client) -> None:
     assert m["tier"] == "premium" and m["web_guest"] is True and m["full_access"] is True, m
     assert m["plan"]["tier"] == "basic" and m["plan"]["shelf_limit"] == 5 and m["plan"]["credits"]["monthly"] == TRIAL_CREDITS
     assert m["promo"]["kind"] == "trial" and m["promo"]["days_left"] == 3
-    assert m["promo_message"].startswith("🎁 You have 3 days of Medical Toolkit Basic free:") and "menu button" not in m["promo_message"]
+    assert m["promo_message"].startswith("🎁 You have 3 days of Medical Toolkit Basic free, until ") and "menu button" not in m["promo_message"]
     assert "promo_ended" not in m and sent == []                     # nothing is sent to a chat
     assert "promo_message" not in c1.get("/api/me", headers=G).json()  # the start text only once
     assert trials() == {g1} and promos.on_visit(g1) == []           # the Telegram path never touches a guest id

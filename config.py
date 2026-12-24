@@ -244,8 +244,7 @@ SUPPORT_ADMIN_USERNAME = os.environ.get("SUPPORT_ADMIN_USERNAME", "").lstrip("@"
 # A request that fails is refunded, so these count only answers delivered.
 # Dose lookup, calculators and the glossary stay free and uncapped since
 # they don't call Claude. Drug interaction checks no longer do either (they
-# read a fixed database, interaction_db.py) but keep their own allowance, and
-# a guest's still come out of "questions" in both chat and the mini app.
+# read a fixed database, interaction_db.py): free and unlimited for everyone.
 # All three are per UTC DAY, not per month. A monthly bucket gets drained
 # in a single study session and then locks a free user out for weeks, which
 # makes the free tier feel broken rather than limited; a daily allowance
@@ -258,10 +257,10 @@ SUPPORT_ADMIN_USERNAME = os.environ.get("SUPPORT_ADMIN_USERNAME", "").lstrip("@"
 FREE_DAILY_SUMMARIES = 0
 FREE_DAILY_QUIZZES = 0
 FREE_DAILY_QUESTIONS = 3
-# Drug interaction checks read a fixed database (no AI), so paid plans have
-# them unlimited and free of credits; guests get their own small WEEKLY cap
-# (subscriptions.WEEKLY_FEATURES), despite the name.
-FREE_DAILY_INTERACTIONS = 3
+# Drug interaction checks read a fixed database (no AI, no cost): unlimited for
+# everyone, with or without a plan (owner, 24 Dec 2026; guests had 3 a week).
+# None = no cap.
+FREE_DAILY_INTERACTIONS = None
 # Flashcard generation used to draw from the summaries allowance, which
 # confused users ("why did making cards use up a summary?").
 FREE_DAILY_FLASHCARD_SETS = 0

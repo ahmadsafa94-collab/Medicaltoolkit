@@ -6,7 +6,7 @@
 
 :root {
   --ink: #12324f; --text: #2b3a48; --muted: #5d6b78;
-  --blue: #2a7fd8; --blue-2: #4aa3ef; --navy: #0f3a64; --sky: #eaf4fd;
+  --blue: #1b66b6; --blue-2: #4aa3ef; --navy: #0f3a64; --sky: #eaf4fd;
   --bg: #fbfaf7; --card: #ffffff; --line: #dfe6ee; --gold: #f2b53a;
   --r: 18px;
 }
@@ -33,7 +33,7 @@ img { max-width: 100%; height: auto; display: block; }
   font: 600 16px/1.2 'Poppins', system-ui, sans-serif; text-decoration: none; border: 2px solid transparent; transition: transform .15s, box-shadow .15s, background .15s; }
 .btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
 .btn-main { background: var(--blue); color: #fff; box-shadow: 0 6px 18px rgba(42,127,216,.28); }
-.btn-main:hover { background: #1f6fc4; transform: translateY(-1px); }
+.btn-main:hover { background: #15549a; transform: translateY(-1px); }
 .btn-line { border-color: var(--blue); color: var(--blue); background: transparent; }
 .btn-line:hover { background: var(--sky); }
 .btn-ghost { color: var(--ink); }
@@ -247,3 +247,6 @@ details p { padding: 0 22px 18px; margin: 0; }
 .pay-list li { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 7px 14px 7px 9px; color: var(--ink); display: flex; align-items: center; gap: 8px; }
 .pay-list img { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line); background: #fff; }
 .plan .btn { margin-top: 14px; }
+
+/* 404.html */
+.btn-row { display: flex; flex-wrap: wrap; gap: 12px; }

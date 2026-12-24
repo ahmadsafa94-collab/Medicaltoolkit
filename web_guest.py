@@ -22,8 +22,7 @@ AI call), so the allowance is also counted per client address
 (webapp_api._client_ip: the address the hosting proxy saw), per UTC day:
   * new guest ids: IDS_PER_IP_PER_DAY per address, ALL_IDS_PER_DAY in all, and
     a short burst limit (BURST_PER_MINUTE) on the endpoint;
-  * AI use: every web guest's units of a capped feature (questions,
-    interactions...) are also counted for their address, up to
+  * AI use: every web guest's units of a capped feature (questions...) are also counted for their address, up to
     IP_FACTOR x the per-guest limit (a few people on one network, e.g. a
     hospital's Wi-Fi, can still try it).
 Addresses are stored only as keyed hashes, and only for today:
@@ -163,9 +162,11 @@ def new_guest(ip: str) -> int:
     return gid
 
 
-def ip_limit(feature: str) -> int:
+def ip_limit(feature: str) -> int | None:
+    """None: no cap (a feature that costs nothing, e.g. interaction checks)."""
     from subscriptions import FREE_LIMITS
-    return FREE_LIMITS.get(feature, 0) * IP_FACTOR
+    limit = FREE_LIMITS.get(feature, 0)
+    return None if limit is None else limit * IP_FACTOR
 
 
 def take_units(feature: str, units: int = 1) -> bool:
@@ -173,6 +174,8 @@ def take_units(feature: str, units: int = 1) -> bool:
     ip = current_ip.get()
     if ip is None:
         return True  # not a web request (nothing to count it against)
+    if ip_limit(feature) is None:
+        return True
     with _lock:
         data = _load()
         rec = data["ips"].setdefault(_ip_key(ip), {"ids": 0, "use": {}})

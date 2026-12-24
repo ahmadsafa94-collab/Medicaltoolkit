@@ -267,11 +267,11 @@ body {
 
 .diff-row { display: flex; gap: 8px; margin: 10px 0; }
 .diff-btn { flex: 1; padding: 10px; border-radius: 10px; border: 2px solid rgba(0,0,0,0.1); background: var(--secondary-bg); color: var(--text); font-size: 13px; }
-.diff-btn.selected { border-color: var(--button); color: var(--button); font-weight: 600; }
+.diff-btn.selected { border-color: var(--button); color: var(--link); font-weight: 600; }
 
 .qa-mode-row { display: flex; gap: 8px; margin-bottom: 12px; }
 .qa-mode-btn { flex: 1; padding: 9px; border-radius: 10px; border: 2px solid rgba(0,0,0,0.1); background: var(--secondary-bg); color: var(--text); font-size: 12.5px; }
-.qa-mode-btn.selected { border-color: var(--button); color: var(--button); font-weight: 600; }
+.qa-mode-btn.selected { border-color: var(--button); color: var(--link); font-weight: 600; }
 .qa-mode-hint { font-size: 11px; color: var(--hint); margin: -6px 0 12px; }
 
 .qa-log { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
@@ -1583,7 +1583,7 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .start-txt strong { font-size: 15px; font-weight: 600; }
 .start-txt small { font-size: 13px; line-height: 1.35; color: var(--hint); }
 .start-card.is-main { background: var(--button); border-color: transparent; color: var(--button-text); }
-.start-card.is-main small { color: inherit; opacity: 0.92; }
+.start-card.is-main small { color: inherit; }
 .start-card.is-main .start-ic { background: rgba(255, 255, 255, 0.2); color: inherit; }
 .ask-start { margin: 4px 16px 12px; }
 .ask-start .muted { margin: -6px 0 10px; }
@@ -1678,3 +1678,15 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 .purchase { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid rgba(128, 128, 128, 0.2); font-size: 14px; }
 .purchase span { min-width: 0; overflow-wrap: anywhere; }
 .purchase small { display: block; margin-top: 2px; color: var(--hint); font-size: 12.5px; }
+
+/* ---- A window is open: the page behind it stays still (owner, 24 Dec 2026: swiping on My account moved the list behind) ---- */
+html:has(.sheet-backdrop:not([hidden]), .login-sheet:not([hidden]), .app-dialog-backdrop, .cover-viewer:not([hidden])) { overflow: hidden; }
+.login-card, .sel-search-list, .foryou, .app-dialog { overscroll-behavior: contain; }
+
+/* ---- The free trial's welcome ---- */
+.app-dialog.trial-welcome { max-width: 420px; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; box-sizing: border-box; }
+.trial-welcome:focus { outline: none; }
+.trial-welcome h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.25; color: var(--head-ink, var(--text)); }
+.trial-welcome .app-dialog-msg { font-size: 14px; color: var(--hint); }
+.trial-welcome .start-cards { grid-template-columns: 1fr; }
+.trial-later { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }

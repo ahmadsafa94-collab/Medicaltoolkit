@@ -255,6 +255,37 @@ function appDialog(msg, withCancel) {
   });
 }
 
+// 🎁 The free trial's welcome (owner, 24 Dec 2026): a short text and big buttons for things that work at once. A patient
+// case is not one of them: it is made from the customer's own book, so it needs an upload first.
+function trialWelcome(t) {
+  const card = (key, icon, title, text, main) =>
+    `<button type="button" class="start-card${main ? " is-main" : ""}" data-start="${key}"><span class="start-ic">${ic(icon)}</span>` +
+    `<span class="start-txt"><strong>${title}</strong><small>${text}</small></span></button>`;
+  const wrap = document.createElement("div");
+  wrap.className = "app-dialog-backdrop";
+  wrap.innerHTML = `<div class="app-dialog trial-welcome" role="dialog" aria-modal="true" aria-labelledby="trial-welcome-title" tabindex="-1">
+    <h2 id="trial-welcome-title">Welcome! Where do you want to start?</h2>
+    <p class="app-dialog-msg"></p>
+    <div class="start-cards">
+      ${card("upload", "upload", "Upload a book", "Read it, ask it questions, make summaries, quizzes and patient cases", true)}
+      ${card("ix", "arrow-left-right", "Check two drugs", "See an example: warfarin with ibuprofen")}
+      ${card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more")}
+    </div>
+    <button type="button" class="trial-later" data-v="1">Look around first</button></div>`;
+  wrap.querySelector(".app-dialog-msg").textContent = t.text;
+  const close = () => { document.removeEventListener("keydown", onKey); wrap.remove(); };
+  const onKey = (e) => { if (e.key === "Escape") close(); };
+  wrap.addEventListener("click", (e) => {
+    const start = e.target.closest("[data-start]");
+    if (!start && !e.target.closest("[data-v]") && e.target !== wrap) return;
+    close();
+    if (start) runStart(start.dataset.start);
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.appendChild(wrap);
+  wrap.querySelector(".trial-welcome").focus({ preventScroll: true });
+}
+
 // tg.showConfirm, but it can't throw and never leaves the caller hanging.
 function confirmMsg(msg) {
   const m = String(msg || "Are you sure?").slice(0, 250);
@@ -6952,7 +6983,7 @@ async function loadMe({ prompt = false } = {}) {
   }
   if (prompt && me.tier === "guest" && !guestChosen()) openLoginSheet();
   // 🎁 a website guest's free trial: its start (once), or its end with the plans and where to buy (once)
-  if (me.promo_message) appDialog(me.promo_message, false);   // the whole text (alertMsg cuts at 250)
+  if (me.promo_message) trialWelcome({ text: me.promo_message });
   else if (me.promo_ended) showPlansSheet(me.promo_ended, "trial_end");
 }
 
@@ -7017,7 +7048,6 @@ function planTableHtml(choose = false) {
       `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
       `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
-      "Unlimited drug interaction checks",
     ];
     if (p.daily_cases) lines.splice(2, 0, `${p.daily_cases} patient practice case${p.daily_cases === 1 ? "" : "s"} a day`);
     if (extras.length) lines.push(extras.join(", ").replace(/^./, (x) => x.toUpperCase()));
@@ -9335,7 +9365,7 @@ function renderPatientList() {
     <div class="pt-actions">
       <button class="btn" id="pt-add" ${ptList.can_add ? "" : "disabled"}>${ic("plus")} Add a patient</button>
     </div>
-    ${ptList.can_add ? "" : `<p class="muted">The free plan keeps ${ptList.limit} patients. Delete one, or upgrade to Premium for unlimited patients.</p>`}
+    ${ptList.can_add ? "" : `<p class="muted">A list can hold ${ptList.limit} patients. Delete one to add another.</p>`}
     <p class="muted pt-privacy">${ic("lock")} Use initials or a nickname, never a full name or ID number. Only you can see your patients.</p>`;
 }
 

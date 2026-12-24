@@ -65,8 +65,7 @@ together. Use it as a quick, sourced check alongside your own judgement and your
 """,
         "faq": [
             ("How many drugs can I check at once?", "Up to 15. Every pair among them is checked."),
-            ("Is it free?", "Yes, to try: for the first 3 days checks are free and unlimited. After that, guests get 3 interaction "
-             "checks a week for free, and plans include more."),
+            ("Is it free?", "Yes. Interaction checks are free and unlimited, with or without a plan, and you don't need to sign up."),
             ("Does it use AI?", "The interaction check itself doesn't: it is a fixed lookup in label text, so it "
              "gives the same answer every time. Questions about a single drug's label are answered by AI from that "
              "label."),
@@ -413,7 +412,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=11">
+<link rel="stylesheet" href="/site/landing.css?v=12">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>

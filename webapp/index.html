@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Medical Toolkit</title>
   <!--
     The "?v=" on style.css/app.js below is a manual cache-buster: Telegram's
@@ -20,12 +20,12 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=106" />
+  <link rel="stylesheet" href="style.css?v=107" />
   <link rel="stylesheet" href="fonts.css?v=64" />
-  <link rel="stylesheet" href="themes.css?v=64" />
+  <link rel="stylesheet" href="themes.css?v=65" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
   <script src="tgload.js?v=1"></script>
-  <script src="theme.js?v=64"></script>
+  <script src="theme.js?v=65"></script>
   <!-- pdf.js 3.11.174 (Apache-2.0), self-hosted: loaded only when a book is opened (app.js loadPdfJs). -->
 </head>
 <body>
@@ -735,8 +735,8 @@
           <p id="guest-free-head"><strong>Guest mode</strong> is free and includes:</p>
           <ul>
             <li id="guest-limit-q">3 AI questions a day (Drug LookUp, and books still on your shelf)</li>
-            <li id="guest-limit-ix">3 drug interaction checks a week</li>
-            <li>The drug look-up and the clinical calculators</li>
+            <li id="guest-limit-ix">Unlimited drug interaction checks</li>
+            <li>The drug look-up, patient drug lists and the clinical calculators</li>
           </ul>
           <p class="muted">The specialty books, uploads, summaries, quizzes, flashcards and saving come with a plan.</p>
           <p class="muted" id="guest-login-note">Logging in links the account to this Telegram account and unlocks everything.</p>
@@ -933,7 +933,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=108"></script>
+  <script src="app.js?v=109"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>

@@ -174,6 +174,11 @@ def _limit_info(exc: BaseException) -> dict:
 
 async def _api_error_handler(request: Request, exc: HTTPException):
     request.state.error_detail = exc.detail  # for the account activity log
+    # A person who opened a wrong address gets a page (owner, 24 Dec 2026); the app, /api/ and files keep the JSON
+    if (exc.status_code == 404 and request.method in ("GET", "HEAD") and not request.url.path.startswith("/api/")
+            and "text/html" in request.headers.get("accept", "")):
+        return FileResponse(os.path.join(_SITE_DIR, "404.html"), status_code=404, media_type="text/html",
+                            headers={"Cache-Control": "no-cache"})
     body = {"detail": exc.detail}
     if exc.status_code in (402, 403, 429):
         body.update(_limit_info(exc))
@@ -2697,10 +2702,6 @@ _label_cache: dict[str, tuple[float, dict]] = {}   # drug name -> (fetched at, s
 _LABEL_CACHE_SECONDS = 6 * 3600
 
 
-def _patient_limit(user_id: int) -> int:
-    return patients.MAX_PATIENTS if subscriptions.is_premium(user_id) else patients.FREE_PATIENTS
-
-
 def _patient_or_404(user_id: int, pid: str) -> dict:
     p = patients.get(user_id, pid)
     if p is None:
@@ -2768,7 +2769,7 @@ def _patient_result(user_id: int, p: dict, drugs: list[dict], unresolved: list[s
 async def patients_list(request: Request):
     user = require_user(request)
     items = patients.list_patients(user["id"])
-    limit = _patient_limit(user["id"])
+    limit = patients.MAX_PATIENTS
     return JSONResponse({"patients": items, "limit": limit, "can_add": len(items) < limit,
                          "max_drugs": patients.MAX_DRUGS})
 
@@ -2776,7 +2777,7 @@ async def patients_list(request: Request):
 async def patient_create(request: Request):
     user = require_user(request)
     try:
-        p = patients.put(user["id"], patients.clean(await _json_body(request)), limit=_patient_limit(user["id"]))
+        p = patients.put(user["id"], patients.clean(await _json_body(request)), limit=patients.MAX_PATIENTS)
     except patients.PatientError as e:
         raise ApiError(status_code=400, detail=str(e))
     return JSONResponse({"patient": patients.public(p)})
@@ -4349,7 +4350,7 @@ async def me_endpoint(request: Request):
         out["guest"] = {
             "questions_left": max(0, q_limit - summary["usage"].get("questions", 0)),
             "questions_per_day": q_limit,
-            "interactions_per_week": summary["limits"].get("interactions") or 0,
+            "interactions_per_week": summary["limits"].get("interactions"),   # None: no limit
         }
     return JSONResponse(out)
 

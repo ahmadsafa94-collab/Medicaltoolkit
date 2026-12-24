@@ -50,8 +50,7 @@ from pdf_processor import client
 
 logger = logging.getLogger(__name__)
 
-FREE_PATIENTS = 3
-MAX_PATIENTS = 200
+MAX_PATIENTS = 200   # for everyone: the automatic checks cost nothing (owner, 24 Dec 2026; 3 without a plan before)
 MAX_DRUGS = 15           # the interaction checker's own limit
 MAX_LIST_ITEMS = 12      # complaints, diagnoses, allergies
 RANK = interaction_classes.RANK
@@ -187,10 +186,7 @@ def put(user_id: int, patient: dict, limit: int | None = None) -> dict:
     with _lock:
         data = _load(user_id)
         if patient["id"] not in data and limit is not None and len(data) >= limit:
-            raise PatientError(
-                f"The free plan keeps {limit} patients. Delete one, or upgrade to Premium for unlimited patients."
-                if limit < MAX_PATIENTS else f"A list can hold {MAX_PATIENTS} patients."
-            )
+            raise PatientError(f"A list can hold {limit} patients. Delete one to add another.")
         data[patient["id"]] = patient
         _save(user_id, data)
     return patient
