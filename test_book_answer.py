@@ -241,8 +241,9 @@ def check_deep_trial():
     finally:
         pdf_qa.claude_client.messages.create, answer_trial._others = real, real_others
     t = out["totals"]["thorough"]
-    assert len(wrote) == 15 and len(out["set"]) == 14 and "(Page " in wrote[0]["messages"][0]["content"]
-    assert (t["questions"], t["facts"], t["found"], t["errors"]) == (14, 42, 28, 0), t
+    n = answer_trial.PER_BOOK
+    assert len(wrote) == n and len(out["set"]) == n - 1 and "(Page " in wrote[0]["messages"][0]["content"]
+    assert (t["questions"], t["facts"], t["found"], t["errors"]) == (n - 1, 3 * (n - 1), 2 * (n - 1), 0), t
     assert abs(t["usd_per_question"] - (0.00015 + 0.00012)) < 1e-9, "writing and marking aren't counted with the answers"
 
 

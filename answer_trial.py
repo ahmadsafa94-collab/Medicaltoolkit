@@ -2,7 +2,7 @@
 How good are the answers from books, and what do they cost? Two sets of questions:
   - run(): 50 about the CDC STI guidelines 2021, with the facts a complete answer must hold, each checked against the
     page it stands on (test_book_answer.py). Version 1, 25 Dec 2026: too easy, both ways found 99-100% of the facts.
-  - run_deep(): 60 written by the model from passages spread through the four biggest textbooks of the specialty
+  - run_deep(): about 80 (57 in version 2) written by the model from passages spread through the four biggest textbooks of the specialty
     library, with 3 to 8 facts each; the model then marks which facts each answer states.
 Every question is answered the ways named in WAYS; the facts found, the cost (Claude + Voyage) and the seconds are counted.
 
@@ -18,6 +18,7 @@ import os
 import re
 import time
 
+import book_answer
 import cost_ledger
 import model_choice
 import pdf_qa
@@ -27,9 +28,9 @@ from config import SMALL_JOB_MODEL, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
-VERSION = "2"
+VERSION = "3"
 BOOK_ID, TITLE = "shsamplecdcsti21", "CDC STI Treatment Guidelines (2021)"
-PER_BOOK = 15
+PER_BOOK = 20
 AT_ONCE = 3
 
 # (question, pages the answer stands on, [facts: a regex each]). No pages: the book doesn't hold it, and saying so is right.
@@ -94,6 +95,7 @@ WAYS = {
     "book page, before": lambda b, q: pdf_qa.answer_question(b["book_id"], q, title=b["title"], thorough=False),
     "ask tab, before": lambda b, q: pdf_qa.answer_question_multi([b], q, thorough=False),
     "thorough": lambda b, q: pdf_qa.answer_question_multi([b], q, thorough=True),
+    "thorough, half the passages": lambda b, q: book_answer.answer([b], q, [], "English", passages=8, neighbours=4),
 }
 
 
@@ -203,7 +205,7 @@ def _spots(chunks: list[dict], n: int) -> list[tuple[int, str]]:
     last = max(pages)
     out = []
     for i in range(n):
-        p = int(last * (0.06 + 0.82 * (i + 0.5) / n))
+        p = int(last * (0.06 + 0.82 * (i + 0.15) / n))
         out.append((p, "\n\n".join(f"(Page {q})\n" + " ".join(pages[q]) for q in (p, p + 1, p + 2) if q in pages)[:14000]))
     return out
 

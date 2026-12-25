@@ -249,7 +249,11 @@ def _prompt(items: list[dict], titles: str, language: str, history: bool, last: 
         "3. Miss nothing: read every excerpt before you answer, and include each point that bears on what was asked -- "
         "every option, first choice and alternative, with its dose, route, how often and for how long, exactly as "
         "written, and any exception that changes the answer (body weight, pregnancy, children, allergy, kidney disease, "
-        "resistance), including footnotes and later excerpts. Leave out what wasn't asked.\n"
+        "resistance), including footnotes and later excerpts. After the direct answer, add under \"Also in the source:\" up "
+        "to 5 short bullets with what the same passages say on this very topic that someone acting on the answer should "
+        "know, when you haven't said it yet: a maximum dose, onset and duration, monitoring and follow-up tests, when to "
+        "step up or change treatment, a warning, what limits a test, how it works. Leave the heading out when there is "
+        "nothing, and never add what belongs to another topic.\n"
         "4. The excerpts may come from different sources. Where they agree, give one combined answer. Where they differ "
         "(a different dose, criterion, or recommendation), say so and name which source says what -- never blend two "
         "sources' numbers into one. A website excerpt may be a study abstract: report its findings as that study's.\n"
@@ -314,10 +318,12 @@ def _phrases(reply: str) -> list[str]:
     return [p.strip(" \"'.*`")[:120] for p in m.group(1).split(";") if p.strip(" \"'.*`")][:AGAIN_PHRASES] if m else []
 
 
-async def answer(books: list[dict], question: str, history: list[dict], language: str, web_fetch=None) -> dict:
+async def answer(books: list[dict], question: str, history: list[dict], language: str, web_fetch=None,
+                 passages: int | None = None, neighbours: int = WITH_NEIGHBOURS) -> dict:
     """
     books: [{"book_id", "title"}], already checked against what the user may read. Returns {"answer", "sources":
-    [{"n", "page", "text", "book_id", "title", "url"?}], "skipped": [titles], "searches": 1 or 2}.
+    [{"n", "page", "text", "book_id", "title", "url"?}], "skipped": [titles], "searches": 1 or 2}. passages and neighbours
+    are there for the test set (answer_trial.py), which compares sizes.
     """
     search_question = question
     if language and language.strip().lower() != "english":
@@ -353,9 +359,9 @@ async def answer(books: list[dict], question: str, history: list[dict], language
         )
 
     several = len(books) > 1 or bool(web)
-    keep = PASSAGES_SEVERAL if several else PASSAGES
+    keep = passages or (PASSAGES_SEVERAL if several else PASSAGES)
     best = await pdf_qa.rerank(judged_by, _shortlist(found) + web, keep)
-    items = excerpts(named + best, len(named) + WITH_NEIGHBOURS)
+    items = excerpts(named + best, len(named) + neighbours)
 
     names = [f"\"{b['title']}\"" for b in books if b["title"] not in skipped]
     if web:
