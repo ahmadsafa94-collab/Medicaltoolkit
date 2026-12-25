@@ -119,7 +119,9 @@ VOYAGE_MODEL = "voyage-context-4"
 VOYAGE_RERANK_MODEL = "rerank-2.5"
 # Answers from books the thorough way (book_answer.py): a wider search, the question's own words as well as its meaning,
 # the text around each passage, and a second search before "not found". Off: the quick way in pdf_qa.py.
-ASK_THOROUGH = os.environ.get("ASK_THOROUGH", "0") == "1"
+# On since 25 Dec 2026 (owner): on 75 questions with 441 known facts it found 88% (75% / 80% before) for $0.0021 a
+# question instead of $0.0009. ASK_THOROUGH=0 brings the earlier way back.
+ASK_THOROUGH = os.environ.get("ASK_THOROUGH", "1") == "1"
 QA_RERANK_CANDIDATES = 30        # candidates handed to the reranker for one book
 QA_MULTI_RERANK_CANDIDATES = 60  # ...and across all books of a multi-book question
 

@@ -3190,6 +3190,7 @@ def _start_shared_index(book_id: str) -> bool:
             shared_library.set_index_error(book_id, "Indexing failed unexpectedly.")
             raise
         shared_library.mark_indexed(book_id, num_chunks)
+        logger.info("Specialty book %s is ready to ask (%d passages)", book_id, num_chunks)
         # Divide it into chapters once, for every user who opens it --
         # otherwise each would pay (and wait) for the same division.
         if not (shared_library.get_book(book_id) or {}).get("chapters"):
@@ -4220,6 +4221,7 @@ async def backfill_shared_chapters() -> None:
             logger.info("Divided specialty book %s into %d chapters", book_id, len(chapters))
         except Exception:
             logger.exception("Couldn't divide specialty book %s into chapters (will retry next start)", book_id)
+    logger.info("The free trial's sample book is %s", "ready" if sample_book.ready() else "not ready yet")
     try:
         await answer_trial.run_once()   # the before-and-after test of the answers from books, once per version
     except Exception:

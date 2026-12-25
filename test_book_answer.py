@@ -190,6 +190,8 @@ def check_several_and_web():
 
 
 def check_switch():
+    assert pdf_qa.ASK_THOROUGH is True, "the thorough way is what everyone gets"
+    assert "searches" in asyncio.run(pdf_qa.answer_question("b1", "syphilis dose")), "without saying which"
     for thorough, most in ((False, 6), (True, 40)):
         seen["prompts"].clear()
         r = asyncio.run(pdf_qa.answer_question("b1", "syphilis dose", title="My title", thorough=thorough))
