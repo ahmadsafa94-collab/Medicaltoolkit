@@ -48,7 +48,7 @@ _STOP = frozenset(
     "used using vs was we were what when where which who whom whose why will with without would you your".split()
 )
 _WORD_RE = re.compile(r"\d+(?:\.\d+)?|[^\W\d_]+")
-_SEARCH_LINE = re.compile(r"^\W*SEARCH\W*:\W*(.*)$", re.IGNORECASE | re.MULTILINE)
+_SEARCH_LINE = re.compile(r"^\W*SEARCH\W{0,4}:\W*(.*)$", re.MULTILINE)
 _CITE_RE = re.compile(r"\[(\d{1,3}(?:\s*[,;]\s*\d{1,3})*)\]")
 
 
@@ -308,8 +308,9 @@ def cited_only(answer: str, items: list[dict]) -> tuple[str, list[dict]]:
 
 
 def _phrases(reply: str) -> list[str]:
-    """The other words to search with, when the reply asks for a second search (its FIRST line says SEARCH:)."""
-    m = _SEARCH_LINE.match(reply)
+    """The other words to search with, when the reply asks for a second search. The line may stand anywhere: the model
+    sometimes explains itself first ("The excerpts don't give... SEARCH: x; y"), and that must never reach the user."""
+    m = _SEARCH_LINE.search(reply)
     return [p.strip(" \"'.*`")[:120] for p in m.group(1).split(";") if p.strip(" \"'.*`")][:AGAIN_PHRASES] if m else []
 
 
@@ -375,7 +376,7 @@ async def answer(books: list[dict], question: str, history: list[dict], language
         except pdf_qa.IndexingError:
             pass   # the search service is down now: answer from what the first search found
         reply = await _ask(items, titles, language, question, history, last=True)
-        reply = _SEARCH_LINE.sub("", reply, count=1).strip() if _phrases(reply) else reply
+        reply = _SEARCH_LINE.sub("", reply).strip()
     if not reply:
         raise pdf_qa.IndexingError("The AI service didn't respond properly. Please try again in a moment.")
     text, sources = cited_only(reply, items)

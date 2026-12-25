@@ -1,7 +1,10 @@
 """
-How good are the answers from books, and what do they cost? 50 questions about the sample book (CDC STI guidelines 2021)
-with the facts a complete answer must hold, each checked against the page it stands on (test_book_answer.py). Every
-question is answered the ways named in WAYS; run() counts the facts found, the cost (Claude + Voyage) and the seconds.
+How good are the answers from books, and what do they cost? Two sets of questions:
+  - run(): 50 about the CDC STI guidelines 2021, with the facts a complete answer must hold, each checked against the
+    page it stands on (test_book_answer.py). Version 1, 25 Dec 2026: too easy, both ways found 99-100% of the facts.
+  - run_deep(): 60 written by the model from passages spread through the four biggest textbooks of the specialty
+    library, with 3 to 8 facts each; the model then marks which facts each answer states.
+Every question is answered the ways named in WAYS; the facts found, the cost (Claude + Voyage) and the seconds are counted.
 
 The API keys are only on the server, so run_once() runs there by itself, once per VERSION, in the background after the
 start (webapp_api.backfill_shared_chapters). It logs ANSWER_TRIAL lines and writes _admin/answer_trial_<VERSION>.json.
@@ -15,15 +18,18 @@ import os
 import re
 import time
 
+import cost_ledger
 import model_choice
 import pdf_qa
 import sample_book
 import shared_library
-from config import STORAGE_DIR
+from config import SMALL_JOB_MODEL, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 
-VERSION = "1"
+VERSION = "2"
+BOOK_ID, TITLE = "shsamplecdcsti21", "CDC STI Treatment Guidelines (2021)"
+PER_BOOK = 15
 AT_ONCE = 3
 
 # (question, pages the answer stands on, [facts: a regex each]). No pages: the book doesn't hold it, and saying so is right.
@@ -98,7 +104,7 @@ def missed(facts: list[str], answer: str) -> list[str]:
 def _others(n: int = 4) -> list[dict]:
     """The specialty books with the most pages: what a question across several books has to look through."""
     books = [(b.get("page_count") or 0, bid, b["title"]) for bid, b in shared_library.list_books().items()
-             if b.get("qa_indexed") and bid != sample_book.BOOK_ID]
+             if b.get("qa_indexed") and bid not in (BOOK_ID, sample_book.BOOK_ID)]
     return [{"book_id": bid, "title": t} for _, bid, t in sorted(books, reverse=True)[:n]]
 
 
@@ -140,7 +146,7 @@ def totals(rows: list[dict]) -> dict:
 
 
 async def run() -> dict:
-    book = {"book_id": sample_book.BOOK_ID, "title": sample_book.TITLE}
+    book = {"book_id": BOOK_ID, "title": TITLE}
     shelf = [book] + _others()
     jobs = [(way, lambda f=f, q=q: f(book, q), q, pages, facts) for q, pages, facts in QUESTIONS for way, f in WAYS.items()]
     for q, pages, facts in QUESTIONS[:45:3]:   # the same book among big ones: is it still found, and what does it cost?
@@ -159,15 +165,132 @@ async def run() -> dict:
     return {"totals": result, "rows": rows}
 
 
+# --- questions from the big textbooks ---------------------------------------------------------------------------------
+
+_WRITE = (
+    "You write test questions for a search tool over medical textbooks. You get a few pages of one book. Write ONE question "
+    "a busy clinician might type whose complete answer needs several facts from these pages, and list those facts.\n"
+    "- The question is short and natural, stands on its own (never \"according to the text\", no page numbers, no hint "
+    "of the answer), and is specific enough that these pages are where the book answers it. Where a common abbreviation, "
+    "brand name or everyday word exists for a term in the text, prefer that in the question.\n"
+    "- 3 to 8 facts: short, separate, checkable (a drug with its dose, a cut-off, a criterion, a complication, an "
+    "exception), all stated in these pages, all needed for a complete answer to exactly this question.\n"
+    "- If the pages are references, an index, a contents list, a title page or hold no such question, set usable to false.\n"
+    "Reply with JSON only: {\"usable\": true, \"question\": \"...\", \"facts\": [\"...\"]}"
+)
+_MARK = (
+    "You check an answer against a list of facts. A fact counts as stated when the answer says it in any wording or unit; "
+    "not when it is missing, vague, or contradicted. Reply with JSON only: {\"stated\": [the numbers of the stated facts]}"
+)
+
+
+async def _json(system: str, text: str, max_tokens: int, thinking: str) -> dict:
+    r = await asyncio.to_thread(
+        pdf_qa.claude_client.messages.create, model=SMALL_JOB_MODEL, thinking={"type": thinking}, max_tokens=max_tokens,
+        system=system, messages=[{"role": "user", "content": text}],
+    )
+    with model_choice.using(None):   # logged as the trial's, not counted with an answer
+        cost_ledger.record_claude_response("model_trial", r)
+    out = "".join(b.text for b in r.content if b.type == "text")
+    return json.loads(out[out.index("{"): out.rindex("}") + 1])
+
+
+def _spots(chunks: list[dict], n: int) -> list[tuple[int, str]]:
+    """n passages of three pages, spread evenly over the book without its first 6% and last 12% (index, references)."""
+    pages: dict[int, list[str]] = {}
+    for c in chunks:
+        pages.setdefault(c["page"], []).append(c["text"])
+    last = max(pages)
+    out = []
+    for i in range(n):
+        p = int(last * (0.06 + 0.82 * (i + 0.5) / n))
+        out.append((p, "\n\n".join(f"(Page {q})\n" + " ".join(pages[q]) for q in (p, p + 1, p + 2) if q in pages)[:14000]))
+    return out
+
+
+async def _write_set(books: list[dict]) -> list[dict]:
+    gate = asyncio.Semaphore(AT_ONCE)
+
+    async def one(book, page, text):
+        async with gate:
+            try:
+                d = await _json(_WRITE, f"Book: {book['title']}\n\n{text}", 6000, "adaptive")
+            except Exception as e:
+                logger.warning("No question for %s p.%s: %s", book["title"], page, e)
+                return None
+        facts = [str(f) for f in d.get("facts") or []][:8]
+        if not d.get("usable") or len(facts) < 3 or not str(d.get("question") or "").strip():
+            return None
+        return {"book": book, "page": page, "question": str(d["question"]).strip(), "facts": facts}
+
+    jobs = []
+    for book in books:
+        loaded = await asyncio.to_thread(pdf_qa.load_index, book["book_id"])
+        if loaded:
+            spots = await asyncio.to_thread(_spots, loaded[0]["chunks"], PER_BOOK)
+            jobs += [one(book, p, t) for p, t in spots if len(t) > 1500]
+        del loaded
+    return [x for x in await asyncio.gather(*jobs) if x]
+
+
+async def _one_deep(way: str, item: dict) -> dict:
+    t0, error, res = time.time(), None, {}
+    with model_choice.using(None) as tally:
+        try:
+            res = await asyncio.wait_for(WAYS[way](item["book"], item["question"]), timeout=90)
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+    seconds, text, facts = round(time.time() - t0, 1), res.get("answer") or "", item["facts"]
+    stated: set = set()
+    if text:
+        listed = "\n".join(f"{n}. {f}" for n, f in enumerate(facts, 1))
+        for _ in range(2):
+            try:
+                d = await _json(_MARK, f"QUESTION: {item['question']}\n\nFACTS:\n{listed}\n\nANSWER:\n{text}", 2000, "disabled")
+                stated = {int(n) for n in d["stated"] if 1 <= int(n) <= len(facts)}
+                break
+            except Exception as e:
+                error = f"marking: {type(e).__name__}: {e}"
+        else:
+            logger.warning("Couldn't mark an answer: %s", error)
+        if stated:
+            error = None
+    pages = sorted({s["page"] for s in res.get("sources", []) if s.get("page")})
+    row = {"way": way, "q": item["question"], "book": item["book"]["title"][:40], "page": item["page"], "facts": len(facts),
+           "missed": [f for n, f in enumerate(facts, 1) if n not in stated], "usd": round(tally["usd"], 6),
+           "search_usd": round(tally["search_usd"], 6), "searches": res.get("searches", 1), "seconds": seconds,
+           "chars": len(text), "pages": pages, "there": any(item["page"] <= p <= item["page"] + 2 for p in pages),
+           "error": error}
+    logger.info("ANSWER_TRIAL %s", json.dumps(row, ensure_ascii=False))
+    return row
+
+
+async def run_deep() -> dict:
+    items = await _write_set(_others())
+    logger.info("ANSWER_TRIAL_SET %d questions, %d facts", len(items), sum(len(i["facts"]) for i in items))
+    gate = asyncio.Semaphore(AT_ONCE)
+
+    async def job(way, item):
+        async with gate:
+            return await _one_deep(way, item)
+
+    rows = await asyncio.gather(*[job(w, i) for i in items for w in WAYS])
+    result = totals(rows)
+    for way, t in result.items():
+        t["right_pages"] = sum(1 for r in rows if r["way"] == way and r["there"])
+    logger.info("ANSWER_TRIAL_TOTALS %s", json.dumps(result))
+    return {"totals": result, "rows": rows, "set": items}
+
+
 async def run_once() -> bool:
     """On the server only, once per VERSION; marked before it starts, so a restart halfway doesn't pay for it again."""
     path = os.path.join(STORAGE_DIR, "_admin", f"answer_trial_{VERSION}.json")
-    if not os.environ.get("RAILWAY_ENVIRONMENT_ID") or os.path.exists(path) or not sample_book.ready():
+    if not os.environ.get("RAILWAY_ENVIRONMENT_ID") or os.path.exists(path):
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump({"started": time.time()}, f)
-    result = await run()
+    result = await run_deep()
     with open(path, "w") as f:
         json.dump(result, f, ensure_ascii=False)
     return True

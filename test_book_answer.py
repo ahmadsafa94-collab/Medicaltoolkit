@@ -27,9 +27,8 @@ import book_answer as ba
 import config
 import cost_ledger
 import pdf_qa
-import sample_book
 
-PAGES = pdf_qa.extract_full_page_text(sample_book.FILE)
+PAGES = pdf_qa.extract_full_page_text(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample", "cdc_sti_guidelines_2021.pdf"))
 CHUNKS = pdf_qa.build_chunks(PAGES)
 BOOK = {"book_id": "b1", "title": "Guide"}
 DIM = 256
@@ -160,8 +159,12 @@ def check_second_search():
         assert ask("Something")["answer"] == "Part of it [1]."
     finally:
         pdf_qa.embed_texts = real
+    # the model explains itself before it asks for the search (seen on the server, 25 Dec 2026): still a search
+    replies[:] = ["The excerpts are incomplete, so I need one more search.\n\nSEARCH: gentamicin; azithromycin", "Gentamicin 240 mg [1].\nSEARCH: x"]
+    r = ask("Dose?")
+    assert r["searches"] == 2 and r["answer"] == "Gentamicin 240 mg [1]."
     # an answer that merely mentions searching is an answer
-    replies[:] = ["Give it [1].\nSEARCH: is not needed"]
+    replies[:] = ["Search: the skin for lesions [1]."]
     assert ask("Dose?")["searches"] == 1
 
 
@@ -205,7 +208,7 @@ def check_trial():
         assert not lost, (q, lost)
     assert len(answer_trial.QUESTIONS) == 50 and sum(1 for q in answer_trial.QUESTIONS if not q[1]) == 5
     assert answer_trial._NOT_THERE.search("The excerpts don’t contain anything on this.")
-    INDEXES[sample_book.BOOK_ID] = INDEXES["b1"]
+    INDEXES[answer_trial.BOOK_ID] = INDEXES["b1"]
     out = asyncio.run(answer_trial.run())["totals"]
     t = out["thorough"]
     assert t["questions"] == 50 and t["errors"] == 0 and t["found"] == 0 and t["facts"] == out["ask tab, before"]["facts"]
@@ -216,8 +219,35 @@ def check_trial():
     assert asyncio.run(answer_trial.run_once()) is False, "never outside the server"
 
 
+def check_deep_trial():
+    """Questions from big books: written, answered every way, marked; a question that can't be used is left out."""
+    real, real_others = pdf_qa.claude_client.messages.create, answer_trial._others
+    wrote = []
+
+    def create(**kw):
+        def say(t):
+            replies.insert(0, t)
+            return real(**kw)
+        if kw["system"] == answer_trial._WRITE:
+            wrote.append(kw)
+            return say('{"usable": false}' if len(wrote) == 1 else 'Here: {"usable": true, "question": "Dose of X?", "facts": ["a", "b", "c"]}')
+        if kw["system"] == answer_trial._MARK:
+            return say('{"stated": [1, 3, 9]}')
+        return real(**kw)
+    pdf_qa.claude_client.messages.create = create
+    answer_trial._others = lambda n=4: [BOOK]
+    try:
+        out = asyncio.run(answer_trial.run_deep())
+    finally:
+        pdf_qa.claude_client.messages.create, answer_trial._others = real, real_others
+    t = out["totals"]["thorough"]
+    assert len(wrote) == 15 and len(out["set"]) == 14 and "(Page " in wrote[0]["messages"][0]["content"]
+    assert (t["questions"], t["facts"], t["found"], t["errors"]) == (14, 42, 28, 0), t
+    assert abs(t["usd_per_question"] - (0.00015 + 0.00012)) < 1e-9, "writing and marking aren't counted with the answers"
+
+
 if __name__ == "__main__":
     for f in (check_words, check_excerpts, check_citations, check_answer, check_second_search, check_several_and_web,
-              check_switch, check_trial):
+              check_switch, check_trial, check_deep_trial):
         f()
     print("BOOK ANSWER OK")
