@@ -58,7 +58,7 @@ class BookQAStates(StatesGroup):
 
 _NOT_A_COMMAND = F.text & ~F.text.startswith("/")
 
-_QA_ANSWER_TIMEOUT_SECONDS = 30
+_QA_ANSWER_TIMEOUT_SECONDS = 60
 
 
 async def show_book_picker(answer_fn, user_id: int) -> None:

@@ -41,6 +41,7 @@ import cost_ledger
 from model_choice import pick
 from config import (
     ASK_MODEL,
+    ASK_THOROUGH,
     SMALL_JOB_MODEL,
     VOYAGE_API_KEY,
     VOYAGE_MODEL,
@@ -537,7 +538,8 @@ def _force_include_pages(meta: dict, page_numbers: list[int]) -> list[dict]:
 
 
 async def answer_question(
-    book_id: str, question: str, history: list[dict] | None = None, language: str = "English", title: str | None = None
+    book_id: str, question: str, history: list[dict] | None = None, language: str = "English", title: str | None = None,
+    thorough: bool | None = None,
 ) -> dict:
     """
     Full Q&A flow for a previously-indexed book: retrieve relevant passages,
@@ -566,6 +568,10 @@ async def answer_question(
         raise IndexingError("Please send your question as text.")
 
     history = (history or [])[-MAX_HISTORY_TURNS:]
+    if ASK_THOROUGH if thorough is None else thorough:
+        import book_answer
+        del loaded, vectors
+        return await book_answer.answer([{"book_id": book_id, "title": title or meta["title"]}], question, history, language)
 
     # RETRIEVAL runs on an English rendering of the question, since the
     # index holds the book's own English text -- see
@@ -707,6 +713,7 @@ async def answer_question_multi(
     history: list[dict] | None = None,
     language: str = "English",
     web_fetch=None,
+    thorough: bool | None = None,
 ) -> dict:
     """
     One question answered from SEVERAL indexed books (a user's own and/or
@@ -736,6 +743,9 @@ async def answer_question_multi(
         raise IndexingError("Tick at least one book to ask.")
     books = books[:MAX_BOOKS_PER_QUESTION]
     history = (history or [])[-MAX_HISTORY_TURNS:]
+    if ASK_THOROUGH if thorough is None else thorough:
+        import book_answer
+        return await book_answer.answer(books, question, history, language, web_fetch)
 
     search_question = question
     if language and language.strip().lower() != "english":

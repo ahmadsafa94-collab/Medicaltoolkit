@@ -240,6 +240,9 @@ def record_voyage_tokens(feature: str, total_tokens: int, user_id: int | None = 
     if not isinstance(total_tokens, int) or total_tokens <= 0:
         return 0.0
     usd = total_tokens / 1_000_000 * (VOYAGE_RERANK_PRICE_PER_MILLION_USD if rerank else VOYAGE_PRICE_PER_MILLION_USD)
+    if model_choice.trial_active():
+        model_choice.note_search(usd)
+        feature = "model_trial"
     _append(
         {
             "ts": time.time(),

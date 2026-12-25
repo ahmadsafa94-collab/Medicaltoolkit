@@ -31,10 +31,18 @@ def note(usd: float, input_tokens: int, output_tokens: int) -> None:
         t["out_tokens"] += output_tokens
 
 
+def note_search(usd: float) -> None:
+    """The same for the search service (Voyage), whose tokens aren't the model's."""
+    t = _tally.get()
+    if t is not None:
+        t["usd"] += usd
+        t["search_usd"] += usd
+
+
 @contextlib.contextmanager
 def using(model: str | None):
     """Run the block on `model` (None: each call's own default), counting what it cost."""
-    tally = {"usd": 0.0, "calls": 0, "in_tokens": 0, "out_tokens": 0}
+    tally = {"usd": 0.0, "calls": 0, "in_tokens": 0, "out_tokens": 0, "search_usd": 0.0}
     a, b = _override.set(model), _tally.set(tally)
     try:
         yield tally

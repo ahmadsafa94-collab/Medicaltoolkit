@@ -60,6 +60,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 import anki_export
+import answer_trial
 import ask_sessions
 import book_requests
 import chapter_ai
@@ -4219,6 +4220,10 @@ async def backfill_shared_chapters() -> None:
             logger.info("Divided specialty book %s into %d chapters", book_id, len(chapters))
         except Exception:
             logger.exception("Couldn't divide specialty book %s into chapters (will retry next start)", book_id)
+    try:
+        await answer_trial.run_once()   # the before-and-after test of the answers from books, once per version
+    except Exception:
+        logger.exception("The answer trial failed")
 
 
 # ---------------------------------------------------------------------------

@@ -117,6 +117,9 @@ VOYAGE_MODEL = "voyage-context-4"
 # then this reranker reads the question against each one and keeps the
 # best. ~10k tokens per question at $0.05/M, i.e. ~$0.0005.
 VOYAGE_RERANK_MODEL = "rerank-2.5"
+# Answers from books the thorough way (book_answer.py): a wider search, the question's own words as well as its meaning,
+# the text around each passage, and a second search before "not found". Off: the quick way in pdf_qa.py.
+ASK_THOROUGH = os.environ.get("ASK_THOROUGH", "0") == "1"
 QA_RERANK_CANDIDATES = 30        # candidates handed to the reranker for one book
 QA_MULTI_RERANK_CANDIDATES = 60  # ...and across all books of a multi-book question
 
@@ -206,7 +209,7 @@ BOOK_SUMMARY_TIMEOUT_SECONDS = 1500
 CHAPTER_SUMMARY_TIMEOUT_SECONDS = 300
 QUIZ_GENERATION_TIMEOUT_SECONDS = 180
 FLASHCARD_GENERATION_TIMEOUT_SECONDS = 120
-ASK_TIMEOUT_SECONDS = 30
+ASK_TIMEOUT_SECONDS = 60  # a second search and answer when the first finds nothing
 # "Send chapter files to my chat" from the Book Shelf mini app: splits the
 # book into one PDF per chapter and sends each as a Telegram document, same
 # work bot.py's chat-upload flow does synchronously -- generous since it
