@@ -37,12 +37,15 @@ def check_added():
     b = shared_library.get_book(SID)
     assert os.path.getsize(b["pdf_path"]) == os.path.getsize(sample_book.FILE)
     ch = b["chapters"]
-    assert len(ch) == 19 and ch[0]["start_page"] == 3 and ch[-1]["end_page"] == sample_book.PAGES
+    assert len(ch) == len(sample_book._STARTS) and ch[0]["start_page"] == 2 and ch[-1]["end_page"] == sample_book.PAGES
     for a, z in zip(ch, ch[1:]):
         assert a["end_page"] + 1 == z["start_page"], (a, z)
-    for c in ch[1:]:          # each chapter's page carries its title
-        text = " ".join((pages[c["start_page"] - 1].extract_text() or "").split()).lower()
-        assert c["title"].split(",")[0].lower() in text, c
+    for c in ch:              # each chapter's page carries its title (or the one-line page before it)
+        text = "".join("".join((pages[c["start_page"] - 1 + n].extract_text() or "").split()) for n in (0, 1)).lower()
+        assert "".join(c["title"].split(":")[0].split()).lower() in text, c
+    cover = " ".join((pages[0].extract_text() or "").split())      # what CC BY 4.0 asks for
+    assert "Creative Commons Attribution 4.0" in cover and "What was changed" in cover
+    assert "CC BY 4.0" in sample_book.SOURCE and "Excerpt" in sample_book.SOURCE
     # removed by the admin: stays away, and nothing is offered any more
     assert not sample_book.ready()
     shared_library.mark_indexed(SID, 9)
@@ -74,7 +77,7 @@ def check_access(other):
     shared_library.mark_indexed(SID, 9)
     m = c.get("/api/me", headers=t).json()
     assert m["library_access"] is False and m["sample_book"]["book_id"] == SID and len(m["sample_book"]["examples"]) == 3
-    assert "CDC" in m["sample_book"]["source"]
+    assert "WisTech Open" in m["sample_book"]["source"]
     for text in (promos.trial_start_text(1, web=True), promos.trial_start_text(1)):
         assert "sample book" in text and "other specialty books come with a plan" in text
     assert c.get("/api/me", headers=g).json()["sample_book"] is None and c.get("/api/me", headers=plan).json()["sample_book"] is None
@@ -134,9 +137,9 @@ def check_browser(browser, url):
         page.click(".trial-welcome [data-start=sample]")
         page.wait_for_selector("#ask-start [data-ask-example]", timeout=10000)
         assert page.locator("#ask-start [data-ask-example]").count() == 3
-        assert "CDC STI" in page.inner_text("#ask-res-list") and "public domain" in page.inner_text("#ask-start")
+        assert "Health Alterations" in page.inner_text("#ask-res-list") and "CC BY 4.0" in page.inner_text("#ask-start")
         page.locator("#ask-start [data-ask-example]").first.click()
-        assert "pelvic inflammatory" in page.input_value("#ask-question") and page.is_enabled("#ask-send")
+        assert "stable angina" in page.input_value("#ask-question") and page.is_enabled("#ask-send")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         if SHOTS: page.screenshot(path=f"{SHOTS}/{tag}-2-ask.png")
         # choosing: this one can be ticked, the others are locked

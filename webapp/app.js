@@ -267,7 +267,7 @@ function trialWelcome(t) {
     <h2 id="trial-welcome-title">Welcome! Where do you want to start?</h2>
     <p class="app-dialog-msg"></p>
     <div class="start-cards">
-      ${sampleBook() ? card("sample", "book-open", "Ask a sample book", "A CDC treatment guideline, ready now: tap a question and see the cited answer", true) : ""}
+      ${sampleBook() ? card("sample", "book-open", "Ask a sample book", "A general medicine textbook, ready now: tap a question and see the cited answer", true) : ""}
       ${card("upload", "upload", "Upload a book", "Read it, ask it questions, make summaries, quizzes and patient cases", !sampleBook())}
       ${card("ix", "arrow-left-right", "Check two drugs", "See an example: warfarin with ibuprofen")}
       ${card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more")}
