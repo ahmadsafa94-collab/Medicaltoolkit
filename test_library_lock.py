@@ -150,6 +150,7 @@ def _shot(page, name):
 def check_browser(sh, sh2):
     from playwright.sync_api import sync_playwright
     promos.WEB_TRIALS_PER_DAY = 5
+    promos.WEB_TRIALS_PER_NETWORK = 1      # the second visitor is a guest without the trial
     ws.web_guest.IDS_PER_IP_PER_DAY = 10   # four visitors on one address
     server, url = ws._serve()
     try:

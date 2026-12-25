@@ -376,7 +376,9 @@ def check_guest_moves_in():
     assert ws.webapp_api._access_details(uid, False, name)["kind"] == "free"
     # no guest at all, and a guest without a trial (its network had one)
     assert subscriptions.tier_of(accounts.account_data_id(_in("solo@example.com", "email", None, "5.5.5.3")["username"])) is None
+    promos.WEB_TRIALS_PER_NETWORK, cap = 1, promos.WEB_TRIALS_PER_NETWORK
     gid3, _ = _guest("5.5.5.1", book=False)
+    promos.WEB_TRIALS_PER_NETWORK = cap
     assert subscriptions.tier_of(gid3) is None
     n = _in("late@example.com", "email", gid3, "5.5.5.1")["username"]
     assert subscriptions.tier_of(accounts.account_data_id(n)) is None

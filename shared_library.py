@@ -186,6 +186,18 @@ def add_book(
     return book_id
 
 
+def was_seeded(book_id: str) -> bool:
+    """Was this built-in book (sample_book.py) added once? It stays so after an admin removes it."""
+    return book_id in _load().get("seeded", [])
+
+
+def mark_seeded(book_id: str) -> None:
+    with _lock:
+        data = _load()
+        data["seeded"] = sorted({*data.get("seeded", []), book_id})
+        _save(data)
+
+
 def set_hash(book_id: str, sha256: str) -> None:
     """The file's SHA-256, to recognise a customer uploading the same file (book_dupes.py)."""
     with _lock:

@@ -41,6 +41,7 @@ import library
 import pdf_qa
 import session_cache
 import accounts
+import sample_book
 import subscriptions
 from config import QA_INDEXING_TIMEOUT_SECONDS, WEBAPP_URL, scaled_timeout
 from keyboards import cancel_kb, book_picker_kb
@@ -68,6 +69,7 @@ async def show_book_picker(answer_fn, user_id: int) -> None:
     is the BOT (sender of the message the inline keyboard is attached to),
     not the tapping user.
     """
+    sample_book.offer(user_id)   # the free trial's ready book, listed with their own
     all_books = library.usable_books(user_id)
     # Every uploaded book has a registry entry now (see library.py), but only
     # ones that have actually been indexed are answerable -- filter here

@@ -154,19 +154,19 @@ def is_shared_ref(entry: dict | None) -> bool:
 
 
 def usable_books(user_id: int) -> dict:
-    """list_books without the specialty books when this user has no plan for them (subscriptions.library_access)."""
+    """list_books without the specialty books this user has no plan for (subscriptions.book_access)."""
     import subscriptions  # lazy: keeps the import graph flat
     books = _load(user_id)
     if not any(is_shared_ref(b) for b in books.values()) or subscriptions.library_access(user_id):
         return books
-    return {bid: b for bid, b in books.items() if not is_shared_ref(b)}
+    return {bid: b for bid, b in books.items() if not is_shared_ref(b) or subscriptions.book_access(user_id, bid)}
 
 
 def usable_book(user_id: int, book_id: str) -> dict | None:
     """get_book, or None for a specialty book this user has no plan for."""
     import subscriptions
     book = _load(user_id).get(book_id)
-    return None if is_shared_ref(book) and not subscriptions.library_access(user_id) else book
+    return None if is_shared_ref(book) and not subscriptions.book_access(user_id, book_id) else book
 
 
 def unusable_text(user_id: int, book_id: str) -> str:

@@ -75,6 +75,7 @@ import reader_tools
 import recommended_books
 import pdf_qa
 import quiz_ai
+import sample_book
 import shared_library
 import subscriptions
 import checkout
@@ -537,9 +538,10 @@ async def _reuse_put(kind: str, key, value) -> None:
         await asyncio.to_thread(ai_reuse.put, kind, key, value)
 
 
-def _require_library(user_id: int) -> None:
-    """The specialty library needs a plan (subscriptions.library_access): 402, and the app shows the plans."""
-    if not subscriptions.library_access(user_id):
+def _require_library(user_id: int, book_id: str) -> None:
+    """A specialty book needs a plan (subscriptions.book_access; the sample book: also the free trial): 402, and the
+    app shows the plans."""
+    if not subscriptions.book_access(user_id, book_id):
         raise ApiError(status_code=402, detail=subscriptions.LIBRARY_LOCKED, limit="plan")
 
 
@@ -557,7 +559,7 @@ def _book_or_404(user_id: int, book_id: str) -> dict:
             # reference (never the file -- it's already gone).
             library.remove_book(user_id, book_id, delete_file=False)
             raise ApiError(status_code=404, detail="This book was removed from the library.")
-        _require_library(user_id)
+        _require_library(user_id, book_id)
         return library.upsert_shared_ref(user_id, book_id, shared)
     book = library.get_book(user_id, book_id)
     if book is None:
@@ -834,7 +836,7 @@ async def get_book_file(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
     if shared_library.is_shared_id(book_id):
-        _require_library(user["id"])  # the specialty library's books are the admin's: a plan only
+        _require_library(user["id"], book_id)  # the specialty library's books are the admin's: a plan only
     book = _book_or_404(user["id"], book_id)
     path = book["pdf_path"]
     await asyncio.to_thread(book_store.ensure_local, path)  # back from the bucket if it was evicted
@@ -1574,8 +1576,9 @@ async def _case_call(user_id: int, case_id: str, fn, *args):
         subscriptions.require_credits(user_id)  # a case already started still stops when the credits run out
     except subscriptions.QuotaExceeded as e:
         raise ApiError(status_code=402, detail=str(e))
-    if shared_library.is_shared_id((case_practice.load(user_id, case_id) or {}).get("book_id") or ""):
-        _require_library(user_id)
+    case_book = (case_practice.load(user_id, case_id) or {}).get("book_id") or ""
+    if shared_library.is_shared_id(case_book):
+        _require_library(user_id, case_book)
     if not (has_full_access(user_id) or subscriptions.is_admin(user_id)):
         # Without a plan (a guest, or a plan that ended): only today's free cases go on, not the ones started while a
         # plan ran (each up to MAX_TURNS AI turns)
@@ -2999,7 +3002,7 @@ async def shared_book_library_toggle(request: Request):
         raise ApiError(status_code=404, detail="This book isn't in the library anymore.")
     body = await _json_body(request)
     if body.get("on"):
-        _require_library(user["id"])
+        _require_library(user["id"], book_id)
     entry = library.set_in_library(user["id"], book_id, shared, bool(body.get("on")))
     return JSONResponse({"book_id": book_id, "in_library": bool(entry.get("in_library"))})
 
@@ -3105,7 +3108,7 @@ async def ask_multi(request: Request):
             continue
         seen.add(bid)
         if shared_library.is_shared_id(bid):
-            _require_library(user["id"])
+            _require_library(user["id"], bid)
         if bid.startswith("web:"):
             continue  # websites moved to Drug LookUp; an old saved selection just drops them
         book = shared_library.get_book(bid) if shared_library.is_shared_id(bid) else library.get_book(user["id"], bid)
@@ -4191,6 +4194,10 @@ async def backfill_shared_chapters() -> None:
     uploaded before division became automatic. Runs once at startup, one
     book at a time; a book that fails is simply left for next time.
     """
+    try:
+        await asyncio.to_thread(sample_book.ensure)   # the free trial's book: added once, indexed right below
+    except Exception:
+        logger.exception("Couldn't add the sample book")
     # A specialty book whose indexing was cut off by a restart (every
     # deploy is one) starts again by itself, instead of sitting at "Not
     # ready yet" until the admin taps Retry. One that failed keeps its error.
@@ -4323,6 +4330,8 @@ async def me_endpoint(request: Request):
         tier = "premium" if full else "guest"
     out = {"tier": tier, "username": username, "is_admin": admin, "voice_cases": case_voice.state(admin), "full_access": full,
            "library_access": subscriptions.library_access(uid),   # the specialty books: a plan, not a guest or the trial
+           "sample_book": sample_book.for_user(uid),              # the one book the free trial may open (sample_book.py)
+           "trial_ended": not full and bool((subscriptions.get_status(uid).get("trial") or {}).get("started_at")),
            "free_account": bool(username) and (accounts.account(username) or {}).get("access") == "free",
            "email": (accounts.account(username) or {}).get("email") if username else None,
            # My account: the owner's own login is only changed in Users

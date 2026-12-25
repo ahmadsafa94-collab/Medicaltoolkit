@@ -267,7 +267,8 @@ function trialWelcome(t) {
     <h2 id="trial-welcome-title">Welcome! Where do you want to start?</h2>
     <p class="app-dialog-msg"></p>
     <div class="start-cards">
-      ${card("upload", "upload", "Upload a book", "Read it, ask it questions, make summaries, quizzes and patient cases", true)}
+      ${sampleBook() ? card("sample", "book-open", "Ask a sample book", "A CDC treatment guideline, ready now: tap a question and see the cited answer", true) : ""}
+      ${card("upload", "upload", "Upload a book", "Read it, ask it questions, make summaries, quizzes and patient cases", !sampleBook())}
       ${card("ix", "arrow-left-right", "Check two drugs", "See an example: warfarin with ibuprofen")}
       ${card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more")}
     </div>
@@ -585,6 +586,9 @@ let shelfCatalog = null;
 // refuses them too; this only decides what is drawn.
 let libraryAccess = true;
 function libraryLocked() { return !(me ? me.library_access !== false : libraryAccess); }
+// ... except the sample book, which the free trial may open (sample_book.py)
+function sampleBook() { return (me && me.sample_book) || null; }
+function bookLocked(id) { return libraryLocked() && !(sampleBook() && sampleBook().book_id === id); }
 function canUpload() { return !me || !(me.tier === "guest" || me.tier === "expired"); }
 function showLibraryPlans() {
   showPlansSheet("The specialty books come with a plan. Choose one below to read them, ask them questions and study from them.", "plan");
@@ -669,7 +673,8 @@ function blankShelfHtml() {
   const text = canUpload() ? "Upload a PDF to read it, ask it questions, and make summaries, quizzes and flashcards."
     : "Your own books will be here. Uploading comes with a plan; the rest of the app is ready to try.";
   return `${ic("library-big")}<h2>Your shelf is empty</h2><p>${text}</p>` +
-    (canUpload() ? `<button class="btn" data-start="upload">${ic("upload")} Upload your first book</button>`
+    (canUpload() ? `<button class="btn" data-start="upload">${ic("upload")} Upload your first book</button>` +
+        (sampleBook() ? `<button class="btn secondary" data-start="sample">${ic("book-open")} Try the sample book</button>` : "")
       : `<button class="btn" data-start="foryou">${ic("sparkles")} See what you can do</button>`);
 }
 
@@ -680,6 +685,7 @@ function startCardsHtml() {
     `<span class="start-txt"><strong>${title}</strong><small>${text}</small></span></button>`;
   const locked = libraryLocked();
   const cards = [];
+  if (sampleBook()) cards.push(card("sample", "book-open", "Ask the sample book", "Ready now, no upload needed"));
   if (canUpload() && !shelfBooks.length) cards.push(card("upload", "upload", "Upload your first book", "Read it, ask it questions, make summaries, quizzes and flashcards"));
   if (!locked) cards.push(card("spec", "hospital", "Open the specialty books", "Ready to read and to ask, included in your plan"));
   cards.push(card("ix", "arrow-left-right", "Check two drugs", "Example: warfarin with ibuprofen"));
@@ -716,11 +722,29 @@ document.getElementById("shelf-empty").addEventListener("click", (e) => {
   if (b) runStart(b.dataset.start);
 });
 
+// The Ask tab with the sample book chosen and its example questions
+async function askSample() {
+  const sample = sampleBook();
+  if (!sample) return;
+  askPreselected = true;   // their own books aren't ticked on top of it
+  askSelected.clear();
+  askSelected.add(sample.book_id);
+  openTab("view-ask");
+  askShowPage("chat");
+  if (askLib) renderAskLibrary();
+}
+
+function uploadNeedsPlan() {
+  showPlansSheet((me && me.trial_ended ? "Your free days have ended. " : "") +
+    "Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
+}
+
 async function runStart(what) {
   if (what === "foryou") return openForYou();
   if (what === "upload") return document.getElementById("btn-add-book").click();
-  if (what === "plans") return showPlansSheet("Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
+  if (what === "plans") return uploadNeedsPlan();
   if (what === "spec") return setShelfTab("spec");
+  if (what === "sample") return askSample();
   if (what === "calc") return openTab("view-calc");
   openTab("view-drugs");
   if (what === "drug") {
@@ -823,7 +847,7 @@ function bookTile(book, { shared = false, list = false } = {}) {
   // The real cover (page 1) replaces the 📘 placeholder once it loads --
   // see loadCoverThumbs. A chosen cover colour still shows until then.
   btn.innerHTML = `<div class="book-cover"${coverStyle} data-cover="${book.book_id}" data-shared="${shared ? 1 : 0}">${ic("book", " cover-ic")}${dot}</div>`;
-  const locked = shared && libraryLocked();
+  const locked = shared && bookLocked(book.book_id);
   const open = () => (locked ? showLibraryPlans() : openBook(book.book_id));
   if (locked) {
     wrap.classList.add("is-locked");
@@ -4661,7 +4685,8 @@ let askIndexingOwn = new Set();  // own books whose index job this tab started
 // The books that can be ticked now: indexed, and not a specialty book this user has no plan for.
 function askUsableBooks() {
   if (!askLib) return [];
-  return (libraryLocked() ? askLib.my_books : askAllBooks()).filter((b) => b.qa_indexed);
+  const shared = askLib.specialties.flatMap((s) => s.books).filter((b) => !bookLocked(b.book_id));
+  return askLib.my_books.concat(shared).filter((b) => b.qa_indexed);
 }
 
 // Ask opens ready to use: the user's specialty library (their only indexed book without one) is chosen for them once
@@ -4676,6 +4701,7 @@ function askPreselect() {
   const many = me.is_admin || !!(me.plan && me.plan.features && me.plan.features.multi_book);  // Basic asks one book at a time
   if (ready.length) ready.slice(0, many ? askLib.max_books : 1).forEach((b) => askSelected.add(b.book_id));
   else if (mine.length === 1) askSelected.add(mine[0].book_id);
+  else if (!mine.length && sampleBook()) askSelected.add(sampleBook().book_id);
 }
 
 const ASK_EXAMPLES = {
@@ -4699,6 +4725,10 @@ function renderAskStart() {
     if (spec) {
       html = `<p class="start-title">Try a question</p><div class="ask-examples">` +
         ASK_EXAMPLES[spec.name].map((q) => `<button class="ask-example" data-ask-example="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join("") + `</div>`;
+    } else if (sampleBook() && askSelected.has(sampleBook().book_id)) {
+      html = `<p class="start-title">Try a question on the sample book</p><div class="ask-examples">` +
+        sampleBook().examples.map((q) => `<button class="ask-example" data-ask-example="${escapeHtml(q)}">${escapeHtml(q)}</button>`).join("") +
+        `</div><p class="muted sample-source">${escapeHtml(sampleBook().source)}</p>`;
     }
   } else if (!libraryLocked()) {
     const stocked = askLib.specialties.filter((s) => s.books.some((b) => b.qa_indexed));
@@ -4708,8 +4738,11 @@ function renderAskStart() {
     }
   } else if (!askLib.my_books.length) {
     html = `<p class="start-title">Cited answers from your books</p><div class="start-cards">` +
+      (sampleBook()
+        ? `<button class="start-card is-main" data-ask-go="sample"><span class="start-ic">${ic("book-open")}</span><span class="start-txt"><strong>Ask the sample book</strong><small>${escapeHtml(sampleBook().title)}</small></span></button>`
+        : "") +
       (canUpload()
-        ? `<button class="start-card is-main" data-ask-go="upload"><span class="start-ic">${ic("upload")}</span><span class="start-txt"><strong>Upload a book to ask</strong><small>Your own medical PDF</small></span></button>`
+        ? `<button class="start-card${sampleBook() ? "" : " is-main"}" data-ask-go="upload"><span class="start-ic">${ic("upload")}</span><span class="start-txt"><strong>Upload a book to ask</strong><small>Your own medical PDF</small></span></button>`
         : "") +
       `<button class="start-card" data-ask-go="drug"><span class="start-ic">${ic("pill")}</span><span class="start-txt"><strong>Ask about a drug</strong><small>Answers from its official label</small></span></button>` +
       `<button class="start-card" data-ask-go="plans"><span class="start-ic">${ic("lock")}</span><span class="start-txt"><strong>Ask the specialty books</strong><small>They come with a plan</small></span></button></div>`;
@@ -4746,6 +4779,7 @@ document.getElementById("ask-start").addEventListener("click", async (e) => {
     return;
   }
   if (b.dataset.askGo === "plans") return showLibraryPlans();
+  if (b.dataset.askGo === "sample") return askSample();
   if (b.dataset.askGo === "drug") { openTab("view-drugs"); return drugsTab("lookup"); }
   openTab("view-shelf");
   setShelfTab("mine");
@@ -4772,6 +4806,7 @@ async function loadAskLibrary({ quiet = false } = {}) {
   askSelected.forEach((id) => { if (!askable.has(id)) askSelected.delete(id); });
   const names = askLib.specialties.map((s) => s.name);
   if (!askSpecChosen && preferredSpecialty(names)) askSpecialty = preferredSpecialty(names);
+  else if (!askSpecChosen && libraryLocked() && sampleBook()) askSpecialty = sampleBook().specialty;
   if (!names.includes(askSpecialty)) askSpecialty = firstStocked(askLib.specialties);
   askPreselect();
   // A background refresh must not rebuild the list under a title being typed.
@@ -4794,7 +4829,7 @@ function askRowHtml(b, { shared, label }) {
   const edit = admin ? `<button class="mini-btn" data-rename="${b.book_id}" title="Edit title">${ic("pencil")}</button>` : "";
   const open = `<button class="mini-btn" data-open="${b.book_id}" title="Open the book">${ic("book-open")}</button>`;
   const cover = coverButtonHtml(b.book_id, shared);
-  if (shared && libraryLocked()) {
+  if (shared && bookLocked(b.book_id)) {
     return (
       `<div class="check-row is-disabled is-locked">${cover}` +
       `<span class="check-title">${shown}${pages ? `<span class="check-sub">${pages}</span>` : ""}</span>` +
@@ -4967,7 +5002,7 @@ function renderAskSelection() {
     ? `<b>Answering from ${n} resource${n === 1 ? "" : "s"}:</b> ${titles.map(escapeHtml).join(" · ")}`
     : "No resources chosen yet.";
   const hint = document.getElementById("ask-selected");
-  const nothing = libraryLocked() && !!askLib && !askLib.my_books.length;  // no book to choose yet: the cards above say what to do
+  const nothing = libraryLocked() && !!askLib && !askUsableBooks().length && !askLib.my_books.length;  // no book to choose yet: the cards above say what to do
   hint.hidden = n > 0 || nothing;
   hint.textContent = "Tap “Choose resources” above to pick the books to answer from.";
   document.getElementById("ask-choose").classList.toggle("secondary", n > 0 || nothing);
@@ -7995,7 +8030,7 @@ document.getElementById("btn-add-book").addEventListener("click", (e) => {
   if (me && me.tier === "guest") {
     e.stopImmediatePropagation();
     e.preventDefault();
-    showPlansSheet("Uploading your own books needs a plan. Log in to your account, or get one below.", "guest_mode");
+    uploadNeedsPlan();
   }
 }, true);
 

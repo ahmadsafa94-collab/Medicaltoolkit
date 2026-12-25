@@ -179,7 +179,8 @@ def _check(browser, url):
     assert not errors, errors
     ctx.close()
 
-    # 2. A second visitor on the same network: a guest without a trial (one per network), still no login wall.
+    # 2. A visitor on a network that had all of its trials: a guest without one, still no login wall.
+    promos.WEB_TRIALS_PER_NETWORK = 1
     ctx, page, errors = _new_page(browser)
     page.goto(url)
     _wait_for(page, "localStorage.getItem('mtk_web_guest') === '1'")

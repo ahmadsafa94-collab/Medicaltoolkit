@@ -46,7 +46,7 @@ COOKIE_PATH = "/api"
 COOKIE_MAX_AGE = 30 * 86400
 HEADER = "x-web-guest"
 
-IDS_PER_IP_PER_DAY = 3
+IDS_PER_IP_PER_DAY = 10   # was 3: shared networks (hospitals, phones); trials have their own limit, config.WEB_TRIALS_PER_NETWORK
 ALL_IDS_PER_DAY = 3000
 BURST_PER_MINUTE = 10
 IP_FACTOR = 3

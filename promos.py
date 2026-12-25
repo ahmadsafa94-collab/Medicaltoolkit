@@ -50,9 +50,10 @@ import time
 
 import accounts
 import funnel
+import sample_book
 import subscriptions
 from config import (IMD_GIFT_CREDITS, IMD_GIFT_DAYS, SALES_BOT_USERNAME, STORAGE_DIR, TRIAL_CREDITS, TRIAL_DAYS,
-                    WEB_TRIALS_PER_DAY)
+                    WEB_TRIALS_PER_DAY, WEB_TRIALS_PER_NETWORK)
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +103,13 @@ def trial_start_text(ends_at: float, web: bool = False) -> str:
     if web:   # shown over big buttons (app.js trialWelcome): no list of things to try
         return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free, until {_date(ends_at)} (UTC), with "
                 f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). No payment, no sign-up. "
-                "The specialty books come with a plan.")
+                + ("A sample book is ready to ask. The other specialty books come with a plan." if sample_book.ready()
+                   else "The specialty books come with a plan."))
+    sample = sample_book.ready()
     return (f"🎁 You have {TRIAL_DAYS} days of Medical Toolkit Basic free: every Basic tool on your own books, with "
-            f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). The specialty books come with a plan. "
+            f"{TRIAL_CREDITS} AI credits (about {TRIAL_CREDITS // 2} questions). The {'other ' if sample else ''}specialty books come with a plan. "
             "Things to try:\n"
+            + ("• 🔎 Ask the sample book a question: it is ready in the app, under Ask\n" if sample else "") +
             "• 📚 Upload your own book (up to 5) and ask it questions\n"
             "• 📝 Make a chapter summary, a quiz or flashcards\n"
             "• 🩺 Practise a patient case\n"
@@ -233,7 +237,7 @@ def start_trial(tg_id: int, ip: str | None = None) -> float | None:
         data = _load()
         data["watch"][str(tg_id)] = {"kind": TRIAL, "ends_at": until, "reminded": False}
         if ip:
-            data["nets"][_net_key(ip)] = {"at": now, "by": "tg"}
+            _count_net(data, _net_key(ip), "tg", now)
         _save(data)
     funnel.record(tg_id, "trial")
     logger.info("promo: trial started for %s until %s", tg_id, _date(until))
@@ -337,22 +341,35 @@ def _net_key(ip) -> str:
     return "net:" + web_guest._ip_key(network(ip))
 
 
+def _net_trials(data: dict, net: str) -> int:
+    """How many trials this network has had (an entry from before 25 Dec 2026 has no count: one)."""
+    entry = data["nets"].get(net)
+    return int(entry.get("n") or 1) if entry else 0
+
+
+def _count_net(data: dict, net: str, by: str, now: float) -> None:
+    data["nets"][net] = {"at": now, "by": by, "n": _net_trials(data, net) + 1}
+
+
 def start_web_trial(guest_id, ip) -> float | None:
-    """A website guest's trial, if this guest id never had one, its network never had one (owner, 17 Dec
-    2026: one trial per network, for good) and today's WEB_TRIALS_PER_DAY aren't used up. Returns its end, or None."""
+    """A website guest's trial, if this guest id never had one, its network had fewer than
+    WEB_TRIALS_PER_NETWORK, ever, and today's WEB_TRIALS_PER_DAY aren't used up. Returns its end, or None."""
     if not accounts.is_guest_id(guest_id) or not ip:
         return None
     gid = int(guest_id)
     with _lock:
         sub = subscriptions.get_status(gid)
-        if sub.get("trial") or _ever_paid(sub) or subscriptions.tier_of(gid) is not None:
+        trial = sub.get("trial")
+        # refused only for its network: asked again, now that a network may have several (or from another network)
+        if (trial and trial.get("refused") != "network") or _ever_paid(sub) or subscriptions.tier_of(gid) is not None:
             return None
         now = time.time()
         data = _load()
         net = _net_key(ip)
-        if net in data["nets"]:
-            _mark_trial(gid, {"refused": "network", "at": now})       # this guest id never gets one later either
-            logger.info("promo: no website trial for %s (its network had one)", gid)
+        if _net_trials(data, net) >= WEB_TRIALS_PER_NETWORK:
+            if not trial:
+                _mark_trial(gid, {"refused": "network", "at": now})
+                logger.info("promo: no website trial for %s (its network had %s)", gid, WEB_TRIALS_PER_NETWORK)
             return None
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         if data["web_day"].get("day") != day:
@@ -366,8 +383,12 @@ def start_web_trial(guest_id, ip) -> float | None:
         if result != "applied":
             _mark_trial(gid, {"refused": result, "at": now})
             return None
-        _mark_trial(gid, {"started_at": now, "ends_at": until, "web": True})
-        data["nets"][net] = {"at": now, "by": "web"}
+        info = {"started_at": now, "ends_at": until, "web": True}
+        if trial:
+            _set_trial(gid, refused=None, **info)                      # it was refused for its network before
+        else:
+            _mark_trial(gid, info)
+        _count_net(data, net, "web", now)
         data["web_day"]["n"] += 1
         _save(data)
     funnel.record(gid, "trial")
@@ -384,7 +405,7 @@ def on_web_visit(guest_id, ip) -> dict:
     try:
         funnel.record(gid, "started")
         trial = subscriptions.get_status(gid).get("trial") or {}
-        if not trial:
+        if not trial or trial.get("refused") == "network":
             until = start_web_trial(gid, ip)
             return {"start": trial_start_text(until, web=True)} if until else {}
         if trial.get("started_at") and not trial.get("end_shown") and subscriptions.tier_of(gid) is None:

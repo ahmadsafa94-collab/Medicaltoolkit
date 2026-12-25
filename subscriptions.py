@@ -422,6 +422,14 @@ def library_access(user_id: int) -> bool:
     return not (owner and owner[0] == "sub" and _load(owner[1]).get("premium_source") == "trial")
 
 
+def book_access(user_id: int, book_id: str) -> bool:
+    """May this user use this specialty book? library_access, and for the free trial the sample book alone."""
+    if library_access(user_id):
+        return True
+    import sample_book  # lazy: keeps the import graph flat
+    return book_id == sample_book.BOOK_ID and tier_of(user_id) is not None
+
+
 LIBRARY_LOCKED = "The specialty books come with a plan: Basic, Pro or Max."
 
 

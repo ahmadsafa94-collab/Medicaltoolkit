@@ -325,12 +325,32 @@ def web_trial(client) -> None:
     assert trials() == {g1} and promos.on_visit(g1) == []           # the Telegram path never touches a guest id
     assert str(g1) not in promos._load()["watch"]                    # no chat messages for a guest
 
-    # cleared cookies on the same network: a new guest id, but no second trial (and never later for that id)
+    # several trials per network (owner, 25 Dec 2026), counted for good; an entry from before then counts as one
+    cap = promos.WEB_TRIALS_PER_NETWORK
+    assert cap == 5 < web_guest.IDS_PER_IP_PER_DAY       # the cap on new visitors leaves room for a network's trials
+    ids = [guest("192.0.2.10") for _ in range(6)]
+    assert [c.get("/api/me", headers=G).json()["tier"] for c, _ in ids] == ["premium"] * 5 + ["guest"]
+    last, gid_last = ids[-1]
+    assert subscriptions.get_status(gid_last)["trial"]["refused"] == "network"
+    assert last.get("/api/me", headers=G).json()["tier"] == "guest"                      # asked again: still full
+    data = promos._load()
+    key = promos._net_key("192.0.2.10")
+    assert data["nets"][key]["n"] == 5
+    data["nets"][key] = {"at": 1, "by": "web"}; promos._save(data)                       # the old form of an entry
+    m = last.get("/api/me", headers=G).json()                                            # refused before, room now
+    assert m["tier"] == "premium" and m["promo_message"] and promos._load()["nets"][key]["n"] == 2, m["tier"]
+    assert subscriptions.get_status(gid_last)["trial"]["web"] is True and not subscriptions.get_status(gid_last)["trial"].get("refused")
+    subscriptions.end_trial(gid_last)
+    assert promos.start_web_trial(gid_last, "192.0.2.10") is None                        # one trial per visitor all the same
+    assert last.get("/api/me", headers=G).json()["trial_ended"] is True
+    promos.WEB_TRIALS_PER_NETWORK = 1      # the rest: what happens at a network that had all of its trials
+
+    # cleared cookies on the same network: a new guest id, but no second trial
     c2, g2 = guest("203.0.113.10")
     assert g2 != g1
     m = c2.get("/api/me", headers=G).json()
     assert m["tier"] == "guest" and m.get("promo") is None and "promo_message" not in m and m["guest"]
-    assert subscriptions.get_status(g2)["trial"]["refused"] == "network" and promos.start_web_trial(g2, "198.18.0.1") is None
+    assert subscriptions.get_status(g2)["trial"]["refused"] == "network" and promos.start_web_trial(g2, "203.0.113.10") is None
     # IPv6: the same /64 is the same network; another /64 isn't
     c3, g3 = guest("2001:db8:1:1::5")
     assert c3.get("/api/me", headers=G).json()["tier"] == "premium"
@@ -351,7 +371,7 @@ def web_trial(client) -> None:
     c7, g7 = guest("198.51.100.77")
     assert c7.get("/api/me", headers=G).json()["tier"] == "premium"
 
-    # one trial per network for good: a year on, a new guest there still gets none (an id that was refused stays refused)
+    # one trial per network for good: a year on, a new guest there still gets none
     data = promos._load()
     for v in data["nets"].values():
         v["at"] -= 365 * DAY
@@ -475,7 +495,7 @@ def web_trial(client) -> None:
     assert os.path.exists(p3)                                                   # the buyer's, still
 
     # the funnel: one "trial" per website trial that started
-    assert trials() == {g1, g3, g5, g7, g8b, g9}, trials()
+    assert trials() == {g1, g3, g5, g7, g8b, g9} | {g for _, g in ids}, trials()
     t = funnel.table(time.time() - 3600, time.time() + 3600)
     rows = {r[0]: r[1:] for r in t["rows"]}
     assert rows["Free trial: started"][0] >= 6
