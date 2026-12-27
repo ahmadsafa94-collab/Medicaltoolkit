@@ -11,15 +11,15 @@ Two levels of check:
   quick_alerts()   free, automatic, no AI. Fixed rules only:
                      - drug-drug interactions (the interaction checker's
                        own rule findings: interaction_rules / _classes)
-                     - kidney and liver: the drug's own label sentences
-                       about renal / hepatic impairment, shown when the
-                       patient's kidney function or liver status calls
-                       for them
+                     - kidney and liver: the drug reference's line for
+                       this patient's level of kidney or liver function
+                       (patient_drug_data: the app's own files, no live
+                       label is fetched)
                      - pregnancy, older adults (AGS Beers Criteria),
                        allergies, drug-disease rules
   ai_review()      on request, one "question" from the allowance. The
                    interaction checker's full AI pass, plus a dose review
-                   of every drug against its label for THIS patient.
+                   of every drug against its monograph for THIS patient.
 
 Every alert has a stable key, so one the customer dismissed (with a reason)
 stays quiet for that patient -- unless its severity later rises.
@@ -42,6 +42,7 @@ import interaction_ai
 import interaction_db
 import interaction_classes
 import interaction_rules
+import patient_drug_data
 import renal_calc
 from config import CLAUDE_MODEL
 from model_choice import pick
@@ -248,7 +249,7 @@ ALIASES = {
 
 def kidney(p: dict) -> dict:
     """{"egfr", "crcl", "value", "basis"}: `value` is the number dosing is judged by (CrCl when weight is known)."""
-    out = {"egfr": None, "crcl": None, "value": None, "basis": None}
+    out = {"egfr": None, "crcl": None, "value": None, "basis": None, "cr": None}
     cr, age, sex = p.get("cr"), p.get("age"), p.get("sex")
     if cr is None or age is None or sex is None or age < 18:
         return out
@@ -259,6 +260,7 @@ def kidney(p: dict) -> dict:
             out["crcl"] = round(renal_calc.calculate_crcl_cockcroft_gault(age, sex, p["weight"], cr_mgdl))
     except Exception:
         return out
+    out["cr"] = round(cr_mgdl, 2)
     if out["crcl"] is not None:
         out["value"], out["basis"] = out["crcl"], f"CrCl {out['crcl']} mL/min (Cockcroft-Gault)"
     else:
@@ -270,23 +272,14 @@ def kidney(p: dict) -> dict:
 # Label text helpers
 # ---------------------------------------------------------------------------
 
-_RENAL_RE = re.compile(
-    r"renal(ly)? (impair|insufficien|function|dysfunction|disease|dos)|kidney (disease|impairment|function)|"
-    r"creatinine clearance|\bCrCl\b|\bCLcr\b|\beGFR\b|dialysis|mL/min", re.I)
-_HEPATIC_RE = re.compile(
-    r"hepatic(ally)? (impair|insufficien|dysfunction|disease)|liver (disease|impairment|dysfunction)|"
-    r"Child-?Pugh|cirrhosis", re.I)
 _PREG_HARM_RE = re.compile(
     r"contraindicated[^.]{0,80}pregnan|pregnan[^.]{0,120}contraindicated|fetal (harm|toxicity|death|injury)|"
     r"teratogen|birth defects?|should not be used (during|in) pregnan|avoid[^.]{0,60}pregnan|"
     r"discontinue[^.]{0,80}pregnan", re.I)
 _FETAL_HARM_RE = re.compile(r"(can|may|could) cause fetal (harm|toxicity|death|injury)|causes? birth defects", re.I)
-_PEDS_RE = re.compile(r"(safety|effectiveness)[^.]{0,80}pediatric[^.]{0,80}not been established|"
-                      r"not (recommended|approved|indicated)[^.]{0,60}(pediatric|children)|contraindicated[^.]{0,60}(pediatric|children)", re.I)
 _NO_ADJUST_RE = re.compile(r"no (dos\w+ )?adjustment|not necessary|not required|not needed|no clinically", re.I)
 _CONTRA_RE = re.compile(r"contraindicat|do not (use|administer|give)|should not be (used|given)|must not", re.I)
 _AVOID_RE = re.compile(r"\bavoid|not recommended", re.I)
-_DOSE_FIELDS = ["Dosage & Administration", "Other Specific Populations", "Contraindications", "Warnings & Cautions", "Geriatric Use"]
 
 
 def _bullets(sections: dict, fields: list[str]) -> list[tuple[str, str]]:
@@ -557,9 +550,29 @@ def _interaction_alerts(entries: list[dict]) -> list[dict]:
     return out
 
 
+def drug_records(p: dict) -> tuple[list[dict], list[str], list[str]]:
+    """
+    (drugs, unresolved, limited) for the patient's list, from the app's own files: no network, no AI.
+    unresolved: names the app holds nothing about -- never to be passed off as "no alerts".
+    limited: names it can check for interactions but has no monograph for (no kidney, liver or dose advice).
+    """
+    drugs, unresolved, limited = [], [], []
+    for d in p["drugs"]:
+        sections = patient_drug_data.get(d["name"], ALIASES.get(d["name"].strip().lower()))
+        if sections is None:
+            unresolved.append(d["name"])
+            continue
+        if not sections["_full"]:
+            limited.append(d["name"])
+        # A new dict each time: the checker caches tags on it, and "typed" differs per patient.
+        drugs.append({"name": d["name"], "sections": sections, "typed": d["name"], "dose": d.get("dose") or "",
+                      "classes": list(sections["_classes"])})
+    return drugs, unresolved, limited
+
+
 def quick_alerts(p: dict, drugs: list[dict]) -> list[dict]:
     """
-    drugs: [{"name", "sections", "classes", "dose"}] -- the labels found for the patient's drugs.
+    drugs: [{"name", "sections", "classes", "dose"}] -- drug_records()'s entries.
     Every alert the fixed rules give, interactions included. No AI.
     """
     return interaction_alerts(drugs) + patient_alerts(p, drugs)
@@ -594,6 +607,31 @@ def interaction_alerts(drugs: list[dict]) -> list[dict]:
     return _interaction_alerts(entries)
 
 
+_PREG_FIELDS = ["Pregnancy", "Pregnancy category", "Contraindications", "Boxed Warning"]
+
+
+def _src(drug: dict, field: str) -> str:
+    """Where a quoted line comes from, as patient_drug_data recorded it."""
+    return ((drug.get("sections") or {}).get("_src") or {}).get(field) or field
+
+
+def _level_alert(kind: str, drug: dict, hit: tuple, severe: bool, what: str, level: str) -> dict:
+    """The kidney / liver alert for patient_drug_data.level_hit()'s line."""
+    field, quote, grade, fit = hit
+    name = drug["name"]
+    key = f"{kind}|{name.lower()}"
+    if fit == "worse":
+        return _alert(kind, key, "possible", [name], f"{what}: advice below this level ({level})",
+                      "The drug reference has no advice for this level, but it does for a worse one.",
+                      "Keep it in mind if function falls further.", _src(drug, field), quote)
+    # A warning about one form of the drug ("extended-release tablets: not recommended") is not a warning about the drug.
+    one_form = quote.startswith("(") or re.search(r"extended-release|\btablets?\b|\bcapsules?\b|\d-mg", quote, re.I)
+    firm = grade in ("contra", "avoid") and not one_form and (fit == "exact" or severe)
+    return _alert(kind, key, "major" if firm else "moderate", [name], f"{what}: check the dose ({level})",
+                  "The drug reference has dosing or safety advice for " + ("this level of function." if fit == "exact" else "reduced function."),
+                  "Compare the dose with the line below. Drug LookUp lists the advice for every indication.", _src(drug, field), quote)
+
+
 def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:
     """The alerts that come from the patient's own facts (kidney, liver, pregnancy, age, allergy, diagnoses)."""
     alerts = []
@@ -604,19 +642,11 @@ def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:
         name, sections = d["name"], d.get("sections") or {}
         key_name = name.lower()
 
-        # Kidney: the label's own renal sentence, when kidney function is reduced.
+        # Kidney: the reference's line for this patient's kidney function, when it is reduced.
         if k["value"] is not None and k["value"] < 60:
-            hit = _label_hit(sections, _DOSE_FIELDS, _RENAL_RE, adult=True)
+            hit = patient_drug_data.level_hit(sections, kidney=k, adult=(age or 18) >= 18)
             if hit:
-                field, quote, grade = hit
-                severe = k["value"] < 30
-                # "Contraindicated in severe renal impairment" is only this patient's problem when theirs is severe.
-                sev = "major" if (severe and grade in ("contra", "avoid")) else "moderate"
-                alerts.append(_alert(
-                    "renal", f"renal|{key_name}", sev, [name], f"Kidney function: check the dose ({k['basis']})",
-                    "This drug's label has dosing or safety advice for reduced kidney function.",
-                    "Compare the dose with the label advice below. A full review works out the adjustment.",
-                    f"{name} label, {field}", quote))
+                alerts.append(_level_alert("renal", d, hit, k["value"] < 30, "Kidney function", k["basis"]))
             if _has(d, {"metformin"}):
                 egfr = k["egfr"]
                 if egfr < 30:
@@ -639,14 +669,9 @@ def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:
 
         # Liver.
         if p.get("liver"):
-            hit = _label_hit(sections, _DOSE_FIELDS, _HEPATIC_RE, adult=(age or 18) >= 18)
+            hit = patient_drug_data.level_hit(sections, liver=p["liver"], adult=(age or 18) >= 18)
             if hit:
-                field, quote, grade = hit
-                sev = "major" if (p["liver"] == "C" and grade in ("contra", "avoid")) else "moderate"
-                alerts.append(_alert(
-                    "hepatic", f"hepatic|{key_name}", sev, [name], f"Liver impairment (Child-Pugh {p['liver']}): check the dose",
-                    "This drug's label has dosing or safety advice for hepatic impairment.",
-                    "Compare the dose with the label advice below.", f"{name} label, {field}", quote))
+                alerts.append(_level_alert("hepatic", d, hit, p["liver"] == "C", "Liver impairment", f"Child-Pugh {p['liver']}"))
 
         # Pregnancy.
         if p.get("pregnant"):
@@ -654,24 +679,24 @@ def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:
             if tags & {"ace", "arb", "aliskiren"}:
                 alerts.append(_alert("pregnancy", f"pregnancy|{key_name}", "contraindicated", [name], "Fetal toxicity in pregnancy",
                                      "Drugs acting on the renin-angiotensin system cause fetal injury and death (boxed warning).",
-                                     "Stop as soon as pregnancy is detected and switch.", f"{name} label, boxed warning"))
+                                     "Stop as soon as pregnancy is detected and switch.", "ACE inhibitor / ARB / aliskiren labelling, boxed warning"))
             elif _has(d, _PREG_AVOID) or tags & {"tetracycline"}:
-                hit = _label_hit(sections, ["Pregnancy", "Contraindications", "Warnings & Cautions", "Other Specific Populations"], _PREG_HARM_RE, need_action=False)
+                hit = _label_hit(sections, _PREG_FIELDS, _PREG_HARM_RE, need_action=False)
                 alerts.append(_alert("pregnancy", f"pregnancy|{key_name}", "major", [name], "Known fetal risk in pregnancy",
                                      "This drug is known to harm the fetus.", "Avoid in pregnancy unless there is no alternative; "
-                                     "seek specialist advice.", f"{name} label" + (f", {hit[0]}" if hit else ""), hit[1] if hit else ""))
+                                     "seek specialist advice.", _src(d, hit[0]) if hit else "Known teratogens list", hit[1] if hit else ""))
             elif tags & {"nsaid"}:
                 alerts.append(_alert("pregnancy", f"pregnancy|{key_name}", "major", [name], "NSAID in pregnancy",
                                      "From 20 weeks: fetal kidney problems and low amniotic fluid; from 30 weeks: premature closure of the ductus arteriosus.",
                                      "Avoid from 20 weeks; contraindicated in the third trimester.", "FDA Drug Safety Communication 2020; NSAID labelling"))
             else:
-                hit = _label_hit(sections, ["Pregnancy", "Contraindications", "Other Specific Populations"], _PREG_HARM_RE, need_action=False)
-                # Only a label that warns: most labels mention "teratogenic" just to say nothing was seen.
+                hit = _label_hit(sections, _PREG_FIELDS, _PREG_HARM_RE, need_action=False)
+                # Only a text that warns: most mention "teratogenic" just to say nothing was seen.
                 if hit and (hit[2] in ("contra", "avoid") or _FETAL_HARM_RE.search(hit[1])):
                     sev = "major" if hit[2] == "contra" else "moderate"
-                    alerts.append(_alert("pregnancy", f"pregnancy|{key_name}", sev, [name], "Pregnancy: label warning",
-                                         "The label describes a risk in pregnancy.", "Weigh benefit against risk; consider an alternative.",
-                                         f"{name} label, {hit[0]}", hit[1]))
+                    alerts.append(_alert("pregnancy", f"pregnancy|{key_name}", sev, [name], "Pregnancy: recorded risk",
+                                         "The drug's text describes a risk in pregnancy.", "Weigh benefit against risk; consider an alternative.",
+                                         _src(d, hit[0]), hit[1]))
 
         # Older adults.
         if age is not None and age >= 65:
@@ -698,12 +723,12 @@ def patient_alerts(p: dict, drugs: list[dict]) -> list[dict]:
                          "Reserve for infections with no safer alternative.", "Fluoroquinolone labelling, Pediatric Use")
             if child:
                 alerts.append(_alert("age", f"age-rule|{key_name}", child[0], [name], child[1], child[2], child[3], child[4]))
-            hit = _label_hit(sections, ["Pediatric Use", "Contraindications", "Other Specific Populations"], _PEDS_RE, need_action=False)
-            if hit:
+            hit = patient_drug_data.child_hit(sections, age)
+            if hit and not (child and child[0] in ("contraindicated", "major")):
                 sev = "major" if hit[2] == "contra" else "possible"
-                alerts.append(_alert("age", f"age|{key_name}", sev, [name], "Use in children: label statement",
-                                     "The label limits or does not establish use in children.",
-                                     "Check the approved age range and a pediatric dosing reference.", f"{name} label, {hit[0]}", hit[1]))
+                alerts.append(_alert("age", f"age|{key_name}", sev, [name], "Use in children",
+                                     "The drug reference limits or does not establish use at this age.",
+                                     "Check the approved age range and a pediatric dosing reference.", _src(d, hit[0]), hit[1]))
 
         # Diagnoses.
         if diagnoses:
@@ -743,22 +768,28 @@ def counts(alerts: list[dict]) -> dict:
 # The AI dose review
 # ---------------------------------------------------------------------------
 
-_REVIEW_FIELDS = [("Dosage & Administration", 2600), ("Contraindications", 900), ("Warnings & Cautions", 1500),
-                  ("Other Specific Populations", 1500), ("Geriatric Use", 600), ("Pediatric Use", 600), ("Pregnancy", 700)]
+_REVIEW_FIELDS = [("Dose Adjustments", 1900), ("Adult Dosing", 2600), ("Contraindications", 900), ("Boxed Warning", 500),
+                  ("Precautions", 1500), ("Pregnancy", 500), ("Pregnancy category", 200)]
+_CHILD_REVIEW_FIELDS = [("Pediatric Dosing", 2600), ("Dose Adjustments", 1900), ("Contraindications", 900), ("Boxed Warning", 500),
+                        ("Precautions", 1500), ("Pregnancy", 500), ("Pregnancy category", 200)]
 
 
-def _label_text(sections: dict, scale: float) -> str:
+def _review_fields(p: dict) -> list:
+    return _CHILD_REVIEW_FIELDS if p.get("age") is not None and p["age"] < 18 else _REVIEW_FIELDS
+
+
+def _label_text(sections: dict, scale: float, fields: list) -> str:
     parts = []
-    for field, limit in _REVIEW_FIELDS:
+    for field, limit in fields:
         data = sections.get(field) or {}
-        text = "\n".join((data.get("bullets") or []) + (data.get("tables") or []))
+        text = "\n".join(data.get("bullets") or [])
         if not text:
             continue
         limit = max(300, int(limit * scale))
         if len(text) > limit:
             text = text[:limit].rsplit(" ", 1)[0] + " [...]"
         parts.append(f"-- {field} --\n{text}")
-    return "\n".join(parts) or "(no dosing sections in this label)"
+    return "\n".join(parts) or "(no dosing text for this drug)"
 
 
 def _patient_text(p: dict) -> str:
@@ -784,40 +815,41 @@ def _norm(text: str) -> str:
 
 def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
     """
-    Blocking. Each drug's dose against its own label, for this patient.
+    Blocking. Each drug's dose against its own monograph in the app, for this patient.
     Returns {"alerts": [...], "ok": [{"drug", "note"}], "summary", "missing": [...]}.
     """
     scale = min(1.0, 6 / max(1, len(drugs)))
+    fields = _review_fields(p)
     material = "\n\n".join(
-        f"== {d['name']} ==\nDose as entered: {d.get('dose') or '(not entered)'}\n{_label_text(d['sections'], scale)}" for d in drugs
+        f"== {d['name']} ==\nDose as entered: {d.get('dose') or '(not entered)'}\n{_label_text(d['sections'], scale, fields)}" for d in drugs
     )
     names = [d["name"] for d in drugs]
     system = (
         "You review a patient's medication list for a clinician. For EACH drug you get the dose as entered and "
-        "text from that drug's own official FDA label. Judge each drug for THIS patient using ONLY the label text "
+        "text about that drug from a drug reference. Judge each drug for THIS patient using ONLY the reference text "
         "given and the patient facts -- never your own memorized knowledge of doses.\n"
         "For each drug decide a status:\n"
-        "- \"ok\": the entered dose is within the label's dosing for this patient (kidney, liver, age, weight).\n"
-        "- \"adjust\": the label calls for a different dose or interval for this patient (e.g. renal dose "
-        "reduction, hepatic impairment, older adult, above the maximum dose). Say the dose the label gives.\n"
-        "- \"avoid\": the label contraindicates or says not to use it in this patient (kidney function, liver, "
+        "- \"ok\": the entered dose is within the reference's dosing for this patient (kidney, liver, age, weight).\n"
+        "- \"adjust\": the reference calls for a different dose or interval for this patient (e.g. renal dose "
+        "reduction, hepatic impairment, older adult, above the maximum dose). Say the dose the reference gives.\n"
+        "- \"avoid\": the reference contraindicates or says not to use it in this patient (kidney function, liver, "
         "pregnancy, a diagnosis, age).\n"
-        "- \"check\": the dose was not entered, cannot be read, or the label text given does not cover this "
+        "- \"check\": the dose was not entered, cannot be read, or the reference text given does not cover this "
         "patient's situation. Say what to check.\n"
-        "\"advice\" is one or two plain sentences saying exactly what to do, with numbers from the label. "
+        "\"advice\" is one or two plain sentences saying exactly what to do, with numbers from the reference. "
         "\"reason\" says why for this patient in one sentence. \"quote\" is ONE sentence copied word for word "
-        "from that drug's label text supporting the advice (empty if none).\n"
-        "Also list in \"complaints\" any of the patient's complaints that one of the drugs' label text names as "
-        "a possible effect of that drug (only when the label text given says so).\n"
+        "from that drug's reference text supporting the advice (empty if none).\n"
+        "Also list in \"complaints\" any of the patient's complaints that one of the drugs' reference text names as "
+        "a possible effect of that drug (only when the reference text given says so).\n"
         "In \"missing\" list patient facts that are absent and would change the advice (e.g. weight, creatinine).\n"
-        f"Write advice, reason, note and summary in {language}; quotes stay in the label's own words.\n"
+        f"Write advice, reason, note and summary in {language}; quotes stay in the reference's own words.\n"
         "Reply with ONLY a JSON object, no markdown fences:\n"
         '{"drugs": [{"drug": "<exact name>", "status": "ok|adjust|avoid|check", "advice": "...", "reason": "...", "quote": "..."}],\n'
         ' "complaints": [{"complaint": "...", "drug": "<exact name>", "note": "..."}],\n'
         ' "missing": ["..."], "summary": "two sentences: the most important changes to make"}\n'
         f"Use these exact drug names: {', '.join(names)}."
     )
-    user = f"PATIENT:\n{_patient_text(p)}\n\nMEDICATIONS AND LABEL TEXT:\n{material}"
+    user = f"PATIENT:\n{_patient_text(p)}\n\nMEDICATIONS AND REFERENCE TEXT:\n{material}"
     try:
         response = client.messages.create(
             model=pick(CLAUDE_MODEL), thinking={"type": "disabled"}, max_tokens=4000, system=system,
@@ -845,9 +877,9 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
             continue
         status = item.get("status") if item.get("status") in ("ok", "adjust", "avoid", "check") else "check"
         advice, reason = _str(item.get("advice"), 500), _str(item.get("reason"), 400)
-        # A quote is kept only if it really is in that drug's label.
+        # A quote is kept only if it really is in that drug's text.
         quote = _str(item.get("quote"), 500)
-        label_norm = _norm(" ".join(b for _, b in _bullets(d["sections"], [f for f, _ in _REVIEW_FIELDS])))
+        label_norm = _norm(" ".join(b for _, b in _bullets(d["sections"], [f for f, _ in fields])))
         if quote and _norm(quote)[:160] not in label_norm:
             quote = ""
         if status == "ok":
@@ -856,7 +888,7 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
         sev = {"avoid": "major", "adjust": "moderate", "check": "possible"}[status]
         title = {"avoid": "Avoid in this patient", "adjust": "Adjust the dose", "check": "Check the dose"}[status]
         alerts.append(_alert("dose", f"dose|{d['name'].lower()}", sev, [d["name"]], title, reason, advice,
-                             f"{d['name']} label (AI review)", quote))
+                             f"{d['name']} reference text (AI review)", quote))
     for item in data.get("complaints") or []:
         if not isinstance(item, dict):
             continue
@@ -866,7 +898,7 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
             continue
         alerts.append(_alert("complaint", f"complaint|{d['name'].lower()}|{_slug(complaint)}", "possible", [d["name"]],
                              f"“{complaint}” may be a drug effect", _str(item.get("note"), 400),
-                             "Consider whether the complaint started after this drug.", f"{d['name']} label (AI review)"))
+                             "Consider whether the complaint started after this drug.", f"{d['name']} reference text (AI review)"))
     return {
         "alerts": alerts, "ok": ok, "summary": _str(data.get("summary"), 600),
         "missing": [_str(m, 160) for m in (data.get("missing") or []) if m][:6],
@@ -877,7 +909,7 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
 # A printable review
 # ---------------------------------------------------------------------------
 
-def report_text(p: dict, alerts: list[dict], review: dict | None, unresolved: list[str] = ()) -> str:
+def report_text(p: dict, alerts: list[dict], review: dict | None, unresolved: list[str] = (), limited: list[str] = ()) -> str:
     k = kidney(p)
     lines = [f"Patient: {p['label']}", _patient_text(p), "", "MEDICATIONS"]
     lines += [f"- {d['name']}" + (f": {d['dose']}" if d.get("dose") else "") for d in p["drugs"]] or ["- none"]
@@ -885,22 +917,24 @@ def report_text(p: dict, alerts: list[dict], review: dict | None, unresolved: li
         lines += ["", "SUMMARY", review["summary"]]
     active = [a for a in alerts if not a.get("dismissed")]
     lines += ["", f"ALERTS ({len(active)})"]
-    if unresolved:  # their FDA label couldn't be read: silence here must not look like "safe"
+    if unresolved:  # not in the app's drug data: silence here must not look like "safe"
         lines.append(f"NOT CHECKED: {', '.join(unresolved)}. The alerts don't cover {'it' if len(unresolved) == 1 else 'them'}.")
+    if limited:
+        lines.append(f"INTERACTIONS ONLY: {', '.join(limited)}. The app has no kidney, liver or dose advice for {'it' if len(limited) == 1 else 'them'}.")
     for a in active:
         lines.append(f"\n[{a['severity'].upper()}] {' + '.join(a['drugs'])}: {a['title']}")
         for label, key in (("What can happen", "detail"), ("What to do", "action"), ("Source", "source")):
             if a.get(key):
                 lines.append(f"{label}: {a[key]}")
         if a.get("quote"):
-            lines.append(f"Label says: “{a['quote']}”")
+            lines.append(f"Source says: “{a['quote']}”")
     if not active:
         lines.append("None from the drugs that were checked." if unresolved else "None.")
     quiet = [a for a in alerts if a.get("dismissed")]
     if quiet:
         lines += ["", "DISMISSED"] + [f"- {' + '.join(a['drugs'])}: {a['title']} ({a.get('dismiss_reason') or 'no reason'})" for a in quiet]
     if review and review.get("ok"):
-        lines += ["", "DOSES WITHIN THE LABEL"] + [f"- {o['drug']}: {o['note']}" for o in review["ok"]]
-    lines += ["", "Based on FDA labels, fixed interaction and prescribing rules, and (for a full review) an AI reading "
-              "of the labels. It supports, and does not replace, clinical judgment."]
+        lines += ["", "DOSES WITHIN THE REFERENCE RANGE"] + [f"- {o['drug']}: {o['note']}" for o in review["ok"]]
+    lines += ["", "Based on the app's own drug data (interaction database and drug reference), fixed prescribing rules, and "
+              "(for a full review) an AI reading of the reference. It supports, and does not replace, clinical judgment."]
     return "\n".join(lines)

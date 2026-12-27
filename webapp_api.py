@@ -2727,9 +2727,6 @@ async def drug_interactions(request: Request):
 # ---------------------------------------------------------------------------
 
 _PATIENT_REVIEW_TIMEOUT_SECONDS = 110
-_label_cache: dict[str, tuple[float, dict]] = {}   # drug name -> (fetched at, sections); labels change rarely
-_LABEL_CACHE_SECONDS = 6 * 3600
-
 
 def _patient_or_404(user_id: int, pid: str) -> dict:
     p = patients.get(user_id, pid)
@@ -2738,38 +2735,12 @@ def _patient_or_404(user_id: int, pid: str) -> dict:
     return p
 
 
-async def _patient_drugs(p: dict) -> tuple[list[dict], list[str]]:
-    """The labels of the patient's drugs. A drug with no label is reported, not an error for the whole list."""
-    drugs, unresolved = [], []
-    now = time.time()
-    for d in p["drugs"]:
-        key = d["name"].lower()
-        cached = _label_cache.get(key)
-        if cached and now - cached[0] < _LABEL_CACHE_SECONDS:
-            sections = cached[1]
-        else:
-            sections = None
-            for attempt in dict.fromkeys([d["name"], patients.ALIASES.get(key)]):
-                if not attempt:
-                    continue
-                try:
-                    sections = await asyncio.wait_for(drug_lookup.lookup_drug(attempt), timeout=_DRUG_LOOKUP_TIMEOUT_SECONDS)
-                    break
-                except Exception:
-                    continue
-            if sections is None:
-                unresolved.append(d["name"])
-                continue
-            if len(_label_cache) > 500:
-                _label_cache.clear()
-            _label_cache[key] = (now, sections)
-        # A copy: the checker caches tags on the dict, and "typed" differs per patient.
-        drugs.append({"name": d["name"], "sections": sections, "typed": d["name"], "dose": d.get("dose") or ""})
-    await interaction_ai.add_drug_classes(drugs)  # best effort, never raises
-    return drugs, unresolved
+async def _patient_drugs(p: dict) -> tuple[list[dict], list[str], list[str]]:
+    """(drugs, unresolved, limited): what the app itself holds on each drug. Nothing is fetched."""
+    return await asyncio.to_thread(patients.drug_records, p)
 
 
-def _patient_result(user_id: int, p: dict, drugs: list[dict], unresolved: list[str]) -> dict:
+def _patient_result(user_id: int, p: dict, drugs: list[dict], unresolved: list[str], limited: list[str]) -> dict:
     review = p.get("review") or None
     fresh = bool(review) and review.get("signature") == patients.signature(p)
     if fresh:
@@ -2787,6 +2758,7 @@ def _patient_result(user_id: int, p: dict, drugs: list[dict], unresolved: list[s
         patients.update(user_id, p["id"], lambda rec: rec.__setitem__("counts", tally))
     return {
         "patient": patients.public(p), "alerts": alerts, "kidney": patients.kidney(p), "unresolved": unresolved,
+        "limited": limited,
         "review": {
             "at": review.get("at"), "fresh": fresh, "summary": review.get("summary") if fresh else "",
             "ok": review.get("ok") if fresh else [], "missing": review.get("missing") if fresh else [],
@@ -2824,8 +2796,8 @@ async def patient_check(request: Request):
             p = patients.put(user["id"], patients.clean(await _json_body(request), old=p))
         except patients.PatientError as e:
             raise ApiError(status_code=400, detail=str(e))
-    drugs, unresolved = await _patient_drugs(p)
-    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+    drugs, unresolved, limited = await _patient_drugs(p)
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved, limited))
 
 
 async def patient_delete(request: Request):
@@ -2840,7 +2812,7 @@ async def patient_review(request: Request):
     p = _patient_or_404(user["id"], request.path_params["patient_id"])
     if not p["drugs"]:
         raise ApiError(status_code=400, detail="Add at least one drug first.")
-    drugs, unresolved = await _patient_drugs(p)
+    drugs, unresolved, limited = await _patient_drugs(p)
     if not drugs:
         raise ApiError(status_code=404, detail="No FDA label was found for these drugs, so there is nothing to review.")
     language = subscriptions.get_language(user["id"])
@@ -2868,7 +2840,7 @@ async def patient_review(request: Request):
     review = {"at": int(time.time()), "signature": sig, "interactions": ix, "dose_alerts": dose["alerts"],
               "ok": dose["ok"], "summary": dose["summary"], "missing": dose["missing"]}
     p = patients.update(user["id"], p["id"], lambda rec: rec.__setitem__("review", review)) or p
-    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved, limited))
 
 
 async def patient_dismiss(request: Request):
@@ -2890,20 +2862,20 @@ async def patient_dismiss(request: Request):
                 dismissed.pop(stale)
 
     p = patients.update(user["id"], p["id"], change) or p
-    drugs, unresolved = await _patient_drugs(p)
-    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved))
+    drugs, unresolved, limited = await _patient_drugs(p)
+    return JSONResponse(await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved, limited))
 
 
 async def patient_export(request: Request):
     user = require_user(request)
     p = _patient_or_404(user["id"], request.path_params["patient_id"])
-    drugs, unresolved = await _patient_drugs(p)
-    result = await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved)
+    drugs, unresolved, limited = await _patient_drugs(p)
+    result = await asyncio.to_thread(_patient_result, user["id"], p, drugs, unresolved, limited)
     review = p.get("review") if (result["review"] or {}).get("fresh") else None
     title = f"Medication review: {p['label']}"
     try:
         pdf_bytes = await asyncio.to_thread(
-            pdf_export.generate_text_pdf, title, patients.report_text(p, result["alerts"], review, unresolved)
+            pdf_export.generate_text_pdf, title, patients.report_text(p, result["alerts"], review, unresolved, limited)
         )
     except Exception:
         logger.exception("Patient review PDF export failed")

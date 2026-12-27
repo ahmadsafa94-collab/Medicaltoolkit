@@ -9413,7 +9413,7 @@ function caseFeedbackHtml(c) {
 // =====================================================================
 // Patients (Drugs > Patients): a medication list per patient, checked on
 // every change (patients.py). Fixed-rule alerts are free and automatic;
-// "Full review" adds the AI's reading of each dose against the label.
+// "Full review" adds the AI's reading of each dose against the reference.
 // =====================================================================
 
 let ptList = null;        // {patients, limit, can_add, max_drugs}
@@ -9618,13 +9618,13 @@ function ptAlertHtml(a) {
         ? `<p class="muted">Dismissed${a.dismiss_reason ? `: ${escapeHtml(a.dismiss_reason)}` : ""}</p>
            <button class="mini-btn" data-restore="${escapeHtml(a.key)}">${ic("rotate-cw")} Show again</button>`
         : `${field("What can happen", a.detail)}${field("What to do", a.action)}
-           ${a.quote ? `<details class="ix-quotes"><summary>Label says</summary><blockquote dir="auto">“${escapeHtml(a.quote)}”</blockquote></details>` : ""}
+           ${a.quote ? `<details class="ix-quotes"><summary>Source says</summary><blockquote dir="auto">“${escapeHtml(a.quote)}”</blockquote></details>` : ""}
            ${a.source ? `<p class="ix-sources">Source: ${escapeHtml(a.source)}</p>` : ""}
            <button class="mini-btn pt-dismiss" data-dismiss="${escapeHtml(a.key)}" data-sev="${a.severity}">Dismiss</button>`}
     </div>`;
 }
 
-// Drugs whose label couldn't be read: never shown as "no alerts".
+// Drugs the app holds no data on: never shown as "no alerts".
 function ptUncheckedHtml(unresolved, total) {
   if (!unresolved.length) return "";
   return `<p class="pt-unchecked" dir="auto">${ic("triangle-alert")} <span><strong>${unresolved.length} of ${total} ${total === 1 ? "drug" : "drugs"} not checked:</strong> ${
@@ -9653,10 +9653,12 @@ function renderPatient() {
   const drugs = p.drugs.map((d, i) => {
     const worst = ptWorst(d.name);
     const unresolved = s.unresolved.includes(d.name);
+    const limited = (s.limited || []).includes(d.name);
     return `<div class="pt-drug${worst ? ` sev-${worst}` : ""}${unresolved ? " is-unresolved" : ""}">
       <div class="pt-drug-main"><strong dir="auto">${escapeHtml(d.name)}</strong>
-        ${worst ? `<span class="ix-badge ix-${worst}">${PT_SEV_LABEL[worst]}</span>` : unresolved ? "" : `<span class="pt-clear">${ic("circle-check")}</span>`}
-        ${unresolved ? `<span class="pt-unres">Not checked: its FDA label couldn't be read. Check the spelling, use the generic name, or try again.</span>` : ""}</div>
+        ${worst ? `<span class="ix-badge ix-${worst}">${PT_SEV_LABEL[worst]}</span>` : unresolved || limited ? "" : `<span class="pt-clear">${ic("circle-check")}</span>`}
+        ${unresolved ? `<span class="pt-unres">Not checked: not in the app's drug data. Check the spelling or use the generic name.</span>`
+          : limited ? `<span class="pt-unres">Interactions only: the app has no kidney, liver or dose advice for this drug.</span>` : ""}</div>
       <input class="pt-dose" data-dose="${i}" value="${escapeHtml(d.dose || "")}" placeholder="Dose, e.g. 500 mg twice daily" maxlength="80" />
       <button class="mini-btn" data-rm="drug" data-i="${i}" title="Remove">${ic("trash-2")}</button>
     </div>`;
@@ -9695,14 +9697,14 @@ function renderPatient() {
     <p class="muted pt-review-note">${rev && rev.fresh
       ? `Fully reviewed ${new Date(rev.at * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`
       : rev ? "The list changed since the last full review: the alerts below are from the automatic checks only."
-        : "The alerts below are automatic. A full review also reads each dose against the drug's FDA label for this patient (uses one question)."}</p>
+        : "The alerts below are automatic. A full review also reads each dose against the app's drug reference for this patient (uses one question)."}</p>
     <div id="pt-review-result"></div>
     <div class="ix-result">${active.map(ptAlertHtml).join("")}</div>
-    ${rev && rev.fresh && rev.ok.length ? `<details class="pt-ok"><summary>${ic("circle-check")} ${rev.ok.length} ${rev.ok.length === 1 ? "dose" : "doses"} within the label</summary>
+    ${rev && rev.fresh && rev.ok.length ? `<details class="pt-ok"><summary>${ic("circle-check")} ${rev.ok.length} ${rev.ok.length === 1 ? "dose" : "doses"} within the reference range</summary>
       <ul class="case-list">${rev.ok.map((o) => `<li dir="auto"><strong>${escapeHtml(o.drug)}</strong>: ${escapeHtml(o.note)}</li>`).join("")}</ul></details>` : ""}
     ${rev && rev.fresh && rev.missing.length ? `<p class="muted" dir="auto">${ic("lightbulb")} Would sharpen the review: ${escapeHtml(rev.missing.join("; "))}</p>` : ""}
     ${quiet.length ? `<details class="pt-ok"><summary>${quiet.length} dismissed</summary><div class="ix-result">${quiet.map(ptAlertHtml).join("")}</div></details>` : ""}
-    <p class="muted ix-note">From FDA labels and fixed prescribing rules (interaction lists, AGS Beers Criteria, guideline cautions). It supports,
+    <p class="muted ix-note">From the app's own drug data (interaction database, drug reference) and fixed prescribing rules (AGS Beers Criteria, guideline cautions). It supports,
       and does not replace, clinical judgment; a missing alert does not prove a combination is safe.</p>
     <div class="pt-actions"><button class="btn secondary pt-delete" id="pt-delete">${ic("trash-2")} Delete this patient</button></div>`;
 
