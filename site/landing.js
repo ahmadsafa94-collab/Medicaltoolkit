@@ -10,7 +10,8 @@
   if (location.pathname === "/" && moved[location.hash]) location.replace(moved[location.hash]);
 })();
 
-// Phones and narrow windows: the section links sit behind a Menu button and open as a list (owner, 21 Dec 2026).
+// Phones and narrow windows: the section links sit behind a Menu button and open as a list over the
+// page (owner, 21 and 27 Dec 2026); a tap anywhere else closes it.
 document.addEventListener("DOMContentLoaded", function () {
   var top = document.querySelector(".top"), btn = document.querySelector(".menu-btn");
   if (!top || !btn) return;
@@ -20,5 +21,6 @@ document.addEventListener("DOMContentLoaded", function () {
   }
   btn.addEventListener("click", function () { set(!top.classList.contains("open")); });
   document.querySelectorAll(".nav a").forEach(function (a) { a.addEventListener("click", function () { set(false); }); });
+  document.addEventListener("click", function (e) { if (!e.target.closest(".nav, .menu-btn")) set(false); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") set(false); });
 });

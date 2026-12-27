@@ -43,7 +43,9 @@ img { max-width: 100%; height: auto; display: block; }
 .btn-lg { min-height: 52px; padding: 13px 26px; font-size: 17px; }
 
 /* header */
-.top { position: sticky; top: 0; z-index: 5; background: rgba(251,250,247,.92); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 5; border-bottom: 1px solid var(--line); }
+/* the header's glass is a layer of its own, so the menu under it can blur the page too */
+.top::before { content: ""; position: absolute; inset: 0; z-index: -1; background: rgba(251,250,247,.92); backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px); }
 .top-in { display: flex; align-items: center; gap: 20px; min-height: 64px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--ink); font: 700 18px/1 'Poppins', sans-serif; white-space: nowrap; flex: none; }
 .brand img { border-radius: 10px; }
@@ -53,18 +55,24 @@ img { max-width: 100%; height: auto; display: block; }
 .top-cta { margin-left: auto; display: flex; gap: 6px; flex: none; }
 .top-cta .btn { min-height: 40px; padding: 8px 16px; font-size: 15px; white-space: nowrap; }
 .menu-btn { display: none; }
-/* phones and narrow windows: a Menu button opens the section links as a list under the header */
+/* phones and narrow windows: a Menu button opens the links as a see-through card over the page, which stays still
+   (owner, 27 Dec 2026: smooth, with a more transparent background) */
 @media (max-width: 1080px) {
-  .top-in { flex-wrap: wrap; }
   .top-cta { margin-left: auto; }
   .menu-btn { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; margin-left: 2px;
-    border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 20px; cursor: pointer; }
+    border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 20px; cursor: pointer;
+    transition: background .22s, border-color .22s; -webkit-tap-highlight-color: transparent; }
   .top.open .menu-btn { background: var(--sky); border-color: var(--blue); }
-  .nav { display: none; order: 3; flex-basis: 100%; flex-direction: column; gap: 0; margin: 0 0 10px; }
-  .top.open .nav { display: flex; }
-  .nav a { padding: 13px 6px; border-radius: 0; border-top: 1px solid var(--line); font-size: 17px; }
-  .nav a:hover { background: none; }
+  .nav { position: absolute; top: calc(100% + 8px); right: max(20px, (100% - 1120px) / 2); width: min(290px, 100% - 40px); max-height: calc(100vh - 90px);
+    overflow-y: auto; flex-direction: column; gap: 0; margin: 0; padding: 6px; border: 1px solid rgba(255,255,255,.75); border-radius: 18px;
+    background: rgba(255,255,255,.62); backdrop-filter: saturate(1.6) blur(18px); -webkit-backdrop-filter: saturate(1.6) blur(18px);
+    box-shadow: 0 18px 44px rgba(15,58,100,.2); transform-origin: top right;
+    visibility: hidden; opacity: 0; transform: translateY(-10px) scale(.97); transition: opacity .22s ease, transform .26s cubic-bezier(.2,.8,.3,1), visibility 0s .26s; }
+  .top.open .nav { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+  .nav a { padding: 13px 14px; border-radius: 12px; color: var(--ink); font-size: 17px; -webkit-tap-highlight-color: transparent; }
+  .nav a:hover, .nav a:active { background: rgba(27,102,182,.1); }
 }
+@media (max-width: 1080px) and (prefers-reduced-motion: reduce) { .nav, .menu-btn { transition: none; } }
 @media (max-width: 420px) { .brand span { display: none; } }
 
 /* hero */

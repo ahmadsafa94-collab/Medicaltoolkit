@@ -118,6 +118,19 @@ def test_landing():
                 page.set_viewport_size({"width": 390, "height": 860})
                 page.goto(base + "/")
                 assert not page.is_visible(".nav a[href='/plans']")
+                # the menu opens over the page: nothing moves, a tap elsewhere closes it, and it fades rather than jumps
+                where = "['.brand', '.menu-btn', 'h1'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top))"
+                before = page.evaluate(where)
+                page.click(".menu-btn")
+                page.wait_for_timeout(400)
+                assert page.is_visible(".nav a[href='/plans']") and page.evaluate(where) == before, (before, page.evaluate(where))
+                assert page.get_attribute(".menu-btn", "aria-expanded") == "true"
+                assert page.evaluate("document.documentElement.scrollWidth") <= 390
+                if shots:
+                    page.screenshot(path=f"{shots}/menu-phone.png")
+                page.mouse.click(30, 780)
+                page.wait_for_timeout(400)
+                assert not page.is_visible(".nav a[href='/plans']") and page.url.startswith(base)
                 page.click(".menu-btn")
                 page.click(".nav a[href='/plans']")
                 page.wait_for_url(base + "/plans")
