@@ -877,7 +877,7 @@ def dose_review(p: dict, drugs: list[dict], language: str) -> dict:
 # A printable review
 # ---------------------------------------------------------------------------
 
-def report_text(p: dict, alerts: list[dict], review: dict | None) -> str:
+def report_text(p: dict, alerts: list[dict], review: dict | None, unresolved: list[str] = ()) -> str:
     k = kidney(p)
     lines = [f"Patient: {p['label']}", _patient_text(p), "", "MEDICATIONS"]
     lines += [f"- {d['name']}" + (f": {d['dose']}" if d.get("dose") else "") for d in p["drugs"]] or ["- none"]
@@ -885,6 +885,8 @@ def report_text(p: dict, alerts: list[dict], review: dict | None) -> str:
         lines += ["", "SUMMARY", review["summary"]]
     active = [a for a in alerts if not a.get("dismissed")]
     lines += ["", f"ALERTS ({len(active)})"]
+    if unresolved:  # their FDA label couldn't be read: silence here must not look like "safe"
+        lines.append(f"NOT CHECKED: {', '.join(unresolved)}. The alerts don't cover {'it' if len(unresolved) == 1 else 'them'}.")
     for a in active:
         lines.append(f"\n[{a['severity'].upper()}] {' + '.join(a['drugs'])}: {a['title']}")
         for label, key in (("What can happen", "detail"), ("What to do", "action"), ("Source", "source")):
@@ -893,7 +895,7 @@ def report_text(p: dict, alerts: list[dict], review: dict | None) -> str:
         if a.get("quote"):
             lines.append(f"Label says: “{a['quote']}”")
     if not active:
-        lines.append("None.")
+        lines.append("None from the drugs that were checked." if unresolved else "None.")
     quiet = [a for a in alerts if a.get("dismissed")]
     if quiet:
         lines += ["", "DISMISSED"] + [f"- {' + '.join(a['drugs'])}: {a['title']} ({a.get('dismiss_reason') or 'no reason'})" for a in quiet]

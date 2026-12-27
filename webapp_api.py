@@ -2903,7 +2903,7 @@ async def patient_export(request: Request):
     title = f"Medication review: {p['label']}"
     try:
         pdf_bytes = await asyncio.to_thread(
-            pdf_export.generate_text_pdf, title, patients.report_text(p, result["alerts"], review)
+            pdf_export.generate_text_pdf, title, patients.report_text(p, result["alerts"], review, unresolved)
         )
     except Exception:
         logger.exception("Patient review PDF export failed")

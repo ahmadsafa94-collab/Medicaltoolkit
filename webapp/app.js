@@ -9624,6 +9624,13 @@ function ptAlertHtml(a) {
     </div>`;
 }
 
+// Drugs whose label couldn't be read: never shown as "no alerts".
+function ptUncheckedHtml(unresolved, total) {
+  if (!unresolved.length) return "";
+  return `<p class="pt-unchecked" dir="auto">${ic("triangle-alert")} <span><strong>${unresolved.length} of ${total} ${total === 1 ? "drug" : "drugs"} not checked:</strong> ${
+    escapeHtml(unresolved.join(", "))}. ${unresolved.length < total ? "The alerts cover only the others." : "Nothing could be checked."}</span></p>`;
+}
+
 function renderPatient() {
   const s = ptState;
   const p = s.patient;
@@ -9649,7 +9656,7 @@ function renderPatient() {
     return `<div class="pt-drug${worst ? ` sev-${worst}` : ""}${unresolved ? " is-unresolved" : ""}">
       <div class="pt-drug-main"><strong dir="auto">${escapeHtml(d.name)}</strong>
         ${worst ? `<span class="ix-badge ix-${worst}">${PT_SEV_LABEL[worst]}</span>` : unresolved ? "" : `<span class="pt-clear">${ic("circle-check")}</span>`}
-        ${unresolved ? `<span class="pt-unres">No FDA label found: not checked. Check the spelling or use the generic name.</span>` : ""}</div>
+        ${unresolved ? `<span class="pt-unres">Not checked: its FDA label couldn't be read. Check the spelling, use the generic name, or try again.</span>` : ""}</div>
       <input class="pt-dose" data-dose="${i}" value="${escapeHtml(d.dose || "")}" placeholder="Dose, e.g. 500 mg twice daily" maxlength="80" />
       <button class="mini-btn" data-rm="drug" data-i="${i}" title="Remove">${ic("trash-2")}</button>
     </div>`;
@@ -9678,7 +9685,8 @@ function renderPatient() {
     <div id="pt-drug-suggestions" class="suggestions" hidden></div>
 
     <h3 class="calc-cat">Alerts</h3>
-    <div class="ix-summary">${ptCountsFullHtml(counts) || (p.drugs.length ? `<span class="pt-clear">${ic("circle-check")} No alerts from the automatic checks</span>` : `<span class="muted">Add drugs to check them.</span>`)}</div>
+    ${ptUncheckedHtml(s.unresolved, p.drugs.length)}
+    <div class="ix-summary">${ptCountsFullHtml(counts) || (s.unresolved.length ? "" : p.drugs.length ? `<span class="pt-clear">${ic("circle-check")} No alerts from the automatic checks</span>` : `<span class="muted">Add drugs to check them.</span>`)}</div>
     ${rev && rev.fresh && rev.summary ? `<div class="ix-bottom" dir="auto"><strong>Review:</strong> ${escapeHtml(rev.summary)}</div>` : ""}
     <div class="pt-review-row">
       <button class="btn" id="pt-review" ${p.drugs.length ? "" : "disabled"}>${ic("sparkles")} ${rev && rev.fresh ? "Review again" : "Full review with dosing"}</button>
