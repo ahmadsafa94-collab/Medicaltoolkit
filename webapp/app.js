@@ -2801,7 +2801,7 @@ function handleSummarizeMenu() {
     ${chapters.length ? `
     <button class="btn" id="summarize-book">Summarize whole book</button>
     <div style="margin-top:12px;">
-      <select id="summarize-chapter-select">${options}</select>
+      <select id="summarize-chapter-select" class="ask-select">${options}</select>
       <button class="btn secondary" id="summarize-chapter">Summarize this chapter</button>
     </div>` : `<p class="muted">${noChaptersText("summarize the whole book or a chapter")}</p>`}
     <div class="page-range-box">
