@@ -5192,16 +5192,6 @@ async function askOpenTopic(topicId) {
   document.getElementById("ask-thread").scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
-// A question typed on the website's first page (site/landing.js) is waiting in the box here.
-function takeSiteQuestion() {
-  let q = "";
-  try { q = sessionStorage.getItem("mtk-question") || ""; sessionStorage.removeItem("mtk-question"); } catch (_) {}
-  if (!q) return;
-  const box = document.getElementById("ask-question");
-  box.value = q.slice(0, 4000);
-  box.dispatchEvent(new Event("input"));
-}
-
 async function askSend() {
   if (askBusy) return;
   const input = document.getElementById("ask-question");
@@ -5882,16 +5872,13 @@ function wireAskTab() {
   // "?tab=ask" is how the chat's "Ask several books" button lands here.
   if (new URLSearchParams(window.location.search).get("tab") === "ask") {
     showView("view-ask");
-    takeSiteQuestion();
-    const from = new URLSearchParams(window.location.search).get("from");   // chosen on the website's first page
-    loadAskLibrary().then(() => { if (from === "mine" || from === "spec") askShowPage("pick", from); });
+    loadAskLibrary();
   } else if (new URLSearchParams(window.location.search).get("tab") === "shelf") {   // the bot's Book Shelf button
     showView("view-shelf");
     setShelfTab("mine");
   } else {
     syncTabBar(HOME_VIEW);
     loadAskLibrary();
-    takeSiteQuestion();
     loadShelf();   // its books and limits are needed before the shelf is opened (✨ For you, uploading)
     // "?calc=curb65" is how the website's calculator pages open their calculator.
     const calcId = new URLSearchParams(window.location.search).get("calc");
@@ -7471,6 +7458,13 @@ function renderAccountUI() {
   }
 }
 
+// The cursor in the username box, with a mouse and keyboard only: on a phone or tablet it would bring up the
+// on-screen keyboard by itself, over the logo that plays while the app opens (owner, 27 Dec 2026).
+function focusLoginField() {
+  if (window.matchMedia("(pointer: coarse)").matches) return;
+  setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
+}
+
 function openLoginSheet(note) {
   renderBuyButtons();
   renderLanguageChoice();
@@ -7488,7 +7482,7 @@ function openLoginSheet(note) {
       "Logging in with your account's username and password unlocks everything.";
   }
   sheet.hidden = false;
-  if (!loggedIn) setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
+  if (!loggedIn) focusLoginField();
 }
 
 // ---------------------------------------------------------------------
@@ -7753,7 +7747,7 @@ function showWebLogin(note) {
   err.hidden = !note;
   err.textContent = note || "";
   sheet.hidden = false;
-  setTimeout(() => { if (document.getElementById("signin-free").hidden) document.getElementById("login-user").focus(); }, 50);
+  focusLoginField();
 }
 
 // Free accounts (signup.py): sign up or in with Google or an emailed code. Each way shows once its keys are set.

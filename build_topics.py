@@ -398,7 +398,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script src="/site/landing.js?v=4"></script>
+<script src="/site/landing.js?v=5"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Medical Toolkit</title>
 <meta name="description" content="{desc}">
@@ -412,7 +412,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=13">
+<link rel="stylesheet" href="/site/landing.css?v=14">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>

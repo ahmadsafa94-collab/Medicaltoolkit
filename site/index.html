@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script src="/site/landing.js?v=4"></script>
+<script src="/site/landing.js?v=5"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Medical Toolkit · AI study and clinical assistant for doctors and medical students</title>
 <meta name="description" content="Read and highlight your medical books, ask them questions and get answers cited to the page, make summaries, quizzes and flashcards, practise patient cases, check drug interactions and use 53 clinical calculators. 3 days free, no sign-up.">
@@ -19,7 +19,7 @@
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="/site/landing.css?v=13">
+<link rel="stylesheet" href="/site/landing.css?v=14">
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Medical Toolkit","url":"https://medicaltoolkit.app/",
  "applicationCategory":"MedicalApplication","operatingSystem":"Web, Telegram",
@@ -51,26 +51,13 @@
     <div class="hero-txt">
       <p class="kicker">For medical students and doctors</p>
       <h1>Ask your medical books, with an AI assistant built in</h1>
-      <form class="ask-home" id="ask-home" action="/webapp/" method="get">
-        <input type="hidden" name="tab" value="ask">
-        <p class="ask-home-from" id="ask-home-from">Answer from</p>
-        <div class="ask-home-row" role="radiogroup" aria-labelledby="ask-home-from">
-          <label><input type="radio" name="from" value="mine"><span>📚 My books</span></label>
-          <label><input type="radio" name="from" value="spec"><span>🏥 Specialty books</span></label>
-        </div>
-        <div class="ask-home-box">
-          <textarea id="ask-home-q" rows="3" maxlength="4000" dir="auto" placeholder="Ask your questions using AI" aria-label="Ask your questions using AI"></textarea>
-          <button class="ask-home-help" type="button" aria-expanded="false" aria-controls="ask-home-hint" aria-label="How to ask">?</button>
-          <div class="ask-home-hint" id="ask-home-hint" role="status" hidden>
-            <p><b>1.</b> Choose the books to answer from: your own books or the specialty books.</p>
-            <p><b>2.</b> Type your question and tap <b>Ask</b>. The answer gives the book and page.</p>
-          </div>
-        </div>
-        <button class="btn btn-main btn-lg" type="submit">Ask</button>
-      </form>
       <p class="lede">Answers cited to the page, summaries, quizzes, flashcards, virtual patients, drug checks and doses:
         in one app, on your phone or computer.</p>
-      <p class="fine"><a href="/webapp/">Try the app</a>: 3 days free, no payment and no sign-up. Already have an account? <a href="/webapp/?login=1">Log in</a>.</p>
+      <div class="cta-row">
+        <a class="btn btn-main btn-lg" href="/webapp/">Try the app · 3 days free</a>
+        <a class="btn btn-line btn-lg" href="#how">See how it works</a>
+      </div>
+      <p class="fine">No payment and no sign-up for the 3 free days. Already have an account? <a href="/webapp/?login=1">Log in</a>.</p>
     </div>
     <figure class="phone hero-phone"><img src="/site/img/toolkit-ask.webp?v=3" width="780" height="1688" alt="Medical Toolkit: an answer from the user's books, each statement cited with the book and page" fetchpriority="high"></figure>
   </div>
