@@ -440,7 +440,7 @@ PAGE = """<!DOCTYPE html>
     <p><a class="btn btn-main btn-lg" href="{cta_url}">{cta}</a></p>
     <p class="muted">No payment, no sign-up.</p>
   </div>
-  <figure class="phone"><img src="/site/img/{img}.webp?v=2" width="780" height="1688" decoding="async" alt="{alt}"></figure>
+  <figure class="phone"><img src="/site/img/{img}.webp?v=3" width="780" height="1688" decoding="async" alt="{alt}"></figure>
 </div>
 {body}
 <h2>FAQ</h2>

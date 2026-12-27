@@ -1700,6 +1700,9 @@ html:has(.sheet-backdrop:not([hidden]), .login-sheet:not([hidden]), .app-dialog-
 .subtab.is-active .pick-n { background: var(--button-text); color: var(--button); }
 .pick-n[hidden] { display: none; }
 .ask-pick-tabs { padding: 12px 0; }
+.ask-add-books { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 46px; margin: 0 0 12px; border: 1.5px dashed var(--button); border-radius: 12px;
+  background: var(--primary-soft); color: var(--link); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.ask-add-books[hidden] { display: none; }
 .ask-from .ask-res-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
 .res-chip { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; padding: 0 2px 0 11px; border-radius: 999px; background: var(--primary-soft); color: var(--text); font-size: 13px; }
 .res-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

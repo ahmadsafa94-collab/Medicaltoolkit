@@ -412,7 +412,7 @@ function goBack() {
 
 function refreshTab(id) {
   if (id === "view-shelf") setShelfTab(shelfTab);
-  if (id === "view-ask" && !askLib) loadAskLibrary();   // the app was opened on another tab (a link)
+  if (id === "view-ask") loadAskLibrary({ quiet: !!askLib });   // a book may have been added on the shelf meanwhile
 }
 
 // A visible Back button on every screen reached from a tab (Telegram's own
@@ -906,7 +906,7 @@ function bookTile(book, { shared = false, list = false } = {}) {
     const toggle = document.createElement("button");
     toggle.className = "lib-toggle" + (on ? " is-on" : "");
     toggle.setAttribute("aria-pressed", on ? "true" : "false");
-    toggle.innerHTML = on ? `${ic("check")}<span>In my library</span>` : `${ic("plus")}<span>Add to my library</span>`;
+    toggle.innerHTML = on ? `${ic("check")}<span>In my books</span>` : `${ic("plus")}<span>Add to my books</span>`;
     toggle.addEventListener("click", (e) => {
       e.stopPropagation();
       toggleInLibrary(book, !on, toggle);
@@ -4994,7 +4994,7 @@ function renderAskLibrary() {
     ? askListHtml(mine, { shared: false })
     : askLib.my_books.length
       ? `<p class="muted">None of your books matches “${escapeHtml(askQuery)}”.</p>`
-      : `<p class="muted">No books on your shelf yet. Upload one from the ${ic("library-big")} Shelf tab.</p>`;
+      : `<p class="muted">No books on your shelf yet. Tap <strong>Add books</strong> above.</p>`;
   loadCoverThumbs(document.getElementById("view-ask"));
   syncAskGroupTicks(document.getElementById("view-ask"));
 
@@ -5063,6 +5063,7 @@ function askSetPickTab(tab) {
   askPickTab = tab === "spec" ? "spec" : "mine";
   document.querySelectorAll("#ask-pick [data-asktab]").forEach((b) => b.classList.toggle("is-active", b.dataset.asktab === askPickTab));
   document.getElementById("ask-pane-mine").hidden = askPickTab !== "mine";
+  document.getElementById("ask-add-books").hidden = askPickTab !== "mine";
   document.getElementById("ask-pane-spec").hidden = askPickTab !== "spec";
   document.getElementById("ask-admin").hidden = askPickTab !== "spec" || !(askLib && askLib.is_admin);
 }
@@ -5750,6 +5751,11 @@ function wireAskTab() {
     else if (tab) askSetPickTab(tab.dataset.asktab);
     else if (off) { askSelected.delete(off.dataset.unpick); renderAskLibrary(); }
     else if (!e.target.closest(".ask-box, #ask-send")) askHint(false);
+  });
+  // To the shelf to add books; its Back button returns to this list (owner, 27 Dec 2026).
+  document.getElementById("ask-add-books").addEventListener("click", () => {
+    showView("view-shelf");
+    setShelfTab("mine");
   });
   document.getElementById("ask-help").addEventListener("click", () => askHint(document.getElementById("ask-hint").hidden));
   document.getElementById("ask-hint-close").addEventListener("click", () => askHint(false));

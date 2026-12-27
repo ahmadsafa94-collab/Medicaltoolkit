@@ -183,6 +183,17 @@ def check_browser(sh, sh2):
                 assert ws._visible(page, "#ask-hint") and page.input_value("#ask-question") == "What is lithium for?"
                 page.click("#ask-hint [data-ask-from='mine']")
                 assert ws._visible(page, "#ask-pane-mine") and not ws._visible(page, "#ask-pane-spec")
+                # My books: Add books goes to the shelf, and Back returns to this list
+                assert "My books" in page.inner_text("#ask-pick .subtab.is-active")
+                _shot(page, f"{tag}-0-my-books")
+                page.click("#ask-add-books")
+                assert ws._visible(page, "#shelf-pane-mine") and ws._visible(page, "#btn-add-book") and ws._visible(page, "#view-shelf .app-back")
+                _shot(page, f"{tag}-0-shelf-back")
+                page.click("#view-shelf .app-back")
+                assert ws._visible(page, "#ask-pane-mine") and ws._visible(page, "#ask-add-books")
+                page.click("#ask-pick [data-asktab='spec']")
+                assert not ws._visible(page, "#ask-add-books")
+                page.click("#ask-pick [data-asktab='mine']")
                 page.click("#ask-pick-done")
                 page.fill("#ask-question", "")
                 page.click("#tabbar [data-tab='view-shelf']")
