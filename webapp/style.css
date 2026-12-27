@@ -696,8 +696,6 @@ body.has-tabbar .fab { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   padding: 10px 16px; background: linear-gradient(to top, var(--bg) 70%, transparent);
 }
 .ask-pick-bar .ask-send-btn { margin-top: 0; }
-.ask-res-bar { padding: 4px 16px 8px; }
-.ask-choose-btn { width: 100%; border-radius: 12px; padding: 12px; font-weight: 600; }
 .ask-res-list {
   margin: 8px 2px 0; font-size: 12px; line-height: 1.45; color: var(--hint); unicode-bidi: plaintext;
 }
@@ -1555,8 +1553,6 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 
 .root-back-row{flex-basis:100%;display:flex;}
 .root-back-row[hidden]{display:none;}
-.ask-add-more{margin-top:8px;display:inline-flex;align-items:center;gap:6px;}
-.ask-add-more[hidden]{display:none;}
 .topbar:has(> .root-back-row){flex-wrap:wrap;}
 
 .app-dialog-backdrop{position:fixed;inset:0;z-index:2000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px;}
@@ -1691,3 +1687,48 @@ html:has(.sheet-backdrop:not([hidden]), .login-sheet:not([hidden]), .app-dialog-
 .trial-welcome .app-dialog-msg { font-size: 14px; color: var(--hint); }
 .trial-welcome .start-cards { grid-template-columns: 1fr; }
 .trial-later { display: block; width: 100%; min-height: 44px; margin-top: 8px; border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; cursor: pointer; }
+
+/* ---------- Ask AI: the first page (owner, 27 Dec 2026) ---------- */
+.ask-from { padding: 4px 16px 2px; }
+.ask-from-title { margin: 0 2px 6px; font-size: 13px; font-weight: 600; color: var(--hint); }
+.ask-from-row { display: flex; gap: 10px; }
+.ask-from-btn { flex: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 10px; border-radius: 14px;
+  border: 1.5px solid var(--border, rgba(128, 128, 128, 0.32)); background: var(--secondary-bg); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.ask-from-btn .ic { color: var(--button); font-size: 18px; flex-shrink: 0; }
+.ask-from-btn.has-picks { border-color: var(--button); }
+.pick-n { min-width: 20px; box-sizing: border-box; padding: 0 6px; border-radius: 999px; background: var(--button); color: var(--button-text); font-size: 12px; line-height: 20px; text-align: center; }
+.subtab.is-active .pick-n { background: var(--button-text); color: var(--button); }
+.pick-n[hidden] { display: none; }
+.ask-pick-tabs { padding: 12px 0; }
+.ask-from .ask-res-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+.res-chip { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; padding: 0 2px 0 11px; border-radius: 999px; background: var(--primary-soft); color: var(--text); font-size: 13px; }
+.res-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.res-chip button { flex-shrink: 0; width: 32px; height: 32px; border: 0; background: none; color: var(--hint); cursor: pointer; font-size: 13px; }
+.res-more { min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border, rgba(128, 128, 128, 0.32)); background: none; color: var(--link); font: inherit; font-size: 13px; cursor: pointer; }
+.res-none { font-size: 13px; color: var(--hint); }
+/* no conversation yet: the question box sits in the middle of the page */
+#ask-chat.is-home:not([hidden]) { display: flex; flex-direction: column; min-height: calc(100vh - 150px); min-height: calc(100dvh - 150px); }
+#ask-chat.is-home .ask-compose { margin-top: auto; padding: 18px 16px; border-radius: 18px; }
+#ask-chat.is-home .ask-start { margin-bottom: auto; }
+#ask-chat.is-home .ask-start[hidden] { display: block; visibility: hidden; margin-top: 0; }
+#ask-chat.is-home #ask-question { min-height: 110px; }
+.ask-box { position: relative; }
+.ask-box #ask-question { padding-right: 52px; }
+.ask-help { position: absolute; top: 8px; right: 8px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--primary-soft); color: var(--link); font: inherit; font-size: 18px; font-weight: 700; cursor: pointer; }
+.ask-hint { position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 20; padding: 12px 44px 12px 14px; border-radius: 14px; background: var(--bg); color: var(--text);
+  border: 1.5px solid var(--button); box-shadow: 0 10px 28px rgba(10, 25, 45, 0.22); font-size: 14px; line-height: 1.5; }
+.ask-hint[hidden] { display: none; }
+.ask-hint::after { content: ""; position: absolute; right: 18px; bottom: -8px; width: 13px; height: 13px; background: var(--bg); border: solid var(--button); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.ask-hint p { margin: 0; }
+.ask-hint p + p { margin-top: 6px; }
+.ask-hint p button { padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
+/* on the first page it opens under the box, so the two libraries above stay in sight */
+#ask-chat.is-home .ask-hint { bottom: auto; top: calc(100% + 10px); }
+#ask-chat.is-home .ask-hint::after { bottom: auto; top: -8px; border-width: 1.5px 0 0 1.5px; }
+.ask-hint-x { position: absolute; top: 4px; right: 4px; width: 36px; height: 36px; border: 0; background: none; color: var(--hint); cursor: pointer; }
+@media (min-width: 900px) {
+  #ask-chat > .ask-from, #ask-chat.is-home .ask-compose, #ask-chat.is-home .ask-start, #ask-chat.is-home .guest-banner { width: 100%; max-width: 760px; box-sizing: border-box; margin-left: auto; margin-right: auto; }
+}
+.action-sheet .citation { padding: 12px 16px calc(16px + env(safe-area-inset-bottom, 0px)); max-height: 78vh; overflow-y: auto; }
+.citation-book { margin: 0 0 8px; }
+.citation blockquote { margin: 0; padding: 10px 12px; border-left: 4px solid var(--button); border-radius: 10px; background: var(--secondary-bg); font-size: 15px; line-height: 1.55; }

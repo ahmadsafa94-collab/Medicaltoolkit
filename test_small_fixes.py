@@ -133,9 +133,9 @@ def web_gates():
             assert client.post("/api/books/b1/cover", json={"color": colour}, headers=h(tok_paid)).status_code == 400, colour
     finally:
         webapp_api._book_or_404 = real
-    # a specialty-library PDF: not for someone without a plan (the paying user gets past the gate to a 404)
-    assert client.get("/api/books/sh1234/file", headers=h(tok_ended)).status_code == 402
-    assert client.get("/api/books/sh1234/file", headers=h(tok_paid)).status_code == 404
+    # a specialty-library PDF is handed to no customer, plan or not (owner, 27 Dec 2026)
+    assert client.get("/api/books/sh1234/file", headers=h(tok_ended)).status_code == 403
+    assert client.get("/api/books/sh1234/file", headers=h(tok_paid)).status_code == 403
     # indexing: a shared book's index isn't started by someone without a plan
     import library
     import shared_library

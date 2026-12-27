@@ -198,15 +198,6 @@ def mark_seeded(book_id: str) -> None:
         _save(data)
 
 
-def set_hash(book_id: str, sha256: str) -> None:
-    """The file's SHA-256, to recognise a customer uploading the same file (book_dupes.py)."""
-    with _lock:
-        data = _load()
-        if book_id in data["books"]:
-            data["books"][book_id]["sha256"] = sha256
-            _save(data)
-
-
 def get_book(book_id: str) -> dict | None:
     return _load()["books"].get(book_id)
 

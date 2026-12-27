@@ -20,7 +20,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <meta name="theme-color" content="#2B8CE8" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css?v=108" />
+  <link rel="stylesheet" href="style.css?v=109" />
   <link rel="stylesheet" href="fonts.css?v=64" />
   <link rel="stylesheet" href="themes.css?v=65" />
   <!-- Telegram's script, only inside Telegram (the website doesn't wait for it): see tgload.js. -->
@@ -37,7 +37,7 @@
   <script src="splash.js?v=64"></script>
 
   <!-- ============ SHELF (root) ============ -->
-  <section id="view-shelf" class="view">
+  <section id="view-shelf" class="view" hidden>
     <header class="topbar shelf-topbar">
       <h1><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Book Shelf</h1>
       <div class="topbar-actions">
@@ -48,15 +48,6 @@
     <div class="subtabs shelf-tabs">
       <button class="subtab is-active" data-shelftab="mine"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> My books</button>
       <button class="subtab" data-shelftab="spec"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg> Specialty books</button>
-    </div>
-    <div id="guest-banner" class="guest-banner" hidden>
-      <span><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> <strong id="guest-banner-kind">Guest mode</strong> · <span id="guest-banner-text">3 AI questions a day, no uploads or saving</span></span>
-      <button class="mini-btn" data-open-login><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> Log in</button>
-    </div>
-    <div id="promo-banner" class="guest-banner promo-banner" hidden>
-      <span>🎁 <strong id="promo-banner-text">Free Basic trial</strong></span>
-      <button id="save-work" class="mini-btn" data-open-login hidden>Save my work</button>
-      <button class="mini-btn" data-open-plans>See plans</button>
     </div>
     <div class="shelf-tools"><div class="book-search"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="shelf-search" type="search" placeholder="Find a book on the shelf"
          autocomplete="off" enterkeyhint="search" dir="auto" /></div>
@@ -216,25 +207,29 @@
       <div id="calc-form-view" class="panel" hidden></div>
   </section>
 
-  <!-- ============ ASK (root, third tab): several books at once ============ -->
-  <section id="view-ask" class="view" hidden>
-    <header class="topbar shelf-topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg> Ask your books</h1><div class="topbar-actions"><button class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button></div></header>
+  <!-- ============ ASK (root, first tab): the page the app opens on ============ -->
+  <section id="view-ask" class="view">
+    <header class="topbar shelf-topbar"><h1><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg> Ask AI</h1><div class="topbar-actions"><button class="link-btn account-btn" data-account title="Profile"><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> <span>Log in</span></button></div></header>
 
     <!-- Page 1: choose resources (opened from the chat page's button) -->
     <div id="ask-pick" hidden>
     <div class="panel">
       <div class="ask-pick-head">
-        <strong><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Choose resources</strong>
+        <strong><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Choose your books</strong>
         <button id="ask-clear" class="mini-btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-eraser"/></svg> Clear all</button>
       </div>
       <p class="muted">
-        Tick the books you want answers from — your own, a specialty library, or both.
+        Tick the books you want answers from: your own, the specialty books, or both.
         Every answer cites the book and page it came from.
       </p>
+      <div class="subtabs ask-pick-tabs">
+        <button class="subtab" data-asktab="mine"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> My library <span class="pick-n" hidden></span></button>
+        <button class="subtab" data-asktab="spec"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg> Specialty books <span class="pick-n" hidden></span></button>
+      </div>
 
       <div class="book-search"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg><input id="ask-book-search" type="search" placeholder="Search books to tick"
            autocomplete="off" enterkeyhint="search" dir="auto" /></div>
-      <p class="ask-heading"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg> Specialty library</p>
+      <div id="ask-pane-spec">
       <div id="ask-spec-lock" class="guest-banner lock-note" hidden>
         <span><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> The specialty books come with a plan</span>
         <button class="mini-btn" data-library-plans="1">See plans</button>
@@ -253,9 +248,10 @@
         </div>
       </div>
       <div id="ask-shared-books" class="check-list"></div>
-
-      <p class="ask-heading"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> My books</p>
+      </div>
+      <div id="ask-pane-mine">
       <div id="ask-my-books" class="check-list"></div>
+      </div>
 
     </div>
 
@@ -298,31 +294,51 @@
 
     <!-- Page 2: questions and answers only -->
     <div id="ask-chat">
-    <div class="ask-res-bar">
-      <button id="ask-choose" class="btn secondary ask-choose-btn"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg> Choose resources</button>
-      <p id="ask-res-list" class="ask-res-list"></p>
-      <button id="ask-add-more" class="mini-btn ask-add-more" hidden><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add more sources</button>
+    <div class="ask-from">
+      <p class="ask-from-title">Answer from</p>
+      <div class="ask-from-row">
+        <button class="ask-from-btn" data-ask-from="mine"><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg><span>My library</span><span class="pick-n" hidden></span></button>
+        <button class="ask-from-btn" data-ask-from="spec"><svg class="ic" aria-hidden="true"><use href="#i-hospital"/></svg><span>Specialty books</span><span class="pick-n" hidden></span></button>
+      </div>
+      <div id="ask-res-list" class="ask-res-list" aria-live="polite"></div>
     </div>
 
+    <div id="guest-banner" class="guest-banner" hidden>
+      <span><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> <strong id="guest-banner-kind">Guest mode</strong> · <span id="guest-banner-text">3 AI questions a day, no uploads or saving</span></span>
+      <button class="mini-btn" data-open-login><svg class="ic" aria-hidden="true"><use href="#i-log-in"/></svg> Log in</button>
+    </div>
+    <div id="promo-banner" class="guest-banner promo-banner" hidden>
+      <span>🎁 <strong id="promo-banner-text">Free Basic trial</strong></span>
+      <button id="save-work" class="mini-btn" data-open-login hidden>Save my work</button>
+      <button class="mini-btn" data-open-plans>See plans</button>
+    </div>
     <div id="ask-topics" class="panel" hidden>
       <div class="reader-source-head"><strong><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg> Saved topics</strong><button id="ask-topics-close" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
       <div id="ask-topics-list"></div>
     </div>
 
-    <div id="ask-start" class="ask-start" hidden></div>
     <div id="ask-thread" class="qa-thread"></div>
 
     <div class="panel ask-compose">
-      <p id="ask-selected" class="muted ask-topic-note" hidden></p>
       <p id="ask-topic-note" class="muted ask-topic-note" hidden>Follow-up questions continue this topic. Tap <svg class="ic" aria-hidden="true"><use href="#i-square-plus"/></svg> New topic to start fresh.</p>
-      <textarea id="ask-question" class="compose-box" rows="4" dir="auto" placeholder="Type your question… e.g. First-line treatment for bipolar depression?"></textarea>
-      <button id="ask-send" class="btn ask-send-btn" disabled>Ask</button>
+      <div class="ask-box">
+        <textarea id="ask-question" class="compose-box" rows="3" dir="auto" placeholder="Ask your questions using AI" aria-label="Ask your questions using AI"></textarea>
+        <button id="ask-help" class="ask-help" type="button" aria-expanded="false" aria-controls="ask-hint" title="How to ask" aria-label="How to ask">?</button>
+        <div id="ask-hint" class="ask-hint" role="status" hidden>
+          <button id="ask-hint-close" class="ask-hint-x" type="button" aria-label="Close"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button>
+          <p><b>1.</b> Choose the books to answer from: <button type="button" data-ask-from="mine">My library</button> or <button type="button" data-ask-from="spec">Specialty books</button></p>
+          <p><b>2.</b> Type your question here and tap <b>Ask</b>. Every answer gives the book and page it came from.</p>
+        </div>
+      </div>
+      <button id="ask-send" class="btn ask-send-btn">Ask</button>
       <div class="ask-compose-tools">
         <button id="ask-new" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-square-plus"/></svg> New topic</button>
         <button id="ask-history" class="mini-btn"><svg class="ic" aria-hidden="true"><use href="#i-history"/></svg> Saved topics</button>
         <button id="ask-topic-pdf" class="mini-btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-file-text"/></svg> Topic as PDF</button>
       </div>
     </div>
+
+    <div id="ask-start" class="ask-start" hidden></div>
     </div>
   </section>
 
@@ -369,6 +385,7 @@
     <header class="topbar">
       <h1 id="book-title">Book</h1>
       <p id="book-meta" class="muted"></p>
+      <p id="book-noread" class="muted" hidden>For questions and study only: answers quote the passage and its page.</p>
       <p id="book-tool" class="book-tool" hidden></p>
     </header>
     <div class="action-grid">
@@ -924,8 +941,8 @@
   </section>
 
   <nav id="tabbar" class="tabbar">
-    <button class="tab is-active" data-tab="view-shelf"><span><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg></span><small>Shelf</small></button>
-    <button class="tab" data-tab="view-ask"><span><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg></span><small>Ask</small></button>
+    <button class="tab is-active" data-tab="view-ask"><span><svg class="ic" aria-hidden="true"><use href="#i-message-circle"/></svg></span><small>Ask</small></button>
+    <button class="tab" data-tab="view-shelf"><span><svg class="ic" aria-hidden="true"><use href="#i-library-big"/></svg></span><small>Shelf</small></button>
     <button class="tab" data-tab="view-drugs"><span><svg class="ic" aria-hidden="true"><use href="#i-pill"/></svg></span><small>Drugs</small></button>
     <button class="tab" data-tab="view-patients"><span><svg class="ic" aria-hidden="true"><use href="#i-stethoscope"/></svg></span><small>Patients</small></button>
     <button class="tab" data-tab="view-calc"><span><svg class="ic" aria-hidden="true"><use href="#i-calculator"/></svg></span><small>Calculators</small></button>
@@ -933,7 +950,7 @@
   </nav>
 
   <script src="calc-engine.js?v=1"></script>
-  <script src="app.js?v=112"></script>
+  <script src="app.js?v=113"></script>
   <script src="calc.js?v=1"></script>
 </body>
 </html>

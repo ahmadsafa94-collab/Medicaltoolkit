@@ -22,3 +22,22 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll(".nav a").forEach(function (a) { a.addEventListener("click", function () { set(false); }); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") set(false); });
 });
+
+// The home page's question box (owner, 27 Dec 2026). The question goes to the app's Ask page through this browser's
+// own storage, never in the address; the app then waits for the books to be chosen.
+document.addEventListener("DOMContentLoaded", function () {
+  var form = document.getElementById("ask-home");
+  if (!form) return;
+  var q = document.getElementById("ask-home-q"), help = form.querySelector(".ask-home-help"), hint = document.getElementById("ask-home-hint");
+  function picked() { return form.querySelector("input[name=from]:checked"); }
+  function show(on) { hint.hidden = !on; help.setAttribute("aria-expanded", on ? "true" : "false"); }
+  help.addEventListener("click", function () { show(hint.hidden); });
+  q.addEventListener("focus", function () { if (!picked()) show(true); });
+  form.addEventListener("change", function () { show(false); });
+  document.addEventListener("click", function (e) { if (!e.target.closest(".ask-home-box, .ask-home .btn")) show(false); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") show(false); });
+  form.addEventListener("submit", function (e) {
+    if (!picked()) { e.preventDefault(); return show(true); }
+    try { sessionStorage.setItem("mtk-question", q.value.trim()); } catch (_) {}
+  });
+});

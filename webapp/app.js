@@ -311,10 +311,11 @@ const views = [
 // rather than being pushed onto it, so the Telegram BackButton is hidden
 // there -- there is nothing above a tab to go back to, and switching tabs
 // is not a step you reverse.
-const ROOT_VIEWS = ["view-shelf", "view-ask", "view-drugs", "view-patients", "view-calc", "view-accounts"];
-let viewStack = ["view-shelf"];
+const ROOT_VIEWS = ["view-ask", "view-shelf", "view-drugs", "view-patients", "view-calc", "view-accounts"];
+const HOME_VIEW = "view-ask";   // the first tab, and the page the app opens on (owner, 27 Dec 2026)
+let viewStack = [HOME_VIEW];
 // The tabs visited before this one, so Back on a tab returns to the last
-// tab (and finally the shelf) instead of doing nothing.
+// tab (and finally the first one) instead of doing nothing.
 let tabHistory = [];
 
 // 📊 Visits for the owner's admin panel (visits.py): one "open" per start of the page and one view per screen shown.
@@ -342,6 +343,7 @@ function showView(id, { pushHistory = true, fromBack = false } = {}) {
   }
   const leaving = current && current.id !== id ? current.id : null;
   if (leaving) viewScroll[leaving] = window.scrollY;
+  if (leaving === "view-ask") askHint(false);
   views.forEach((v) => (document.getElementById(v).hidden = v !== id));
   // The page is one scroller for every screen: a screen opens at its top, not where the last one was left. Only Back
   // out of something opened from a screen (a book, the reader) returns to the place it was opened from.
@@ -375,28 +377,28 @@ function canGoBack() {
   if (!ROOT_VIEWS.includes(current.id)) return true;
   if (current.id === "view-ask" && !document.getElementById("ask-pick").hidden) return true;
   if (current.id === "view-book" && current.classList.contains("tool-open")) return true;
-  return tabHistory.length > 0 || current.id !== "view-shelf";
+  return tabHistory.length > 0 || current.id !== HOME_VIEW;
 }
 
 function goBack() {
   if (readerFullscreen) return setReaderFullscreen(false);  // Back first leaves full screen
   const now = document.querySelector("section.view:not([hidden])");
   if (now && ROOT_VIEWS.includes(now.id)) {
-    // On a tab: first its own inner page, then the previous tab, then the shelf.
+    // On a tab: first its own inner page, then the previous tab, then the first tab.
     if (now.id === "view-ask" && !document.getElementById("ask-pick").hidden) return askShowPage("chat");
-    const prev = tabHistory.pop() || (now.id !== "view-shelf" ? "view-shelf" : null);
+    const prev = tabHistory.pop() || (now.id !== HOME_VIEW ? HOME_VIEW : null);
     if (!prev) return;
     showView(prev, { fromBack: true });
-    if (prev === "view-shelf") setShelfTab(shelfTab);
+    refreshTab(prev);
     return;
   }
   // Back from a book tool returns to the book's list of tools.
   const bookView = document.getElementById("view-book");
   if (!bookView.hidden && bookView.classList.contains("tool-open")) return closeBookTool();
   if (viewStack.length <= 1) {
-    // Opened straight on an inner screen (a link): back means the shelf.
+    // Opened straight on an inner screen (a link): back means the first tab.
     const current = document.querySelector("section.view:not([hidden])");
-    if (current && !ROOT_VIEWS.includes(current.id)) showView("view-shelf");
+    if (current && !ROOT_VIEWS.includes(current.id)) { showView(HOME_VIEW); refreshTab(HOME_VIEW); }
     return;
   }
   if (viewStack.length > 1) {
@@ -404,8 +406,13 @@ function goBack() {
     viewStack.pop();
     const prev = viewStack[viewStack.length - 1];
     showView(prev, { pushHistory: false });
-    if (prev === "view-shelf") setShelfTab(shelfTab);
+    refreshTab(prev);
   }
+}
+
+function refreshTab(id) {
+  if (id === "view-shelf") setShelfTab(shelfTab);
+  if (id === "view-ask" && !askLib) loadAskLibrary();   // the app was opened on another tab (a link)
 }
 
 // A visible Back button on every screen reached from a tab (Telegram's own
@@ -591,7 +598,20 @@ function sampleBook() { return (me && me.sample_book) || null; }
 function bookLocked(id) { return libraryLocked() && !(sampleBook() && sampleBook().book_id === id); }
 function canUpload() { return !me || !(me.tier === "guest" || me.tier === "expired"); }
 function showLibraryPlans() {
-  showPlansSheet("The specialty books come with a plan. Choose one below to read them, ask them questions and study from them.", "plan");
+  showPlansSheet("The specialty books come with a plan. Choose one below to ask them questions and study from them.", "plan");
+}
+
+// The specialty books are never opened to read: an answer quotes the passage and its page (owner, 27 Dec 2026). The
+// server refuses their pages too; only the admin opens them.
+function isSharedId(id) { return String(id || "").startsWith("sh"); }
+function readingOff(id) { return isSharedId(id) && !(me && me.is_admin); }
+
+// A citation of a specialty book: the quoted passage and where it stands, on a card.
+function showCitation({ title, page, text, n }) {
+  showActionSheet(`<div class="citation" role="dialog" aria-label="Source"><div class="foryou-head"><h2>${ic("pin")} Source${n ? ` [${Number(n)}]` : ""}</h2>` +
+    `<button class="foryou-close" data-foryou-close aria-label="Close">${ic("x")}</button></div>` +
+    `<p class="citation-book" dir="auto"><strong>${escapeHtml(title || "Specialty book")}</strong>, page ${Number(page)}</p>` +
+    `<blockquote class="rich" dir="auto">${richText(text || "")}</blockquote></div>`);
 }
 
 function setShelfTab(tab) {
@@ -687,7 +707,7 @@ function startCardsHtml() {
   const cards = [];
   if (sampleBook()) cards.push(card("sample", "book-open", "Ask the sample book", "Ready now, no upload needed"));
   if (canUpload() && !shelfBooks.length) cards.push(card("upload", "upload", "Upload your first book", "Read it, ask it questions, make summaries, quizzes and flashcards"));
-  if (!locked) cards.push(card("spec", "hospital", "Open the specialty books", "Ready to read and to ask, included in your plan"));
+  if (!locked) cards.push(card("spec", "hospital", "Ask the specialty books", "Ready to ask, included in your plan"));
   cards.push(card("ix", "arrow-left-right", "Check two drugs", "Example: warfarin with ibuprofen"));
   cards.push(card("drug", "pill", "Look up a drug", "Example: metformin, its doses and warnings"));
   cards.push(card("calc", "calculator", "Use a calculator", "eGFR, CHA₂DS₂-VASc, Wells and more"));
@@ -743,7 +763,11 @@ async function runStart(what) {
   if (what === "foryou") return openForYou();
   if (what === "upload") return document.getElementById("btn-add-book").click();
   if (what === "plans") return uploadNeedsPlan();
-  if (what === "spec") return setShelfTab("spec");
+  if (what === "spec") {
+    if (libraryLocked()) { openTab("view-shelf"); return setShelfTab("spec"); }
+    openTab("view-ask");
+    return askShowPage("pick", "spec");
+  }
   if (what === "sample") return askSample();
   if (what === "calc") return openTab("view-calc");
   openTab("view-drugs");
@@ -1120,7 +1144,7 @@ async function loadBookmarks() {
   }
   if (seq !== bookmarksLoadSeq) return;
   list.innerHTML = "";
-  const bookmarked = books.filter((b) => b.bookmark_page);
+  const bookmarked = books.filter((b) => b.bookmark_page && !readingOff(b.book_id));
   empty.hidden = bookmarked.length > 0;
   bookmarked.forEach((book) => {
     const row = document.createElement("button");
@@ -1148,7 +1172,8 @@ async function openBookAtPage(bookId, page) {
 // Works for specialty books too (the server opens them on first use).
 let readerSource = null;   // {page, text, n} while a cited passage is being shown
 
-async function openSource(bookId, page, text, n) {
+async function openSource(bookId, page, text, n, title) {
+  if (readingOff(bookId)) return showCitation({ title, page, text, n });
   readerSource = { page, text: text || "", n };
   if (!currentBook || currentBook.book_id !== bookId) {
     try {
@@ -1546,7 +1571,6 @@ async function uploadFiles(files) {
         // Not a medical book: say so, and offer the appeal. Further volumes of the same book stop here too.
         return showRefused(e.detail);
       }
-      if (e.detail && e.detail.duplicate) return offerLibraryCopy(e.detail);
       const msg = e.message === "Network error" ? "Upload failed -- check your connection and try again." : e.message;
       return alertMsg(items.length > 1 ? `${it.label}: ${msg}` : msg);
     }
@@ -1763,7 +1787,7 @@ async function openBook(bookId) {
     return false;
   }
   currentBook = book;
-  prefetchBook(bookId, book.bookmark_page || 1);
+  if (!readingOff(bookId)) prefetchBook(bookId, book.bookmark_page || 1);
   panelSeq++;
   flashcardChapterFilter = null;  // a chapter index from a previously-open book wouldn't mean anything here
   renderBookHeader();
@@ -1814,6 +1838,9 @@ async function askAboutCurrentBook() {
 function renderBookHeader() {
   // Specialty books come divided into chapters; the button would only confuse.
   document.querySelector('.action-btn[data-action="chapters"]').hidden = isSpecialtyBook(currentBook);
+  const noRead = readingOff(currentBook.book_id);
+  document.querySelector('.action-btn[data-action="read"]').hidden = noRead;
+  document.getElementById("book-noread").hidden = !noRead;
   document.getElementById("book-title").textContent = currentBook.title;
   const chStatus = currentBook.chapters_status;
   document.getElementById("book-meta").textContent =
@@ -1976,7 +2003,7 @@ function renderChapterList() {
     .join("");
   panel(`
     <ul class="chapter-list">${items}</ul>
-    <button class="btn" id="send-chapters">${ic("share")} Send chapter files to chat</button>
+    <button class="btn" id="send-chapters"${readingOff(currentBook.book_id) ? " hidden" : ""}>${ic("share")} Send chapter files to chat</button>
     <p id="send-chapters-progress" class="muted"></p>
     <button class="btn secondary" id="redo-chapters">Re-divide</button>
   `);
@@ -2130,6 +2157,7 @@ async function openPdfWithRetry(url, attempts = 3) {
 let readerSeq = 0;
 
 async function openReader(targetPage) {
+  if (!currentBook || readingOff(currentBook.book_id)) return;
   const seq = ++readerSeq;
   const bookId = currentBook.book_id;
   // The previous book's document is released now, not kept driving the
@@ -3121,7 +3149,7 @@ document.getElementById("view-book").addEventListener("click", (e) => {
   const source = msg && msg.sources && msg.sources.find((s) => String(s.n) === marker.dataset.n);
   // Opens the book at the cited page with the quoted passage shown and
   // highlighted, instead of an alert with a 150-character snippet.
-  if (source) openSource(currentBook.book_id, source.page, source.text, source.n);
+  if (source) openSource(currentBook.book_id, source.page, source.text, source.n, currentBook.title);
 });
 
 // Same delegation pattern as the citation-marker handler above, for the
@@ -4670,8 +4698,8 @@ function wireDrugsTab() {
 // switching specialty, so books from two specialties plus your own shelf
 // can be combined in one question.
 //
-// Shared books are answer sources only -- there is no way to open or
-// download one from here, by design (see shared_library.py).
+// Shared books are answer sources only: they are never opened or
+// downloaded, a citation shows the quoted passage (readingOff above).
 
 let askLib = null;            // last /api/ask/library response
 let askSelected = new Set();  // ticked book ids (own and shared)
@@ -4718,6 +4746,7 @@ const ASK_EXAMPLES = {
 // Above an empty conversation: example questions when books are chosen, or the quickest way to choose some.
 function renderAskStart() {
   const box = document.getElementById("ask-start");
+  document.getElementById("ask-chat").classList.toggle("is-home", !askThread.length);   // the question box in the middle
   if (!askLib || askThread.length) { box.hidden = true; return; }
   let html = "";
   if (askSelected.size) {
@@ -4827,7 +4856,7 @@ function askRowHtml(b, { shared, label }) {
   const admin = shared && askLib.is_admin;
   const del = admin ? `<button class="mini-btn" data-del="${b.book_id}" title="Remove from library">${ic("trash-2")}</button>` : "";
   const edit = admin ? `<button class="mini-btn" data-rename="${b.book_id}" title="Edit title">${ic("pencil")}</button>` : "";
-  const open = `<button class="mini-btn" data-open="${b.book_id}" title="Open the book">${ic("book-open")}</button>`;
+  const open = readingOff(b.book_id) ? "" : `<button class="mini-btn" data-open="${b.book_id}" title="Open the book">${ic("book-open")}</button>`;
   const cover = coverButtonHtml(b.book_id, shared);
   if (shared && bookLocked(b.book_id)) {
     return (
@@ -4965,12 +4994,12 @@ function renderAskLibrary() {
     ? askListHtml(mine, { shared: false })
     : askLib.my_books.length
       ? `<p class="muted">None of your books matches “${escapeHtml(askQuery)}”.</p>`
-      : `<p class="muted">No books on your shelf yet. Add one from the ${ic("library-big")} Shelf tab.</p>`;
+      : `<p class="muted">No books on your shelf yet. Upload one from the ${ic("library-big")} Shelf tab.</p>`;
   loadCoverThumbs(document.getElementById("view-ask"));
   syncAskGroupTicks(document.getElementById("view-ask"));
 
   const admin = document.getElementById("ask-admin");
-  admin.hidden = !askLib.is_admin;
+  admin.hidden = askPickTab !== "spec" || !askLib.is_admin;
   if (askLib.is_admin) renderRecommended();
   if (askLib.is_admin) {
     document.getElementById("ask-admin-target").textContent = askSpecialty
@@ -4997,26 +5026,51 @@ function renderAskSelection() {
   renderAskStart();
   document.getElementById("ask-spec-lock").hidden = !libraryLocked();
   const n = askSelected.size;
-  const titles = askAllBooks().filter((b) => askSelected.has(b.book_id)).map((b) => b.title);
-  document.getElementById("ask-res-list").innerHTML = n
-    ? `<b>Answering from ${n} resource${n === 1 ? "" : "s"}:</b> ${titles.map(escapeHtml).join(" · ")}`
-    : "No resources chosen yet.";
-  const hint = document.getElementById("ask-selected");
-  const nothing = libraryLocked() && !!askLib && !askUsableBooks().length && !askLib.my_books.length;  // no book to choose yet: the cards above say what to do
-  hint.hidden = n > 0 || nothing;
-  hint.textContent = "Tap “Choose resources” above to pick the books to answer from.";
-  document.getElementById("ask-choose").classList.toggle("secondary", n > 0 || nothing);
-  document.getElementById("ask-add-more").hidden = n === 0;
-  document.getElementById("ask-send").disabled = n === 0 || askBusy;
+  // What the answers come from: a count on each of the two libraries, and every chosen book by name with an ✕.
+  const nSpec = Array.from(askSelected).filter(isSharedId).length;
+  document.querySelectorAll("#view-ask [data-ask-from], #view-ask [data-asktab]").forEach((b) => {
+    const k = (b.dataset.askFrom || b.dataset.asktab) === "spec" ? nSpec : n - nSpec;
+    const badge = b.querySelector(".pick-n");
+    if (!badge) return;
+    badge.textContent = k;
+    badge.hidden = !k;
+    b.classList.toggle("has-picks", k > 0);
+  });
+  const chosen = askAllBooks().filter((b, i, all) => askSelected.has(b.book_id) && all.findIndex((x) => x.book_id === b.book_id) === i);
+  const SHOWN = 4;
+  document.getElementById("ask-res-list").innerHTML = chosen.length
+    ? chosen.slice(0, chosen.length > SHOWN + 1 ? SHOWN : SHOWN + 1).map((b) =>
+        `<span class="res-chip"><span dir="auto">${escapeHtml(b.title)}</span><button type="button" data-unpick="${b.book_id}" aria-label="Remove ${escapeHtml(b.title)}">${ic("x")}</button></span>`).join("") +
+      (chosen.length > SHOWN + 1 ? `<button type="button" class="res-more" data-ask-from="${nSpec ? "spec" : "mine"}">+${chosen.length - SHOWN} more</button>` : "")
+    : `<span class="res-none">No books chosen yet</span>`;
+  if (n) askHint(false);
+  document.getElementById("ask-send").disabled = askBusy;
   document.getElementById("ask-clear").hidden = n === 0;
   const done = document.getElementById("ask-pick-done");
   done.innerHTML = `${ic("circle-check")} Done${n ? ` — ${n} selected` : ""}`;
 }
 
-// The Ask tab is two pages: choosing resources, and the questions and
-// answers themselves (with the chosen resources listed in small print).
-function askShowPage(page) {
+// The "?" in the question box: how to ask. It also opens by itself when someone starts a question with no book chosen.
+function askHint(on) {
+  document.getElementById("ask-hint").hidden = !on;
+  document.getElementById("ask-help").setAttribute("aria-expanded", on ? "true" : "false");
+}
+
+// The Ask tab is two pages: choosing the books (their own library, or the
+// specialty books), and the questions and answers themselves.
+let askPickTab = "mine";
+function askSetPickTab(tab) {
+  askPickTab = tab === "spec" ? "spec" : "mine";
+  document.querySelectorAll("#ask-pick [data-asktab]").forEach((b) => b.classList.toggle("is-active", b.dataset.asktab === askPickTab));
+  document.getElementById("ask-pane-mine").hidden = askPickTab !== "mine";
+  document.getElementById("ask-pane-spec").hidden = askPickTab !== "spec";
+  document.getElementById("ask-admin").hidden = askPickTab !== "spec" || !(askLib && askLib.is_admin);
+}
+
+function askShowPage(page, tab) {
   const picking = page === "pick";
+  if (picking) askSetPickTab(tab || askPickTab);
+  askHint(false);
   document.getElementById("ask-pick").hidden = !picking;
   document.getElementById("ask-chat").hidden = picking;
   window.scrollTo(0, 0);
@@ -5137,11 +5191,21 @@ async function askOpenTopic(topicId) {
   document.getElementById("ask-thread").scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
+// A question typed on the website's first page (site/landing.js) is waiting in the box here.
+function takeSiteQuestion() {
+  let q = "";
+  try { q = sessionStorage.getItem("mtk-question") || ""; sessionStorage.removeItem("mtk-question"); } catch (_) {}
+  if (!q) return;
+  const box = document.getElementById("ask-question");
+  box.value = q.slice(0, 4000);
+  box.dispatchEvent(new Event("input"));
+}
+
 async function askSend() {
   if (askBusy) return;
   const input = document.getElementById("ask-question");
   const question = input.value.trim();
-  if (!askSelected.size) return alertMsg("Tick at least one book first.");
+  if (!askSelected.size) return askHint(true);
   if (!question) return;
 
   askBusy = true;
@@ -5590,7 +5654,7 @@ function wireAskTab() {
       const turn = askThread[parseInt(cite.closest(".qa-msg").dataset.turn, 10)];
       const src = turn && turn.sources && turn.sources.find((x) => String(x.n) === cite.dataset.n);
       if (src && src.url) openExternal(src.url);
-      else if (src) openSource(src.book_id, src.page, src.text, src.n);
+      else if (src) openSource(src.book_id, src.page, src.text, src.n, src.title);
       return;
     }
     const topicBtn = e.target.closest("button.topic-main");
@@ -5680,12 +5744,17 @@ function wireAskTab() {
     askSelected.clear();
     renderAskLibrary();
   });
-  document.getElementById("ask-choose").addEventListener("click", () => askShowPage("pick"));
-document.getElementById("ask-add-more").addEventListener("click", () => {
-  askShowPage("pick");
-  const q = document.getElementById("ask-book-search");
-  if (q) q.focus();
-});
+  view.addEventListener("click", (e) => {
+    const from = e.target.closest("[data-ask-from]"), tab = e.target.closest("[data-asktab]"), off = e.target.closest("[data-unpick]");
+    if (from) askShowPage("pick", from.dataset.askFrom);
+    else if (tab) askSetPickTab(tab.dataset.asktab);
+    else if (off) { askSelected.delete(off.dataset.unpick); renderAskLibrary(); }
+    else if (!e.target.closest(".ask-box, #ask-send")) askHint(false);
+  });
+  document.getElementById("ask-help").addEventListener("click", () => askHint(document.getElementById("ask-hint").hidden));
+  document.getElementById("ask-hint-close").addEventListener("click", () => askHint(false));
+  document.getElementById("ask-question").addEventListener("focus", () => { if (askLib && !askSelected.size) askHint(true); });
+  view.addEventListener("keydown", (e) => { if (e.key === "Escape") askHint(false); });
   document.getElementById("ask-pick-done").addEventListener("click", () => {
     askShowPage("chat");
     if (askSelected.size) document.getElementById("ask-question").focus();
@@ -5807,10 +5876,17 @@ document.getElementById("ask-add-more").addEventListener("click", () => {
   // "?tab=ask" is how the chat's "Ask several books" button lands here.
   if (new URLSearchParams(window.location.search).get("tab") === "ask") {
     showView("view-ask");
-    loadAskLibrary();
+    takeSiteQuestion();
+    const from = new URLSearchParams(window.location.search).get("from");   // chosen on the website's first page
+    loadAskLibrary().then(() => { if (from === "mine" || from === "spec") askShowPage("pick", from); });
+  } else if (new URLSearchParams(window.location.search).get("tab") === "shelf") {   // the bot's Book Shelf button
+    showView("view-shelf");
+    setShelfTab("mine");
   } else {
-    syncTabBar("view-shelf");
-    loadShelf();
+    syncTabBar(HOME_VIEW);
+    loadAskLibrary();
+    takeSiteQuestion();
+    loadShelf();   // its books and limits are needed before the shelf is opened (✨ For you, uploading)
     // "?calc=curb65" is how the website's calculator pages open their calculator.
     const calcId = new URLSearchParams(window.location.search).get("calc");
     if (calcId) {
@@ -7079,7 +7155,7 @@ function planTableHtml(choose = false) {
   return plans.map((p) => {
     const extras = [p.multi_book && "ask several books at once"].filter(Boolean);
     const lines = [
-      "All the specialty books, to read and to ask",
+      "All the specialty books, to ask and study from",
       `${p.monthly_credits} AI credits a month (about ${Math.floor(p.monthly_credits / 2)} questions or ${Math.floor(p.monthly_credits / 5)} chapter summaries)`,
       `${p.shelf_books == null ? "Unlimited shelf" : `${p.shelf_books} books on the shelf`}`,
       `${p.devices} device${p.devices === 1 ? "" : "s"} at a time`,
@@ -7947,6 +8023,7 @@ async function doLogin() {
     closeLoginSheet();
     alertMsg(`Welcome, ${me && me.username ? me.username : user}! You now have full access.`);
     loadShelf();
+    loadAskLibrary({ quiet: true });
   } catch (e) {
     err.hidden = false;
     err.textContent = e.message;
@@ -8989,21 +9066,6 @@ SEARCHABLE_SELECTS.forEach((id) => {
 });
 
 
-// A customer's upload the specialty library already has: not added. Offer
-// the library's copy in My books instead (one tap), or show where it is.
-async function offerLibraryCopy(d) {
-  // Telegram's dialog takes 250 characters: a short version of d.message.
-  const where = d.specialty ? `Specialty books → ${d.specialty}` : "Specialty books";
-  const add = await askConfirm(`“${String(d.title).slice(0, 90)}” is already available in ${where}, so it wasn't uploaded.\n\nAdd it to My books?`);
-  if (!add) {
-    if (d.specialty) { shelfSpecialty = d.specialty; shelfSpecChosen = true; }
-    setShelfTab("spec");
-    return;
-  }
-  await toggleInLibrary({ book_id: d.book_id, title: d.title }, true);
-}
-
-
 // =====================================================================
 // Patient case practice (beta): the AI plays a patient built from one
 // chapter (case_practice.py). The diagnosis stays on the server until the
@@ -9341,7 +9403,7 @@ function caseFeedbackHtml(c) {
       ${list("Learning points", f.teaching_points)}
     </div>
     <div style="margin-top:12px;">
-      <button class="btn" id="case-read">${ic("book-open")} Read the chapter (p. ${c.start_page})</button>
+      <button class="btn" id="case-read"${currentBook && readingOff(currentBook.book_id) ? " hidden" : ""}>${ic("book-open")} Read the chapter (p. ${c.start_page})</button>
       <button class="btn secondary" id="case-new">${ic("plus")} New case</button>
     </div>
     <p class="muted">Written by AI from “${escapeHtml(c.chapter_title)}”. Check anything important against the book.</p>`;

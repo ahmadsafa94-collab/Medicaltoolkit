@@ -395,7 +395,7 @@ def book_picker_kb(books: dict, multi_url: str | None = None) -> InlineKeyboardM
     ]
     if multi_url:
         rows.append(
-            [InlineKeyboardButton(text="☑️ Ask several books / specialty library", web_app=WebAppInfo(url=multi_url))]
+            [InlineKeyboardButton(text="☑️ Ask several books / specialty books", web_app=WebAppInfo(url=multi_url))]
         )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 

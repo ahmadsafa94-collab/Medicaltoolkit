@@ -44,6 +44,7 @@ def _check(page, url):
     page.click(".app-dialog button[data-v='1']")
 
     # 4. an empty shelf: only that, and one thing to do; the suggestions are in their own sheet
+    page.click('#tabbar [data-tab="view-shelf"]')
     page.wait_for_selector("#shelf-empty.shelf-blank .btn")
     assert page.locator("#view-shelf .start-card").count() == 0 and not tws._visible(page, "#foryou-count")
     shot("empty-shelf")

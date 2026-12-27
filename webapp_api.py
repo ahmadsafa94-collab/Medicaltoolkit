@@ -28,7 +28,6 @@ holding one HTTP request open for however long a multi-minute job takes.
 """
 
 import book_check
-import book_dupes
 import calculators
 import patients
 import case_practice
@@ -568,10 +567,29 @@ def _book_or_404(user_id: int, book_id: str) -> dict:
     return book
 
 
-def _public_book(book_id: str, book: dict) -> dict:
+def _may_read(user_id: int, book_id: str) -> bool:
+    """
+    May this user see the book's own pages? Their uploads: yes. A specialty book is for asking and studying, never for
+    reading (owner, 27 Dec 2026): its answers quote the passage and the page, the book itself opens for the admin only.
+    """
+    return not shared_library.is_shared_id(book_id) or subscriptions.is_admin(user_id)
+
+
+READING_OFF = "The specialty books can't be opened to read. Ask them a question: the answer quotes the passage and its page."
+
+
+def _readable_or_403(user_id: int, book_id: str) -> dict:
+    """_book_or_404 for whatever hands out a book's pages or their text."""
+    if not _may_read(user_id, book_id):
+        raise ApiError(status_code=403, detail=READING_OFF)
+    return _book_or_404(user_id, book_id)
+
+
+def _public_book(user_id: int, book_id: str, book: dict) -> dict:
     """Strip the server-side pdf_path out of anything sent to the frontend."""
     out = {k: v for k, v in book.items() if k != "pdf_path"}
     out["book_id"] = book_id
+    out["readable"] = _may_read(user_id, book_id)
     return out
 
 
@@ -590,7 +608,7 @@ async def list_books(request: Request):
     # in upload_book() -- this is only what the UI needs to be polite.
     return JSONResponse(
         {
-            "books": [_public_book(bid, b) for bid, b in books.items()],
+            "books": [_public_book(user["id"], bid, b) for bid, b in books.items()],
             "shelf_limit": subscriptions.shelf_limit(user["id"]),
             "shelf_used": library.count_toward_shelf_limit(user["id"]),
             # Sent so the client's own pre-upload check can never drift
@@ -605,7 +623,7 @@ async def get_book(request: Request):
     book_id = request.path_params["book_id"]
     book = _book_or_404(user["id"], book_id)
     library.touch_opened(user["id"], book_id)
-    return JSONResponse(_public_book(book_id, book))
+    return JSONResponse(_public_book(user["id"], book_id, book))
 
 
 async def today(request: Request):
@@ -629,7 +647,7 @@ async def rename_book(request: Request):
         raise ApiError(status_code=400, detail="Title is too long (200 characters max).")
 
     library.rename_book(user["id"], book_id, new_title)
-    return JSONResponse(_public_book(book_id, library.get_book(user["id"], book_id)))
+    return JSONResponse(_public_book(user["id"], book_id, library.get_book(user["id"], book_id)))
 
 
 _VALID_HEX_COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -647,7 +665,7 @@ async def set_cover_color(request: Request):
         raise ApiError(status_code=400, detail="Color must be a hex value like '#8a5a3c', or null to reset.")
 
     library.set_cover_color(user["id"], book_id, color)
-    return JSONResponse(_public_book(book_id, library.get_book(user["id"], book_id)))
+    return JSONResponse(_public_book(user["id"], book_id, library.get_book(user["id"], book_id)))
 
 
 async def delete_book(request: Request):
@@ -683,7 +701,7 @@ def _delete_user_book_data(user_id: int, book_id: str) -> None:
 async def set_bookmark(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
 
     body = await _json_body(request)
 
@@ -693,7 +711,7 @@ async def set_bookmark(request: Request):
             raise ApiError(status_code=400, detail="Invalid page number.")
 
     library.set_bookmark(user["id"], book_id, page)
-    return JSONResponse(_public_book(book_id, library.get_book(user["id"], book_id)))
+    return JSONResponse(_public_book(user["id"], book_id, library.get_book(user["id"], book_id)))
 
 
 def _safe_remove(path: str) -> None:
@@ -731,7 +749,7 @@ async def _receive_upload(request: Request, user_id: int):
     book_title = (form.get("title") or "").strip() or os.path.splitext(filename)[0] or "Untitled book"
     book_id = library.add_book(user_id, book_title, dest_path, page_count, source="shelf")
     book_store.upload_async(dest_path)  # the lasting copy, in the bucket
-    return JSONResponse(_public_book(book_id, library.get_book(user_id, book_id)))
+    return JSONResponse(_public_book(user_id, book_id, library.get_book(user_id, book_id)))
 
 
 def _upload_limit(user_id) -> int:
@@ -836,9 +854,7 @@ async def get_book_file(request: Request):
     """
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    if shared_library.is_shared_id(book_id):
-        _require_library(user["id"], book_id)  # the specialty library's books are the admin's: a plan only
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     path = book["pdf_path"]
     await asyncio.to_thread(book_store.ensure_local, path)  # back from the bucket if it was evicted
     if not os.path.exists(path):
@@ -998,7 +1014,7 @@ async def send_chapter_files(request: Request):
     """
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     chapters = book.get("chapters") or []
     if not chapters:
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
@@ -2083,7 +2099,7 @@ async def list_highlights_endpoint(request: Request):
 async def add_highlight_endpoint(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     body = await _json_body(request)
     text = _text(body, "text", 20000)
     if not text:
@@ -2142,7 +2158,7 @@ async def export_highlights_pdf(request: Request):
 async def search_book_endpoint(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     query = (request.query_params.get("q") or "").strip()
     if len(query) < 2 or len(query) > 200:
         raise ApiError(status_code=400, detail="Type at least 2 characters to search.")
@@ -2171,7 +2187,7 @@ def _chapter_at(book: dict, page: int | None) -> tuple[list[int], str]:
 async def explain_selection_endpoint(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     body = await _json_body(request)
     passage = _text(body, "text", 6000)
     if len(passage) < 3:
@@ -2206,7 +2222,7 @@ async def explain_selection_endpoint(request: Request):
 async def flashcards_from_selection_endpoint(request: Request):
     user = require_user(request)
     book_id = request.path_params["book_id"]
-    book = _book_or_404(user["id"], book_id)
+    book = _readable_or_403(user["id"], book_id)
     body = await _json_body(request)
     passage = _text(body, "text", 6000)
     if len(passage) < 20:
@@ -3629,20 +3645,6 @@ async def upload_complete_direct(request: Request):
     return await _accept_upload(user, up)
 
 
-async def _refuse_if_in_library(user_id: int, up: dict, titles: list[str], with_file: bool) -> None:
-    if not subscriptions.library_access(user_id):
-        return  # the library's copy is locked for them: they may upload their own
-    dup = await asyncio.to_thread(book_dupes.find, titles, up["path"] if with_file else None)
-    if dup is None:
-        return
-    _safe_remove(up["path"])
-    logger.info("Refused an upload already in the specialty library: %r = %s (%s)", up["title"], dup["book_id"], dup["how"])
-    raise ApiError(status_code=409, detail={
-        "message": book_dupes.message(dup), "duplicate": True,
-        "book_id": dup["book_id"], "title": dup["title"], "specialty": dup.get("specialty"),
-    })
-
-
 async def _accept_upload(user: dict, up: dict):
     """Check a fully received upload and put it in the library (or the specialty library)."""
     try:
@@ -3671,17 +3673,12 @@ async def _accept_upload(user: dict, up: dict):
     # Medical books only (book_check.py): a customer's book is checked before
     # it reaches their shelf. The admin's own uploads aren't.
     if up["target"] == "shelf" and not subscriptions.is_admin(user["id"]):
-        # Already in the specialty library (same file, or same title)? Then it
-        # isn't added: everyone can already read that copy.
-        await _refuse_if_in_library(user["id"], up, [up["title"], up["filename"]], with_file=True)
         try:
             subscriptions.require_credits(user["id"])   # the check is an AI call: only while credits are left
         except subscriptions.QuotaExceeded as e:
             _safe_remove(up["path"])
             raise ApiError(status_code=402, detail=str(e))
         verdict = await asyncio.to_thread(book_check.check, up["path"], up["filename"], up["title"])
-        if verdict.get("book_title"):
-            await _refuse_if_in_library(user["id"], up, [verdict["book_title"]], with_file=False)
         if verdict["medical"] is False:
             try:
                 record = await asyncio.to_thread(
@@ -3727,7 +3724,6 @@ async def _accept_upload(user: dict, up: dict):
             _safe_remove(up["path"])
             raise _shared_error(e)
         _start_shared_index(book_id)
-        book_dupes.start_backfill()  # its file hash, so customers' copies of it are recognised
         return JSONResponse({"book_id": book_id, "specialties": _shared_catalog()})
 
     # No await between this check and add_book, so two uploads finishing
@@ -3742,7 +3738,7 @@ async def _accept_upload(user: dict, up: dict):
         series=up.get("series"), volume=up.get("volume"),
     )
     book_store.upload_async(up["path"])  # the lasting copy, in the bucket
-    return JSONResponse(_public_book(book_id, library.get_book(user["id"], book_id)))
+    return JSONResponse(_public_book(user["id"], book_id, library.get_book(user["id"], book_id)))
 
 
 def _read_app_version() -> int:

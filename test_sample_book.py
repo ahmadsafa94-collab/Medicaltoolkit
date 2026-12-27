@@ -85,6 +85,9 @@ def check_access(other):
         for bid, ok in ((SID, sample_ok), (other, other_ok)):
             for path in ("", "/file", "/notes"):
                 r = c.get(f"/api/books/{bid}{path}", headers=h)
+                if path == "/file":      # never opened to read, whoever asks
+                    assert r.status_code == 403, (bid, r.status_code)
+                    continue
                 assert (r.status_code in (200, 206)) if ok else (r.status_code == 402 and r.json()["limit"] == "plan"), (bid, path, r.status_code)
             assert (c.post(f"/api/shared/books/{bid}/library", json={"on": True}, headers=h).status_code == 200) is ok
     # asking: the sample alone passes the lock; with another specialty book, or for a guest, the whole question is refused
@@ -143,17 +146,18 @@ def check_browser(browser, url):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         if SHOTS: page.screenshot(path=f"{SHOTS}/{tag}-2-ask.png")
         # choosing: this one can be ticked, the others are locked
-        page.click("#ask-choose")
+        page.click(".ask-from [data-ask-from='spec']")
         ws._wait_for(page, f"!!document.querySelector('#ask-shared-books input[data-id=\"{SID}\"]:checked')")
         page.fill("#ask-search", "psychiatry") if page.query_selector("#ask-search") else page.select_option("#ask-specialty", "Psychiatry")
         ws._wait_for(page, "!!document.querySelector('#ask-shared-books .is-locked')")
         page.click("#ask-pick-done")
-        # the empty shelf offers it beside uploading, and it opens in the reader's book page
+        # the empty shelf offers it beside uploading, and its page has the study tools but no reading
         page.click("#tabbar [data-tab='view-shelf']")
         ws._wait_for(page, "!!document.querySelector(\"#shelf-empty [data-start='sample']\") && !!document.querySelector(\"#shelf-empty [data-start='upload']\")")
         if SHOTS: page.screenshot(path=f"{SHOTS}/{tag}-3-shelf.png")
         page.evaluate(f"openBook('{SID}')")
         ws._wait_for(page, "document.getElementById('plans-sheet').hidden && document.getElementById('view-shelf').hidden")
+        assert not ws._visible(page, ".action-btn[data-action='read']")
         assert not errors, errors
         ctx.close()
 

@@ -114,7 +114,7 @@ def trial_start_text(ends_at: float, web: bool = False) -> str:
             "• 📝 Make a chapter summary, a quiz or flashcards\n"
             "• 🩺 Practise a patient case\n"
             "• 💊 Ask about a drug or check interactions\n\n"
-            f"Your free Basic runs until {_date(ends_at)} (UTC). Tap 📚 Book Shelf (the menu button) to open the app.")
+            f"Your free Basic runs until {_date(ends_at)} (UTC). Tap 💬 Ask AI (the menu button) to open the app.")
 
 
 # The bot's /start for someone not paying (owner, 20 Dec 2026: "/start sells"): what they get and three things to try,
@@ -180,7 +180,7 @@ def end_text(kind: str) -> str:
 
 def gift_applied_text(until: float) -> str:
     return (f"🎁 Your bonus with your Medic Accounts subscription is on: Medical Toolkit Basic free until {_date(until)} (UTC). "
-            "Tap 📚 Book Shelf (the menu button) to open the app.")
+            "Tap 💬 Ask AI (the menu button) to open the app.")
 
 
 # ---------------------------------------------------------------------------

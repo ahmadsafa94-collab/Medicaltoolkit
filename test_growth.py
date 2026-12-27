@@ -187,6 +187,7 @@ def check_browser(base, url):
         # (the address still says login=1, which only matters without a session)
         ws._wait_for(page, "document.getElementById('foryou-count').textContent === '3'")
         ws._wait_for(page, "!document.getElementById('splash')")
+        page.click("#tabbar [data-tab='view-shelf']")
         assert page.locator("#view-shelf .start-card").count() == 0     # the shelf: books only
         page.click("#btn-foryou")
         assert page.locator(".foryou [data-today]").count() == 3

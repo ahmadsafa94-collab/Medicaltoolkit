@@ -80,6 +80,25 @@ img { max-width: 100%; height: auto; display: block; }
   .hero-phone { max-width: 240px; }
 }
 
+/* the question box on the home page */
+.ask-home { margin: 22px 0 18px; padding: 18px; max-width: 620px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 16px 40px rgba(15,58,100,.12); }
+.ask-home-from { margin: 0 0 8px; font-size: 15px; font-weight: 600; color: var(--muted); }
+.ask-home-row { display: flex; gap: 10px; margin-bottom: 12px; }
+.ask-home-row label { flex: 1; position: relative; cursor: pointer; }
+.ask-home-row input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.ask-home-row span { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 6px 8px; text-align: center; border: 1.5px solid var(--line); border-radius: 12px; font: 600 15px/1.25 'Poppins', sans-serif; color: var(--ink); }
+.ask-home-row input:checked + span { border-color: var(--blue); background: var(--sky); }
+.ask-home-row input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
+.ask-home-box { position: relative; margin-bottom: 12px; }
+.ask-home textarea { display: block; width: 100%; box-sizing: border-box; min-height: 104px; padding: 13px 56px 13px 14px; border: 1.5px solid var(--line); border-radius: 14px; font: inherit; font-size: 17px; color: var(--ink); background: #fff; resize: vertical; }
+.ask-home textarea:focus { outline: none; border-color: var(--blue); }
+.ask-home-help { position: absolute; top: 9px; right: 9px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--sky); color: var(--blue); font: 700 19px/1 'Poppins', sans-serif; cursor: pointer; }
+.ask-home-hint { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 8px); padding: 13px 15px; background: #fff; border: 1.5px solid var(--blue); border-radius: 14px; box-shadow: 0 12px 30px rgba(15,58,100,.22); font-size: 15px; }
+.ask-home-hint[hidden] { display: none; }
+.ask-home-hint p { margin: 0; }
+.ask-home-hint p + p { margin-top: 6px; }
+.ask-home .btn { width: 100%; justify-content: center; }
+
 /* phone frame for the screenshots */
 .phone { margin: 0; padding: 10px; border-radius: 34px; background: #0f2236; box-shadow: 0 24px 50px rgba(15,58,100,.25); }
 .phone img { border-radius: 26px; width: 100%; background: #e9f0f7; }

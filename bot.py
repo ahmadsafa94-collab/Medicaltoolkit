@@ -219,7 +219,6 @@ notes_flow.register_notes_handlers(dp)
 # Approve / Keep refused -- see appeal_flow.py and book_check.py.
 import appeal_flow  # noqa: E402
 import book_check  # noqa: E402
-import book_dupes  # noqa: E402
 
 dp.include_router(appeal_flow.router)
 
@@ -412,7 +411,7 @@ async def open_book_shelf(message: Message):
     await message.answer(
         "📚 Tap below to open your Book Shelf.",
         reply_markup=InlineKeyboardMarkup(
-            inline_keyboard=[[InlineKeyboardButton(text="📚 Open Book Shelf", web_app=WebAppInfo(url=WEBAPP_URL))]]
+            inline_keyboard=[[InlineKeyboardButton(text="📚 Open Book Shelf", web_app=WebAppInfo(url=f"{WEBAPP_URL}?tab=shelf"))]]
         ),
     )
 
@@ -438,7 +437,7 @@ async def cmd_help(message: Message):
         "itself) laid out on a shelf. From there you can read a book with a built-in viewer, divide it into "
         "chapters, summarize the whole book or one chapter, ask it AI questions, and build a custom quiz "
         "(pick chapters, difficulty, and up to 30 questions) -- all without leaving Telegram.\n\n"
-        "💬 Ask (tab inside Book Shelf) - tick several books at once -- your own, plus the specialty "
+        "💬 Ask AI (the app's first page) - tick several books at once -- your own, plus the specialty "
         "libraries (e.g. Psychiatry) that come with a plan -- and ask one question across all of them. "
         "Each answer names the book and page it came from.\n\n"
         "/ask - pick one of your previously-indexed books and ask it "
@@ -1554,28 +1553,14 @@ async def _process_chat_upload(message: Message, doc, file_name: str) -> None:
     if not subscriptions.is_admin(uid):
         await status_msg.edit_text("Downloaded. Checking the book...")
         book_title = os.path.splitext(file_name)[0].strip() or "Untitled book"
-        # Already in the specialty library? Then it isn't added (everyone on a plan can read
-        # that copy; for the others it is locked, so they may add their own).
-        library_open = await asyncio.to_thread(subscriptions.library_access, uid)
-        dup = library_open and await asyncio.to_thread(book_dupes.find, [book_title, file_name], local_pdf_path)
-        if not dup:
-            try:
-                subscriptions.require_credits(uid)   # the check is an AI call: only while credits are left
-            except subscriptions.QuotaExceeded as e:
-                subscriptions.refund(uid, "books")
-                shutil.rmtree(workdir, ignore_errors=True)
-                await status_msg.edit_text(str(e))
-                return
-        verdict = None if dup else await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
-        if library_open and verdict and verdict.get("book_title"):
-            dup = await asyncio.to_thread(book_dupes.find, [verdict["book_title"]])
-        if dup:
+        try:
+            subscriptions.require_credits(uid)   # the check is an AI call: only while credits are left
+        except subscriptions.QuotaExceeded as e:
             subscriptions.refund(uid, "books")
             shutil.rmtree(workdir, ignore_errors=True)
-            await status_msg.edit_text(
-                "📚 " + book_dupes.message(dup) + "\n\nOpen the app (📚 Book Shelf → Specialty books) to read it."
-            )
+            await status_msg.edit_text(str(e))
             return
+        verdict = await asyncio.to_thread(book_check.check, local_pdf_path, file_name, book_title)
         if verdict["medical"] is False:
             try:
                 record = await asyncio.to_thread(
@@ -1839,8 +1824,8 @@ async def main():
         except TelegramAPIError:
             logger.exception("Failed to reset the chat menu button to default.")
     else:
-        # This is the PRIMARY, confirmed-working way users open the Book
-        # Shelf: Telegram's own persistent "Menu" button, next to the
+        # This is the PRIMARY, confirmed-working way users open the app (on
+        # its Ask page): Telegram's own persistent "Menu" button, next to the
         # message box, in every private chat with this bot. Setting it here
         # (rather than requiring the bot owner to configure it by hand via
         # @BotFather's /setmenubutton) means it's always in sync with
@@ -1848,7 +1833,7 @@ async def main():
         # chat_id so it applies as the default for every user at once.
         try:
             await bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(text="📚 Book Shelf", web_app=WebAppInfo(url=WEBAPP_URL))
+                menu_button=MenuButtonWebApp(text="💬 Ask AI", web_app=WebAppInfo(url=WEBAPP_URL))
             )
         except TelegramAPIError:
             logger.exception("Failed to set the chat menu button to the Book Shelf web app.")
@@ -1883,7 +1868,6 @@ async def main():
     asyncio.create_task(backups.daily_loop(bot))  # encrypted state backups to the bucket (and weekly to the admin)
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
-    book_dupes.start_backfill()  # file hashes of specialty books, to recognise customers' copies
 
     server_config = uvicorn.Config(webapp_app, host="0.0.0.0", port=PORT, log_level="info")
     server = uvicorn.Server(server_config)

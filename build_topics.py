@@ -161,10 +161,10 @@ prescriber decides.</p>
         "body": """
 <h2>How it works</h2>
 <ol>
-  <li>Upload your own medical PDFs, or, with a plan, open the ready-made specialty books.</li>
+  <li>Upload your own medical PDFs, or, with a plan, use the ready-made specialty books.</li>
   <li>Pick the book or books to search, and ask your question.</li>
   <li>The app finds the passages that answer it and writes the answer from them only, citing the book and page.</li>
-  <li>Tap a citation to open the passage, so you can check it yourself.</li>
+  <li>Tap a citation to see the passage, so you can check it yourself.</li>
 </ol>
 <h2>Why it is different from a general chatbot</h2>
 <p>A general chatbot answers from whatever it learned, and you can't see where a statement came from. Here the answer
@@ -179,7 +179,7 @@ clinical judgement.</p>
             ("Which books can I upload?", "Medical books in PDF that you have the right to use. The number of books "
              "depends on your plan: 5 on Basic, 30 on Pro and unlimited on Max."),
             ("Is it free?", "Yes, to try: for the first 3 days you can upload up to 5 of your own books and ask "
-             "them, with 50 AI credits and no sign-up. After that, asking books needs a plan, which also opens "
+             "them, with 50 AI credits and no sign-up. After that, asking books needs a plan, which also includes "
              "the specialty books."),
         ],
     },
@@ -398,7 +398,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script src="/site/landing.js?v=3"></script>
+<script src="/site/landing.js?v=4"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Medical Toolkit</title>
 <meta name="description" content="{desc}">
@@ -412,7 +412,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=12">
+<link rel="stylesheet" href="/site/landing.css?v=13">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>
@@ -440,7 +440,7 @@ PAGE = """<!DOCTYPE html>
     <p><a class="btn btn-main btn-lg" href="{cta_url}">{cta}</a></p>
     <p class="muted">No payment, no sign-up.</p>
   </div>
-  <figure class="phone"><img src="/site/img/{img}.webp" width="780" height="1688" decoding="async" alt="{alt}"></figure>
+  <figure class="phone"><img src="/site/img/{img}.webp?v=2" width="780" height="1688" decoding="async" alt="{alt}"></figure>
 </div>
 {body}
 <h2>FAQ</h2>

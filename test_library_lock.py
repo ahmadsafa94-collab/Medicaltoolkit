@@ -16,7 +16,6 @@ import shutil
 import test_web_start as ws  # its server and browser helpers (and the test environment)
 
 import accounts
-import book_dupes
 import library
 import promos
 import shared_library
@@ -105,7 +104,7 @@ def check_api(sh):
     # a plan: open
     assert c.get("/api/me", headers=plan).json()["library_access"] is True
     assert c.get(f"/api/books/{sh}", headers=plan).status_code == 200
-    assert c.get(f"/api/books/{sh}/file", headers=plan).status_code in (200, 206)
+    assert c.get(f"/api/books/{sh}/file", headers=plan).status_code == 403    # for asking, never for reading
     assert c.post(f"/api/shared/books/{sh}/library", json={"on": True}, headers=plan).status_code == 200
 
 
@@ -121,23 +120,26 @@ def check_chat(sh):
     assert set(library.usable_books(uid)) == {sh, own} and library.usable_book(uid, sh)
 
 
-def check_own_copy(sh):
-    title = shared_library.get_book(sh)["title"]
-    assert book_dupes.find([title])["book_id"] == sh
-    path = os.path.join(ws._tmp, "up.pdf")
-
-    def refused(uid):
-        with open(path, "wb") as f:
-            f.write(b"%PDF-1")
-        try:
-            asyncio.run(webapp_api._refuse_if_in_library(uid, {"path": path, "title": title, "filename": "x.pdf"}, [title], with_file=True))
-        except webapp_api.HTTPException as e:
-            return e.status_code
-        assert os.path.exists(path)
-        return None
-    subscriptions.grant_premium(7020, 3, source="trial", tier="basic")
-    subscriptions.grant_premium(7021, 30, source="admin", tier="basic")
-    assert refused(7020) is None and refused(7021) == 409
+def check_no_reading(sh):
+    """The specialty books are for asking and studying: no plan opens their pages, only the admin (owner, 27 Dec 2026)."""
+    c = _client()
+    uid, plan = _account("lock.reader", "max")
+    accounts.create_account("lock.admin", "Pw-12345", "", "", 30, "max")
+    book = c.get(f"/api/books/{sh}", headers=plan).json()
+    assert book["readable"] is False
+    own = library.add_book(uid, "Mine", "/x/mine.pdf", 3)
+    assert c.get(f"/api/books/{own}", headers=plan).json()["readable"] is True
+    pages = [("GET", "file", None), ("POST", "bookmark", {"page": 2}), ("GET", "search?q=lithium", None),
+             ("POST", "highlights", {"page": 1, "text": "x", "rects": [[0, 0, 1, 1]], "color": "yellow"}),
+             ("POST", "explain", {"text": "some passage", "page": 1}), ("POST", "flashcards/from-selection", {"text": "some passage", "page": 1})]
+    known = {getattr(r, "path", "").replace("/api/books/{book_id}/", "") for r in webapp_api.routes}
+    for m, path, body in pages:
+        assert path.split("?")[0] in known, (path, sorted(known))
+        r = c.request(m, f"/api/books/{sh}/{path}", headers=plan, **({"json": body} if body else {}))
+        assert r.status_code == 403 and "can't be opened to read" in r.text, (path, r.status_code, r.text)
+    assert not webapp_api._may_read(uid, sh) and webapp_api._may_read(ADMIN, sh) and webapp_api._may_read(uid, own)
+    # what an answer cites is still there: the passage's own words, a short piece of them
+    assert library.today(uid)["last_book"] is None or library.today(uid)["last_book"]["book_id"] != sh
 
 
 def _shot(page, name):
@@ -164,6 +166,26 @@ def check_browser(sh, sh2):
                 if tag == "phone":     # the network's one free trial: the welcome, then the first screen
                     page.wait_for_selector(".app-dialog-msg", timeout=15000)
                     page.click(".app-dialog button[data-v='1']")
+                # the app opens on Ask: the question box in the middle, and its "?" says how
+                ws._wait_for(page, "!document.getElementById('splash') && !!askLib")
+                assert ws._visible(page, "#view-ask") and page.evaluate("document.querySelector('#tabbar .tab').dataset.tab") == "view-ask"
+                assert page.get_attribute("#ask-question", "placeholder") == "Ask your questions using AI"
+                _shot(page, f"{tag}-0-home")
+                page.click("#ask-help")
+                assert "Choose the books" in page.inner_text("#ask-hint")
+                box = page.evaluate("(() => { const r = document.getElementById('ask-hint').getBoundingClientRect(); return [r.top, r.left, innerWidth - r.right]; })()")
+                assert min(box) >= 0, box
+                _shot(page, f"{tag}-0-hint")
+                page.click("#ask-hint-close")
+                page.fill("#ask-question", "What is lithium for?")
+                page.click("#ask-hint-close")                         # it opened by itself: no book chosen yet
+                page.click("#ask-send")
+                assert ws._visible(page, "#ask-hint") and page.input_value("#ask-question") == "What is lithium for?"
+                page.click("#ask-hint [data-ask-from='mine']")
+                assert ws._visible(page, "#ask-pane-mine") and not ws._visible(page, "#ask-pane-spec")
+                page.click("#ask-pick-done")
+                page.fill("#ask-question", "")
+                page.click("#tabbar [data-tab='view-shelf']")
                 want = "upload" if tag == "phone" else "foryou"      # the shelf: one thing to do; the rest is in For you
                 page.wait_for_selector(f"#shelf-empty [data-start='{want}']", timeout=15000)
                 assert page.locator("#shelf-empty [data-start]").count() == 1
@@ -189,7 +211,7 @@ def check_browser(sh, sh2):
                 page.click("#tabbar [data-tab='view-ask']")
                 ws._wait_for(page, "!!document.querySelector('#ask-start [data-ask-go]') && !document.getElementById('ask-start').hidden")
                 _shot(page, f"{tag}-3-ask")
-                page.click("#ask-choose")
+                page.click(".ask-from [data-ask-from='spec']")
                 ws._wait_for(page, "!!document.querySelector('#ask-shared-books .is-locked')")
                 assert page.query_selector("#ask-shared-books input[type=checkbox]") is None and not ws._visible(page, "#ask-tick-all")
                 _shot(page, f"{tag}-4-picker")
@@ -222,7 +244,7 @@ def check_browser(sh, sh2):
                 ctx, page, errors = ws._new_page(browser)
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.goto(url)
-                page.wait_for_selector("#shelf-empty [data-start]", timeout=15000)
+                page.wait_for_selector("#shelf-empty [data-start]", state="attached", timeout=15000)
                 page.evaluate("openLoginSheet()")
                 ws._wait_for(page, "document.activeElement && document.activeElement.id === 'login-user'")   # its delayed focus
                 page.fill("#login-user", f"ui.{tier}")
@@ -245,6 +267,20 @@ def check_browser(sh, sh2):
                 page.click("#ask-start [data-ask-specialty='Psychiatry']")
                 page.wait_for_selector("#ask-start [data-ask-example]")
                 assert page.evaluate("askSelected.size") == n, page.evaluate("askSelected.size")
+                assert page.inner_text(".ask-from [data-ask-from='spec'] .pick-n") == str(n) and page.locator("#ask-res-list .res-chip").count() == n
+                # a citation of a specialty book: its passage on a card, the book stays closed
+                page.evaluate(f"openSource('{sh}', 7, 'Lithium is first line.', 1, 'Kaplan')")
+                page.wait_for_selector(".citation blockquote")
+                assert "Lithium is first line." in page.inner_text(".citation") and "page 7" in page.inner_text(".citation")
+                _shot(page, f"{tier}-2b-citation")
+                page.click(".citation [data-foryou-close]")
+                page.evaluate(f"openBook('{sh}')")
+                ws._wait_for(page, "!document.getElementById('view-book').hidden && !document.getElementById('book-noread').hidden")
+                assert not ws._visible(page, ".action-btn[data-action='read']")
+                page.evaluate("openReader(1)")
+                assert not ws._visible(page, "#view-reader")
+                _shot(page, f"{tier}-2c-book")
+                page.evaluate("showView('view-ask')")
                 page.click("#ask-start [data-ask-example]")
                 assert page.input_value("#ask-question") and not page.is_disabled("#ask-send")
                 _shot(page, f"{tier}-3-ask-ready")
@@ -252,7 +288,7 @@ def check_browser(sh, sh2):
                 ws._wait_for(page, "typeof me !== 'undefined' && me && me.specialty === 'Psychiatry'")
                 page.click("#tabbar [data-tab='view-ask']")
                 ws._wait_for(page, f"askSelected.size === {n}")
-                page.click("#ask-choose")
+                page.click(".ask-from [data-ask-from='spec']")
                 page.click("#ask-clear")                               # cleared stays cleared
                 page.click("#ask-pick-done")
                 page.click("#tabbar [data-tab='view-drugs']")
@@ -273,7 +309,7 @@ def test_library_lock():
         check_rule()
         check_api(sh)
         check_chat(sh)
-        check_own_copy(sh)
+        check_no_reading(sh)
         check_browser(sh, sh2)
     finally:
         shutil.rmtree(ws._tmp, ignore_errors=True)

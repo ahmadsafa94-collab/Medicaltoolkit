@@ -427,7 +427,7 @@ def today(user_id: int) -> dict:
         n = flashcards.count_due(user_id, bid)
         if n:
             due.append({"book_id": bid, "title": b["title"], "count": n})
-        if b.get("last_opened") and (last is None or b["last_opened"] > last[0]):
+        if b.get("last_opened") and not is_shared_ref(b) and (last is None or b["last_opened"] > last[0]):
             last = (b["last_opened"], {"book_id": bid, "title": b["title"], "page": b.get("bookmark_page")})
         seen = set()
         for a in list_quiz_attempts(user_id, bid):       # newest first

@@ -136,10 +136,26 @@ def test_landing():
                 assert not errors and not outside, (errors, outside)
                 assert page.url == base + "/"
                 page.set_viewport_size({"width": 1280, "height": 860})
+                # the question box: "?" says how; without a choice of books it says so again; the question is in the app, not the address
+                page.click(".ask-home-help")
+                assert "Choose the books" in page.inner_text("#ask-home-hint")
+                if shots:
+                    page.screenshot(path=f"{shots}/landing-hint.png")
+                page.fill("#ask-home-q", "First-line drug for hypertension?")
+                page.keyboard.press("Escape")
                 page.click(".hero .btn-main")
-                page.wait_for_url(re.compile(r"/webapp/$"))
+                assert page.is_visible("#ask-home-hint") and page.url == base + "/"
+                page.click(".ask-home-row label:nth-child(2)")
+                page.click(".hero .btn-main")
+                page.wait_for_url(re.compile(r"/webapp/\?tab=ask&from=spec$"))
                 page.wait_for_selector(".app-dialog-msg", timeout=15000)       # the guest start's trial welcome
                 assert "free" in page.inner_text(".app-dialog-msg").lower()
+                page.click(".app-dialog button[data-v='1']")
+                page.wait_for_selector("#ask-pane-spec", timeout=15000)
+                assert page.input_value("#ask-question") == "First-line drug for hypertension?"
+                page.goto(base + "/")
+                page.click(".hero .fine a[href='/webapp/']")
+                page.wait_for_url(re.compile(r"/webapp/$"))
                 # Log in during that guest visit: the login screen
                 page.goto(base + "/webapp/?login=1")
                 page.wait_for_selector("#login-sheet:not([hidden]) #login-user", timeout=15000)
