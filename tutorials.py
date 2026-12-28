@@ -17,13 +17,14 @@ from aiogram.types import (ChatMemberUpdated, FSInputFile, InlineKeyboardButton,
                            Message)
 
 import subscriptions
-from config import STORAGE_DIR
+from config import ADMIN_USER_IDS, STORAGE_DIR
 
 logger = logging.getLogger(__name__)
 router = Router(name="tutorials")
 VIDEO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "site", "videos")
 _STATE = os.path.join(STORAGE_DIR, "_admin", "tutorial_posts.json")
 PAUSE_SECONDS = 3
+CHANNEL = "@medical_toolkit"   # the Toolkit's channel (owner, 28 Dec 2026)
 _lock = asyncio.Lock()
 _tasks: set = set()
 
@@ -186,9 +187,9 @@ async def _run(bot: Bot, admin_id: int | None) -> None:
     except Exception:
         logger.exception("Posting the tutorial videos failed")
         text = "⚠️ Something went wrong while posting the videos. Send /posttutorials to go on."
-    if admin_id:
+    for to in ([admin_id] if admin_id else sorted(ADMIN_USER_IDS)):   # started without a tap: every admin hears it
         try:
-            await bot.send_message(admin_id, text, parse_mode=None)
+            await bot.send_message(to, text, parse_mode=None)
         except TelegramAPIError as e:
             logger.info("Couldn't tell the admin about the tutorial videos: %s", e)
 
@@ -200,13 +201,35 @@ def _start(bot: Bot, admin_id: int | None) -> None:
 
 
 def resume(bot: Bot) -> None:
-    """At the start: goes on with a series that a restart cut short."""
+    """At the start: goes on with a series that a restart cut short, or begins it if the bot is already in the channel."""
+    if not _done(_load()):
+        task = asyncio.create_task(_resume(bot))
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+
+
+async def _resume(bot: Bot) -> None:
     state = _load()
-    if state.get("chat_id") and not _done(state):
-        _start(bot, state.get("admin_id"))
+    if not state.get("chat_id"):
+        try:
+            chat = await bot.get_chat(CHANNEL)
+            me = await bot.get_chat_member(chat.id, bot.id)
+        except (TelegramAPIError, OSError) as e:
+            logger.warning("Channel %s: not reachable yet: %s", CHANNEL, e)
+            return
+        missing = _missing(me)
+        logger.info("Channel %s: the bot is %s there, missing rights: %s", CHANNEL, me.status, missing or "none")
+        if chat.type != "channel" or missing or not _set_channel(chat, None):
+            return
+    await _run(bot, _load().get("admin_id"))
 
 
-def _set_channel(chat, admin_id: int) -> bool:
+def _missing(member) -> list[str]:
+    """The rights the bot still needs in the channel, by the name of their switch."""
+    return [label for right, label in RIGHTS if member.status != "administrator" or not getattr(member, right, False)]
+
+
+def _set_channel(chat, admin_id: int | None) -> bool:
     """The channel of the series. Another channel is taken only while nothing was posted yet."""
     state = _load()
     if state.get("sent") and state.get("chat_id") != chat.id:
@@ -220,11 +243,12 @@ def _set_channel(chat, admin_id: int) -> bool:
 async def added_to_channel(event: ChatMemberUpdated, bot: Bot):
     """An admin made the bot an administrator of a channel (anyone else's channel is none of its business)."""
     if event.chat.type != "channel" or not event.from_user or not subscriptions.is_admin(event.from_user.id):
+        logger.info("Added to the %s %r by someone who isn't an admin here: nothing done", event.chat.type, event.chat.title)
         return
     if event.new_chat_member.status != "administrator":
         return
     logger.info("Administrator of the channel %r", event.chat.title)
-    missing = [label for right, label in RIGHTS if not getattr(event.new_chat_member, right, False)]
+    missing = _missing(event.new_chat_member)
     if missing:
         await bot.send_message(event.from_user.id, f"I'm in the channel, but I still need: {', '.join(missing)}. Turn that on for me in "
                                "the channel's administrators and I'll set it up and post the videos.", parse_mode=None)

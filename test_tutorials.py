@@ -56,6 +56,19 @@ class Bot:
         self._step("pin")
         self.pins.append((chat, mid))
 
+    id = 55
+    rights = None      # the bot's rights in the owner's channel; None: it isn't there
+
+    async def get_chat(self, name):
+        assert name == "@medical_toolkit"
+        if self.rights is None:
+            raise TelegramBadRequest(method=None, message="chat not found")
+        return NS(id=-1001, type="channel", title="Medical Toolkit")
+
+    async def get_chat_member(self, chat, user):
+        assert (chat, user) == (-1001, 55)
+        return NS(status="administrator", can_post_messages=True, can_edit_messages=True, can_change_info=self.rights)
+
     async def send_message(self, chat, text, **kw):
         if chat < 0:
             self._step("intro")
@@ -84,6 +97,16 @@ async def bot_part():
     assert not b.videos and not b.log and "Post messages" in b.said[0][1] and "Change channel info" in b.said[1][1]
     tutorials.resume(b); await settle()
     assert not b.videos
+
+    b.rights = False                    # in the channel, a right missing: it waits
+    tutorials.resume(b); await settle()
+    assert not b.videos and not b.log
+
+    # already in the channel when it starts: it begins by itself, and tells the admins
+    c = Bot(); c.rights = True
+    tutorials.resume(c); await settle()
+    assert c.log == ["photo", "about", "intro", "pin"] + names and c.said[-1][0] == 7 and "is ready" in c.said[-1][1]
+    os.remove(tutorials._STATE)
 
     # a lost connection in the middle: it stops, says so, and a second try goes on without repeating
     b = Bot({"photo": TelegramBadRequest(method=None, message="no right"), "quizzes": TelegramNetworkError(method=None, message="lost"), "summaries": TelegramRetryAfter(method=None, message="slow", retry_after=0)})
