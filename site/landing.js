@@ -6,8 +6,11 @@
     return;
   }
   // Older links to the home page's sections go to the pages they moved to.
-  var moved = {"#features": "/features", "#install": "/how-to-download", "#plans": "/plans", "#guides": "/guides", "#faq": "/faq"};
+  var moved = {"#features": "/how-it-works", "#install": "/how-to-download", "#plans": "/plans", "#guides": "/guides", "#faq": "/faq"};
   if (location.pathname === "/" && moved[location.hash]) location.replace(moved[location.hash]);
+  // and those of the old Features page to the category's own page (28 Dec 2026)
+  var part = {"#start": "getting-started", "#shelf": "add-your-book", "#reader": "pdf-reader", "#highlights": "highlights-notes", "#ask": "ask-your-books", "#summaries": "summaries", "#quizzes": "quizzes", "#flashcards": "flashcards", "#cases": "patient-case-practice", "#drugs": "drug-interactions", "#lookup": "drug-lookup", "#patients": "patient-drug-lists", "#calculators": "calculators"};
+  if (location.pathname === "/how-it-works" && part[location.hash]) location.replace("/how-it-works/" + part[location.hash]);
 })();
 
 // Phones and narrow windows: the section links sit behind a Menu button and open as a list over the

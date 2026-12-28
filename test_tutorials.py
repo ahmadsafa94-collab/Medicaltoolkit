@@ -152,14 +152,15 @@ async def bot_part():
 
 asyncio.run(bot_part())
 
-# the website: every section has its video, every video is there and streams (iPhones ask for a part first)
-page = open(os.path.join(HERE, "site", "pages", "features.html"), encoding="utf-8").read()
-sections = re.findall(r'<article class="feat" id="(\w+)">(.*?)</article>', page, re.S)
-assert len(sections) == 13
-files = []
-for name, body in sections:
+# the website: every category of "How it works" has its page with its video and a picture per step, and every video
+# is there and streams (iPhones ask for a part first)
+import build_howto
+page, files = "", []
+for c in build_howto.ALL:
+    body = open(os.path.join(HERE, "site", "how", c[0] + ".html"), encoding="utf-8").read()
     [f] = re.findall(r'<a class="vid" href="/site/videos/([\w-]+)\.mp4" aria-label="Watch the video: [^"]+">', body)
     files.append(f)
+    page += body
 assert len(set(files)) == 13
 app = TestClient(webapp_api.app, base_url="https://medicaltoolkit.app")
 for f in files + [p[0] for p in tutorials.POSTS]:
@@ -168,7 +169,7 @@ for f in files + [p[0] for p in tutorials.POSTS]:
     r = app.get(f"/site/videos/{f}.mp4", headers={"Range": "bytes=0-1"})
     assert r.status_code == 206 and r.headers["content-type"] == "video/mp4" and len(r.content) == 2, (f, r.status_code)
     assert app.get(f"/site/videos/{f}.jpg").headers["content-type"] == "image/jpeg"
-for img in re.findall(r'src="(/site/img/[^"]+)"', page):
+for img in set(re.findall(r'src="(/site/img/[^"]+)"', page)):
     assert app.get(img).status_code == 200, img
 # the channel's link: on every page of the website, and in the bot
 import glob

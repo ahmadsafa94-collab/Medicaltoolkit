@@ -5138,12 +5138,16 @@ _CALC_SLUGS = ("curb-65-calculator", "cha2ds2-vasc-calculator", "has-bled-calcul
                "gad-7-calculator")
 _TOPIC_SLUGS += _CALC_SLUGS
 # The home page's tabs, each its own page (owner, 21 Dec 2026: keep the home page short), in site/pages/.
-_TAB_SLUGS = ("features", "how-to-download", "plans", "guides", "faq")
-_SITE_PAGES = ("/", "/privacy", "/terms", "/checkout") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS)
+_TAB_SLUGS = ("how-it-works", "how-to-download", "plans", "guides", "faq")
+# "How it works": one page per category (owner, 28 Dec 2026), in site/how/; built by build_howto.py
+_HOW_SLUGS = tuple("how-it-works/" + n for n in (
+    "getting-started", "add-your-book", "pdf-reader", "highlights-notes", "ask-your-books", "summaries", "quizzes", "flashcards",
+    "patient-case-practice", "drug-interactions", "drug-lookup", "patient-drug-lists", "calculators"))
+_SITE_PAGES = ("/", "/privacy", "/terms", "/checkout") + tuple("/" + s for s in _TOPIC_SLUGS + _TAB_SLUGS + _HOW_SLUGS)
 
 
 async def _robots(request):
-    topics = "".join(f"Allow: /{s}\n" for s in _TAB_SLUGS + _TOPIC_SLUGS)
+    topics = "".join(f"Allow: /{s}\n" for s in _TAB_SLUGS + _HOW_SLUGS + _TOPIC_SLUGS)
     return Response(f"User-agent: *\nAllow: /$\nAllow: /privacy\nAllow: /terms\n{topics}Allow: /site/\nDisallow: /api/\nDisallow: /webapp/\n\n"
                     f"Sitemap: {_SITE_ORIGIN}/sitemap.xml\n", media_type="text/plain")
 
@@ -5153,7 +5157,7 @@ async def _sitemap(request):
                     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                     f'<url><loc>{_SITE_ORIGIN}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>'
                     + "".join(f'<url><loc>{_SITE_ORIGIN}/{s}</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>'
-                              for s in _TAB_SLUGS + _TOPIC_SLUGS) +
+                              for s in _TAB_SLUGS + _HOW_SLUGS + _TOPIC_SLUGS) +
                     f'<url><loc>{_SITE_ORIGIN}/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     f'<url><loc>{_SITE_ORIGIN}/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>'
                     '</urlset>\n', media_type="application/xml")
@@ -5317,8 +5321,10 @@ routes = [
     Route("/api/checkout/{name}", checkout_action, methods=["POST"]),
     *[Route("/" + s, _legal_page(f"topics/{s}.html"), methods=["GET", "HEAD"]) for s in _TOPIC_SLUGS],
     *[Route("/" + s, _legal_page(f"pages/{s}.html"), methods=["GET", "HEAD"]) for s in _TAB_SLUGS],
+    *[Route("/" + s, _legal_page(f"how/{s.split('/')[1]}.html"), methods=["GET", "HEAD"]) for s in _HOW_SLUGS],
     # the tabs' first addresses (renamed 22 Dec 2026)
     Route("/get-the-app", lambda r: RedirectResponse("/how-to-download", status_code=301), methods=["GET", "HEAD"]),
+    Route("/features", lambda r: RedirectResponse("/how-it-works", status_code=301), methods=["GET", "HEAD"]),
     Route("/questions", lambda r: RedirectResponse("/faq", status_code=301), methods=["GET", "HEAD"]),
     Route("/robots.txt", _robots, methods=["GET"]),
     Route("/sitemap.xml", _sitemap, methods=["GET"]),

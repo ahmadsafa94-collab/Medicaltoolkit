@@ -102,7 +102,7 @@ def check_pages(base):
     for t in config.TIERS.values():
         n = t["monthly_credits"]
         assert f"{n} AI credits a month: about {n // 2} questions" in plans and f"about {n // 2}" in faq
-    assert '<span class="beta">Beta</span>' in _get(base + "/features")[1] and '<span class="beta">Beta</span>' in _get(base + "/")[1]
+    assert '<span class="beta">Beta</span>' in _get(base + "/how-it-works")[1] and '<span class="beta">Beta</span>' in _get(base + "/")[1]
 
 
 def _book(uid, title):

@@ -398,7 +398,7 @@ PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<script src="/site/landing.js?v=7"></script>
+<script src="/site/landing.js?v=8"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Medical Toolkit</title>
 <meta name="description" content="{desc}">
@@ -412,7 +412,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=17">
+<link rel="stylesheet" href="/site/landing.css?v=18">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>
@@ -420,7 +420,7 @@ PAGE = """<!DOCTYPE html>
   <div class="wrap top-in">
     <a class="brand" href="/" aria-label="Medical Toolkit, home"><img src="/site/img/mark.png" alt="" width="36" height="36"><span>Medical Toolkit</span></a>
     <nav class="nav" id="site-nav" aria-label="Pages">
-      <a href="/features">Features</a><a href="/how-to-download">How to download</a><a href="/plans">Plans</a><a href="/guides">Guides</a><a href="/faq">FAQ</a>
+      <a href="/how-it-works">How it works</a><a href="/how-to-download">How to download</a><a href="/plans">Plans</a><a href="/guides">Guides</a><a href="/faq">FAQ</a>
     </nav>
     <div class="top-cta">
       <a class="btn btn-ghost" href="/webapp/?login=1">Log in</a>

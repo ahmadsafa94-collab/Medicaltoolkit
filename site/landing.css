@@ -115,26 +115,7 @@ img { max-width: 100%; height: auto; display: block; }
 .sec { padding: 72px 0; }
 .sec-alt { background: #f1f5f9; }
 .sec-lede { font-size: 18px; max-width: 46em; color: var(--text); margin-bottom: 36px; }
-.steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
-.steps li { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 24px; }
-.steps .n { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--blue); color: #fff; font: 700 16px/1 'Poppins', sans-serif; margin-bottom: 14px; }
-.steps p { margin: 0; }
-@media (max-width: 860px) { .steps { grid-template-columns: 1fr; } }
 
-/* features: text and screenshot side by side, alternating on a computer */
-.feats { display: grid; gap: 56px; }
-.feat { display: grid; grid-template-columns: 1fr 260px; gap: 48px; align-items: center; }
-.feat:nth-child(even) { grid-template-columns: 260px 1fr; }
-.feat:nth-child(even) .feat-txt { order: 2; }
-.feat-k { font: 600 14px/1 'Poppins', sans-serif; color: var(--blue); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 10px; }
-.feat h3 { font-size: clamp(21px, 2.4vw, 27px); }
-.feat-txt p:last-child { font-size: 18px; max-width: 34em; }
-@media (max-width: 760px) {
-  .feats { gap: 44px; }
-  .feat, .feat:nth-child(even) { grid-template-columns: 1fr; gap: 20px; }
-  .feat:nth-child(even) .feat-txt { order: 0; }
-  .feat .phone { max-width: 220px; justify-self: center; }
-}
 
 /* who / trust */
 .two { display: grid; grid-template-columns: 1.1fr .9fr; gap: 48px; align-items: start; }
@@ -216,7 +197,6 @@ details p { padding: 0 22px 18px; margin: 0; }
   .topic-head .phone { justify-self: center; max-width: 200px; }
   .topic-more { columns: 1; }
 }
-.feat-more { font-weight: 600; white-space: nowrap; }
 
 /* guides on the home page */
 .gcards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
@@ -270,3 +250,46 @@ details p { padding: 0 22px 18px; margin: 0; }
 
 /* 404.html */
 .btn-row { display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* How it works: the categories in groups, and a page per category with its video and steps (owner, 28 Dec 2026) */
+.how-g { font-size: 22px; margin: 36px 0 16px; }
+.sec-lede + .how-g { margin-top: 0; }
+.crumb { font-size: 15px; color: var(--muted); margin: 0 0 18px; }
+.crumb a { color: inherit; display: inline-block; padding: 8px 0; }
+.how-top { padding: 40px 0 56px; }
+.how-head { display: grid; grid-template-columns: 1fr 270px; gap: 48px; align-items: center; }
+.how-head .sec-lede { margin-bottom: 26px; max-width: 34em; }
+.how-steps { list-style: none; padding: 0; margin: 28px 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 44px 32px; }
+.how-steps .phone { max-width: 250px; margin: 0 auto 22px; padding: 8px; border-radius: 23px; }
+.how-steps .phone img { border-radius: 15px; height: auto; display: block; }
+.how-steps li > div { display: grid; grid-template-columns: 34px 1fr; column-gap: 12px; align-items: start; max-width: 330px; margin: 0 auto; }
+.how-steps .n { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--blue); color: #fff; font: 700 16px/1 'Poppins', sans-serif; }
+.how-steps h3 { font-size: 18px; margin: 5px 0 6px; }
+.how-steps p { grid-column: 2; margin: 0; }
+.how-nav { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; margin-top: 52px; padding-top: 22px; border-top: 1px solid var(--line); font-weight: 600; }
+.how-nav a { text-decoration: none; padding: 10px 0; }
+.how-nav > :last-child { text-align: right; }
+@media (max-width: 900px) { .how-steps { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 720px) {
+  .how-top { padding: 22px 0 44px; }
+  .how-head { grid-template-columns: 1fr; gap: 26px; }
+  .how-head .phone { max-width: 240px; justify-self: center; }
+  .how-nav { grid-template-columns: 1fr 1fr; }
+  .how-nav a[href="/how-it-works"] { grid-column: 1 / -1; grid-row: 1; text-align: center; }
+}
+@media (max-width: 600px) {
+  .how-steps { grid-template-columns: 1fr; gap: 0; }
+  .how-steps li { padding: 30px 0; border-top: 1px solid var(--line); }
+  .how-steps li:first-child { border-top: 0; padding-top: 0; }
+  .how-steps li { display: flex; flex-direction: column-reverse; }
+  .how-steps li > div { max-width: none; margin: 0 0 20px; }
+  .how-steps .phone { margin: 0 auto; }
+}
+@media (max-width: 620px) {
+  .how-g + .gcards { gap: 12px; }
+  .how-g + .gcards .gcard { display: grid; grid-template-columns: 40px 1fr; column-gap: 12px; padding: 16px 18px; }
+  .how-g + .gcards .gcard-i { grid-row: 1 / 4; margin: 2px 0 0; }
+  .how-g + .gcards .gcard h3 { font-size: 17px; margin-bottom: 2px; }
+  .how-g + .gcards .gcard p { margin: 0 0 4px; }
+  .how-g + .gcards .gcard-more { font-size: 15px; }
+}

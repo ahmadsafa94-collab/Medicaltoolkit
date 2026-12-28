@@ -75,7 +75,7 @@ def test_landing():
         assert 'id="install"' in install and "Add to Home screen" in install and "Add to Home Screen" in install and "@Medicaltoolkit_bot" in install
         # The tabs (21 Dec 2026: details moved off the home page): each is its own page, in the menu of every page,
         # in the sitemap; old links to the home page's sections are sent on to them
-        tabs = {"/features": "Everything in the app", "/how-to-download": "How to download the app", "/plans": "Plans",
+        tabs = {"/how-it-works": "How it works", "/how-to-download": "How to download the app", "/plans": "Plans",
                 "/guides": "Guides", "/faq": "Frequently asked questions"}
         for path, h1 in tabs.items():
             st, h, body = _get(base + path)
@@ -86,9 +86,30 @@ def test_landing():
                 assert f'href="{path}"'.encode() in _get(base + other)[2], (other, path)
             for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', body.decode()))):
                 assert _get(base + asset)[0] == 200, (path, asset)
-        for old, new in (("/get-the-app", "/how-to-download"), ("/questions", "/faq")):    # renamed 22 Dec 2026
+        for old, new in (("/get-the-app", "/how-to-download"), ("/questions", "/faq"), ("/features", "/how-it-works")):    # renamed 22 Dec 2026
             with urllib.request.urlopen(base + old) as r:
                 assert r.url == base + new and r.status == 200, (old, r.url)
+        # How it works (28 Dec 2026): the categories on the home page and on the tab, each with its own page
+        import build_howto
+        import webapp_api
+        hub_html = _get(base + "/how-it-works")[2].decode()
+        assert ["how-it-works/" + c[0] for c in build_howto.ALL] == list(webapp_api._HOW_SLUGS)
+        for c in build_howto.ALL:
+            path = "/how-it-works/" + c[0]
+            st, h, body = _get(base + path)
+            body = body.decode()
+            assert st == 200 and f"<h1>{c[4]}" in body and "script-src 'self'" in h["Content-Security-Policy"], path
+            assert f'<link rel="canonical" href="https://medicaltoolkit.app{path}">' in body and 'href="/webapp/"' in body, path
+            assert f'class="gcard" href="{path}"' in hub_html and f'class="gcard" href="{path}"' in html, path
+            assert f"<loc>https://medicaltoolkit.app{path}</loc>".encode() in sitemap and f"Allow: {path}\n".encode() in robots, path
+            assert f'href="/site/videos/{c[0]}.mp4"' in body and body.count('<span class="n">') == len(c[8]) >= 4, path
+            for asset in sorted(set(re.findall(r'(?:src|href)="(/(?:site|webapp)/[^"#?]+)', body))):
+                assert _get(base + asset)[0] == 200, (path, asset)
+        # the committed pages are what build_howto.py makes
+        files = [os.path.join(build_howto.SITE, "pages", "how-it-works.html")] + [os.path.join(build_howto.SITE, "how", c[0] + ".html") for c in build_howto.ALL]
+        made = [open(f, encoding="utf-8").read() for f in files]
+        build_howto.build()
+        assert [open(f, encoding="utf-8").read() for f in files] == made
         assert len(html) < 16000, len(html)                                    # the home page stays short
 
         with sync_playwright() as pw:
@@ -136,7 +157,9 @@ def test_landing():
                 page.wait_for_url(base + "/plans")
                 page.goto(base + "/#faq")
                 page.wait_for_url(base + "/faq")
-                for path in ("/features", "/how-to-download", "/plans", "/guides", "/faq"):
+                page.goto(base + "/features#ask")                               # the old Features page's sections
+                page.wait_for_url(base + "/how-it-works/ask-your-books")
+                for path in ("/how-it-works", "/how-it-works/ask-your-books", "/how-to-download", "/plans", "/guides", "/faq"):
                     page.goto(base + path)
                     page.wait_for_load_state("networkidle")
                     assert page.evaluate("document.documentElement.scrollWidth") <= 390, path
