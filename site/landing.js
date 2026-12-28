@@ -24,3 +24,20 @@ document.addEventListener("DOMContentLoaded", function () {
   document.addEventListener("click", function (e) { if (!e.target.closest(".nav, .menu-btn")) set(false); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") set(false); });
 });
+
+// A section's video plays where its picture is (nothing of it loads before the tap); one plays at a time.
+// Without this script the picture is a plain link to the video.
+document.addEventListener("click", function (e) {
+  var a = e.target.closest && e.target.closest("a.vid");
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  e.preventDefault();
+  var v = document.createElement("video");
+  v.src = a.getAttribute("href"); v.controls = true; v.autoplay = true; v.playsInline = true;
+  v.setAttribute("playsinline", ""); v.setAttribute("aria-label", a.getAttribute("aria-label"));
+  v.poster = v.getAttribute("src").replace(/\.mp4$/, ".jpg");
+  a.replaceWith(v); v.focus();
+  var p = v.play(); if (p && p.catch) p.catch(function () {});
+});
+document.addEventListener("play", function (e) {
+  document.querySelectorAll("video").forEach(function (v) { if (v !== e.target) v.pause(); });
+}, true);

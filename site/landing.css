@@ -94,6 +94,15 @@ img { max-width: 100%; height: auto; display: block; }
 .phone { margin: 0; padding: 10px; border-radius: 34px; background: #0f2236; box-shadow: 0 24px 50px rgba(15,58,100,.25); }
 .phone img { border-radius: 26px; width: 100%; background: #e9f0f7; }
 
+/* a section's video (owner, 28 Dec 2026): the picture is a link to it; landing.js plays it in its place */
+.vid { display: block; position: relative; text-decoration: none; border-radius: 26px; }
+.vid:focus-visible { outline: 3px solid var(--gold); outline-offset: 4px; }
+.vid-play { position: absolute; left: 50%; bottom: 72px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 10px 16px; border-radius: 999px; background: var(--blue); color: #fff; font: 600 14px/1.2 'Poppins', sans-serif; white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(15,58,100,.4); transition: background .15s, transform .15s; }
+.vid:hover .vid-play { background: #15549a; transform: translateX(-50%) scale(1.03); }
+.phone video { display: block; width: 100%; aspect-ratio: 9 / 16; border-radius: 26px; background: #d3e6f8; }
+
 /* facts band */
 .band { background: var(--navy); color: #d7e6f5; }
 .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; padding: 26px 0; }

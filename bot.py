@@ -222,6 +222,11 @@ import book_check  # noqa: E402
 
 dp.include_router(appeal_flow.router)
 
+# 🎬 The tutorial videos, posted to the Toolkit's channel when an admin makes the bot an administrator there.
+import tutorials  # noqa: E402
+
+dp.include_router(tutorials.router)
+
 # 🔐 The owner's admin panel's 🔒 Lock Telegram admin (panel_link.py): the admin panel and the appeal decisions refuse
 # the admin while it is on.
 import panel_link  # noqa: E402
@@ -1866,6 +1871,7 @@ async def main():
     install_panel_lock_on_dp()
     import backups
     asyncio.create_task(backups.daily_loop(bot))  # encrypted state backups to the bucket (and weekly to the admin)
+    tutorials.resume(bot)   # 🎬 a channel series that a restart cut short
     # Specialty books uploaded before chapter division became automatic.
     asyncio.create_task(webapp_api.backfill_shared_chapters())
 
