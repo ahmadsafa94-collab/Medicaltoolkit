@@ -24,6 +24,7 @@ import cost_ledger
 import pdf_qa
 from config import ASK_MODEL
 from model_choice import pick
+from pdf_processor import LINE_HYPHEN
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +80,7 @@ def word_matches(chunks: list[dict], query: str, top_k: int) -> list[tuple[int, 
     terms = _terms(query)
     if not terms or not chunks:
         return []
-    lowered = [c["text"].lower() for c in chunks]
+    lowered = [c["text"].lower().replace(LINE_HYPHEN, "") for c in chunks]  # a word split over two lines is found too
     lengths = np.array([len(t) + 1 for t in lowered])
     ends = np.cumsum(lengths)
     whole = "\n".join(lowered) + "\n"
@@ -109,8 +110,8 @@ def word_matches(chunks: list[dict], query: str, top_k: int) -> list[tuple[int, 
 
 def _passage(chunks: list[dict], i: int, book: dict, score) -> dict:
     """One candidate, with its neighbours along (the index is let go before they are needed)."""
-    near = [{"i": j, "text": chunks[j]["text"], "page": chunks[j]["page"]} for j in (i - 1, i + 1) if 0 <= j < len(chunks)]
-    return {"i": i, "text": chunks[i]["text"], "page": chunks[i]["page"], "score": score,
+    near = [{"i": j, "text": pdf_qa.passage_text(chunks[j]), "page": chunks[j]["page"]} for j in (i - 1, i + 1) if 0 <= j < len(chunks)]
+    return {"i": i, "text": pdf_qa.passage_text(chunks[i]), "page": chunks[i]["page"], "score": score,
             "book_id": book["book_id"], "title": book["title"], "near": near}
 
 

@@ -14,6 +14,7 @@ import threading
 import time
 
 from config import STORAGE_DIR
+from pdf_processor import join_split_words
 
 MAX_TOPICS = 200          # oldest-updated topics are dropped past this
 MAX_TURNS_PER_TOPIC = 80  # oldest turns within one topic are dropped past this
@@ -29,9 +30,18 @@ def _load(user_id: int) -> dict:
     try:
         with open(_path(user_id), encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
+        return _tidy(data) if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def _tidy(x):
+    """Quotes saved before 28 Dec 2026 still have the line-end marks of the book's PDF in them."""
+    if isinstance(x, str):
+        return join_split_words(x)
+    if isinstance(x, list):
+        return [_tidy(v) for v in x]
+    return {k: _tidy(v) for k, v in x.items()} if isinstance(x, dict) else x
 
 
 def _save(user_id: int, data: dict) -> None:

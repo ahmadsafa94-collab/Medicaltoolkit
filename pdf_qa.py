@@ -56,7 +56,7 @@ from config import (
     VOYAGE_CLIENT_TIMEOUT_SECONDS,
     VOYAGE_CLIENT_MAX_RETRIES,
 )
-from pdf_processor import client as claude_client, fast_page_texts, heavy_pages, page_text  # heavy pages: see pdf_processor
+from pdf_processor import client as claude_client, fast_page_texts, heavy_pages, join_split_words, page_text  # heavy pages: see pdf_processor
 
 logger = logging.getLogger(__name__)
 
@@ -380,6 +380,11 @@ def _write_index_files(meta_path: str, vectors_path: str, meta: dict, vectors: n
                 pass
 
 
+def passage_text(chunk: dict) -> str:
+    """A passage as it is read. A book indexed before 28 Dec 2026 still has pdfium's line-end marks in its passages."""
+    return join_split_words(chunk["text"])
+
+
 def load_index(book_id: str) -> tuple[dict, np.ndarray] | None:
     """Synchronous (reads up to tens of MB) -- call via asyncio.to_thread from async code."""
     meta_path, vectors_path = _index_paths(book_id)
@@ -418,7 +423,7 @@ async def search_index(meta: dict, vectors: np.ndarray, question: str, top_k: in
     results = []
     for idx in top_indices:
         chunk = meta["chunks"][idx]
-        results.append({"text": chunk["text"], "page": chunk["page"], "score": float(scores[idx])})
+        results.append({"text": passage_text(chunk), "page": chunk["page"], "score": float(scores[idx])})
     return results
 
 
@@ -533,7 +538,7 @@ def _force_include_pages(meta: dict, page_numbers: list[int]) -> list[dict]:
             continue
         counts[chunk["page"]] = counts.get(chunk["page"], 0) + 1
         if counts[chunk["page"]] <= MAX_CHUNKS_PER_EXPLICIT_PAGE:
-            forced.append({"text": chunk["text"], "page": chunk["page"], "score": None})
+            forced.append({"text": passage_text(chunk), "page": chunk["page"], "score": None})
     return forced
 
 
@@ -702,7 +707,7 @@ def _top_matches(meta: dict, vectors: np.ndarray, query_vec: np.ndarray, top_k: 
     scores = vectors @ query_vec
     top_k = min(top_k, len(scores))
     return [
-        {"text": meta["chunks"][i]["text"], "page": meta["chunks"][i]["page"], "score": float(scores[i])}
+        {"text": passage_text(meta["chunks"][i]), "page": meta["chunks"][i]["page"], "score": float(scores[i])}
         for i in np.argsort(scores)[::-1][:top_k]
     ]
 

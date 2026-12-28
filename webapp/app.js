@@ -1207,9 +1207,10 @@ function highlightSourceOnPage() {
   const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
   const excerpt = " " + norm(readerSource.text.replace(/…$/, "")) + " ";
   if (excerpt.trim().length < 12) return;
+  const packed = excerpt.replace(/ /g, "");  // a line that ends in half a word: the passage has the word whole
   document.querySelectorAll("#reader-text-layer span").forEach((span) => {
     const t = norm(span.textContent || "");
-    if (t.length >= 4 && excerpt.includes(" " + t + " ")) span.classList.add("src-hl");
+    if ((t.length >= 4 && excerpt.includes(" " + t + " ")) || (t.length >= 16 && packed.includes(t.replace(/ /g, "")))) span.classList.add("src-hl");
   });
   const first = document.querySelector("#reader-text-layer span.src-hl");
   if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });

@@ -199,7 +199,9 @@ def page_texts(book_id: str, pdf_path: str) -> list[str]:
 
 def _norm(text: str) -> str:
     # Line-end hyphenation and line breaks shouldn't stop a match.
-    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", text)
+    from pdf_processor import join_split_words  # page texts saved before 28 Dec 2026 still hold the marks
+
+    text = re.sub(r"(\w)-\s*\n\s*(\w)", r"\1\2", join_split_words(text))
     return re.sub(r"\s+", " ", text)
 
 
