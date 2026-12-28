@@ -131,13 +131,14 @@ START_TRY_GUEST = ("Free to use:\n"
                    "🧮 Use the clinical calculators\n\n"
                    "Tap “Open app” below to start.")
 BOT_SHORT_DESCRIPTION = (f"Medical books, AI answers and drug checks in one app. {TRIAL_DAYS} days of Basic free, "
-                         "no sign-up.")
+                         "no sign-up. t.me/medical_toolkit")
 BOT_DESCRIPTION = ("Medical Toolkit: your study and clinical companion.\n\n"
                    "📖 Read and highlight medical books\n"
                    "🔎 Ask your books questions and get answers with the page\n"
                    "💊 Check drug interactions and doses\n"
                    "📝 Summaries, quizzes and flashcards\n\n"
-                   f"🎁 Try it free: {TRIAL_DAYS} days of Basic, no payment and no sign-up. Tap Start.")
+                   f"🎁 Try it free: {TRIAL_DAYS} days of Basic, no payment and no sign-up. Tap Start.\n"
+                   "🎬 How it works: t.me/medical_toolkit")
 
 
 def start_text(tg_id) -> str | None:

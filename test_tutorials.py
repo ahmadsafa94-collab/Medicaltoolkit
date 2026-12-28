@@ -27,8 +27,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 class Bot:
+    last = 100
+
     def __init__(self, fail=None):
-        self.videos, self.said, self.pins, self.fail, self.log = [], [], [], dict(fail or {}), []
+        self.videos, self.said, self.pins, self.fail, self.log, self.edits = [], [], [], dict(fail or {}), [], []
 
     async def set_chat_photo(self, chat, photo):
         self._step("photo")
@@ -50,7 +52,8 @@ class Bot:
         assert os.path.exists(video.path) and os.path.exists(kw["thumbnail"].path) and kw["parse_mode"] is None
         self.log.append(name)
         self.videos.append((chat, name, caption, kw["disable_notification"]))
-        return NS(message_id=100 + len(self.videos))
+        Bot.last += 1                      # a channel never uses a number twice
+        return NS(message_id=Bot.last)
 
     async def pin_chat_message(self, chat, mid, **kw):
         self._step("pin")
@@ -69,10 +72,14 @@ class Bot:
         assert (chat, user) == (-1001, 55)
         return NS(status="administrator", can_post_messages=True, can_edit_messages=True, can_change_info=self.rights)
 
+    async def edit_message_text(self, text, chat_id, message_id, **kw):
+        self._step("edit")
+        self.edits.append((chat_id, message_id, text, [b.url for row in kw["reply_markup"].inline_keyboard for b in row]))
+
     async def send_message(self, chat, text, **kw):
         if chat < 0:
             self._step("intro")
-            assert text.count("<b>") == text.count("</b>") and "https://medicaltoolkit.app" in text and "@Medicaltoolkit_bot" in text
+            assert "{" not in text and text.count("<b>") == text.count("</b>") and "https://medicaltoolkit.app" in text and "@Medicaltoolkit_bot" in text
             return NS(message_id=99)
         self.said.append((chat, text))
 
@@ -105,7 +112,7 @@ async def bot_part():
     # already in the channel when it starts: it begins by itself, and tells the admins
     c = Bot(); c.rights = True
     tutorials.resume(c); await settle()
-    assert c.log == ["photo", "about", "intro", "pin"] + names and c.said[-1][0] == 7 and "is ready" in c.said[-1][1]
+    assert c.log == ["photo", "about", "intro", "pin"] + names + ["edit"] and c.said[-1][0] == 7 and "is ready" in c.said[-1][1]
     os.remove(tutorials._STATE)
 
     # a lost connection in the middle: it stops, says so, and a second try goes on without repeating
@@ -116,11 +123,24 @@ async def bot_part():
     b2 = Bot()
     tutorials.resume(b2); await settle()
     assert [v[1] for v in b2.videos] == names[4:] and "all 11" in b2.said[-1][1]
-    assert b2.log == ["photo"] + names[4:] and "Not done" not in b2.said[-1][1], b2.log   # what failed is tried again, nothing else
+    assert b2.log == ["photo"] + names[4:] + ["edit"] and "Not done" not in b2.said[-1][1], b2.log   # what failed is tried again, nothing else
     sent = b.videos + b2.videos
     assert all(v[0] == -1001 for v in sent) and [v[3] for v in sent] == [True] * 11
     for i, v in enumerate(sent, 1):
         assert v[2].startswith(f"{i}. ") and v[2].endswith("medicaltoolkit.app") and "@" not in v[2]
+
+    # the pinned message ends up with a link to each video's own post, the price and the three buttons
+    [(chat, mid, text, urls)] = b2.edits
+    ids = tutorials._load()["sent"]
+    links = dict(re.findall(r'<a href="https://t.me/medical_toolkit/(\d+)">([^<]+)</a>', text))
+    assert (chat, mid) == (-1001, 99) and set(links) == {str(ids[n]) for n in names} and len(links) == 11
+    assert links[str(ids["drug-lookup"])] == "Drug LookUp" and links[str(ids["calculators"])] == "53 clinical calculators"
+    assert "starting at $5" in text and "{" not in text and text.count("<") < 100
+    assert urls == ["https://medicaltoolkit.app", "https://t.me/Medicaltoolkit_bot?start=channel", "https://t.me/uptodate_admin"]
+    # the message posted before it had links is edited once at a start, and not again
+    st = tutorials._load(); st.pop("intro_mark"); tutorials._save(st)
+    e = Bot(); tutorials.resume(e); await settle(); assert e.log == ["edit"]
+    e = Bot(); tutorials.resume(e); await settle(); assert e.log == []
 
     # nothing twice: a changed right, a restart, another channel
     b3 = Bot()
@@ -150,4 +170,15 @@ for f in files + [p[0] for p in tutorials.POSTS]:
     assert app.get(f"/site/videos/{f}.jpg").headers["content-type"] == "image/jpeg"
 for img in re.findall(r'src="(/site/img/[^"]+)"', page):
     assert app.get(img).status_code == 200, img
+# the channel's link: on every page of the website, and in the bot
+import glob
+import keyboards
+import promos
+CHANNEL = "https://t.me/medical_toolkit"
+for f in glob.glob(os.path.join(HERE, "site", "**", "*.html"), recursive=True):
+    if not f.endswith("checkout.html"):
+        assert CHANNEL in open(f, encoding="utf-8").read(), f
+assert CHANNEL in [b.url for row in keyboards.open_app_kb("https://x.y/").inline_keyboard for b in row]
+assert "t.me/medical_toolkit" in promos.BOT_DESCRIPTION and len(promos.BOT_DESCRIPTION) <= 512
+assert "t.me/medical_toolkit" in promos.BOT_SHORT_DESCRIPTION and len(promos.BOT_SHORT_DESCRIPTION) <= 120
 print("TUTORIALS OK")

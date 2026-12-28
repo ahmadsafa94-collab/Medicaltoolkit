@@ -27,6 +27,7 @@ img { max-width: 100%; height: auto; display: block; }
 .skip:focus { left: 8px; }
 .muted { color: var(--muted); }
 .center { text-align: center; margin-top: 28px; }
+.center .btn { margin: 5px 4px; }
 
 /* buttons */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 10px 20px; border-radius: 999px;

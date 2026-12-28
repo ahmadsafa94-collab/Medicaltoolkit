@@ -6,9 +6,11 @@ info, a pinned message about the app, then the videos in order. For that it need
 and "Edit messages" (Telegram asks for the last one to pin). What was sent is kept in _admin/tutorial_posts.json, so a restart goes on where it stopped and nothing
 is posted twice. /posttutorials (admins only) goes on after a problem, or names the channel: /posttutorials @name."""
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import re
 
 from aiogram import Bot, Router
 from aiogram.exceptions import TelegramAPIError, TelegramRetryAfter
@@ -46,31 +48,73 @@ LINK = "\n👉 medicaltoolkit.app"
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "branding", "medical-toolkit-avatar-640.png")
 ABOUT = ("Study and reference app for medical students and doctors: ask your books, summaries, quizzes, flashcards, patient "
          "cases, drug interactions and 53 calculators.\n🌐 medicaltoolkit.app\n🤖 t.me/Medicaltoolkit_bot")   # 255 at most
+# The pinned first message. {file|words} is a link to that video's post in the channel (owner, 28 Dec 2026).
 INTRO = """<b>🩺 Welcome to Medical Toolkit</b>
 The study and reference app for medical students and doctors. Use it in Telegram, or in any browser.
 
+👇 <b>Tap any feature to watch how it works.</b>
+• {getting-started|Getting started}: your first minute in the app
+
 <b>📚 Learn from your books</b>
-• Read, search, highlight and take notes
-• Ask AI: answers from the books, with the exact page
-• Chapter summaries in a minute
-• Quizzes with every answer explained
-• Flashcards with spaced repetition and Anki export
-• Virtual patient cases with scored feedback
+• {add-read-highlight|Read and highlight}: add your books, search them, take notes
+• {ask-your-books|Ask AI}: answers from the books, with the exact page
+• {summaries|Summaries}: a chapter's key points in a minute
+• {quizzes|Quizzes}: every answer explained
+• {flashcards|Flashcards}: spaced repetition and Anki export
+• {patient-case-practice|Patient cases}: practise on virtual patients, with scored feedback
 
 <b>💊 Look it up at work</b>
-• Drug interactions: up to 15 drugs, graded by severity
-• Drug LookUp: full monographs, or ask about a dose
-• Patient drug lists with interaction and kidney-dose alerts (beta)
-• 53 clinical calculators, with what the result means
+• {drug-interactions|Drug interactions}: up to 15 drugs, graded by severity
+• {drug-lookup|Drug LookUp}: full monographs, or ask about a dose
+• {patient-drug-lists|Patient drug lists}: interaction and kidney-dose alerts (beta)
+• {calculators|53 clinical calculators}: with what the result means
 
 🎁 <b>Try it free for 3 days.</b> No payment, no sign-up.
+💳 <b>Plans starting at $5</b> a month.
 
 🌐 Website: https://medicaltoolkit.app
 🤖 Telegram bot: @Medicaltoolkit_bot
 
-<i>For study and reference. It doesn't replace your clinical judgement.</i>
+<i>For study and reference. It doesn't replace your clinical judgement.</i>"""
+INTRO_BUTTONS = (("🌐 Open the website", "https://medicaltoolkit.app"),
+                 ("🤖 Open the Telegram bot", "https://t.me/Medicaltoolkit_bot?start=channel"),
+                 ("💬 Contact us", "https://t.me/uptodate_admin"))
 
-🎬 Short videos of how each part works are below 👇"""
+
+def _intro(sent: dict) -> str:
+    """The introduction, each feature linked to its video once that is posted."""
+    def link(m):
+        name, words = m.group(1), m.group(2)
+        return f'<a href="https://t.me/{CHANNEL.lstrip("@")}/{sent[name]}">{words}</a>' if name in sent else words
+    return re.sub(r"\{([\w-]+)\|([^}]+)\}", link, INTRO)
+
+
+def _intro_mark(sent: dict) -> str:
+    return hashlib.sha256((_intro(sent) + repr(INTRO_BUTTONS)).encode()).hexdigest()[:16]
+
+
+def _intro_options() -> dict:
+    return {"parse_mode": "HTML", "link_preview_options": LinkPreviewOptions(is_disabled=True),
+            "reply_markup": InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=t, url=u)] for t, u in INTRO_BUTTONS])}
+
+
+async def _update_intro(bot: Bot, state: dict) -> bool:
+    """Edits the pinned message when its text, links or buttons here are newer than what is in the channel."""
+    sent = state["sent"]
+    if state.get("intro_mark") == _intro_mark(sent):
+        return True
+    try:
+        await bot.edit_message_text(_intro(sent), chat_id=state["chat_id"], message_id=sent["_intro"], **_intro_options())
+    except TelegramAPIError as e:
+        if "message is not modified" not in str(e):
+            logger.warning("The channel's introduction wasn't updated: %s", e)
+            return False
+    state["intro_mark"] = _intro_mark(sent)
+    await asyncio.to_thread(_save, state)
+    logger.info("The channel's introduction is up to date")
+    return True
+
+
 # what the bot needs in the channel: (Telegram's name for it, the switch's name)
 RIGHTS = (("can_post_messages", "Post messages"), ("can_change_info", "Change channel info"), ("can_edit_messages", "Edit messages"))
 
@@ -110,11 +154,7 @@ async def _set_up(bot: Bot, chat: int, sent: dict, save) -> list[str]:
                 logger.warning("Channel setup, %s: %s", step, e)
                 missed.append(what)
     if "_intro" not in sent:
-        m = await bot.send_message(
-            chat, INTRO, parse_mode="HTML", link_preview_options=LinkPreviewOptions(is_disabled=True),
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="🌐 Open the website", url="https://medicaltoolkit.app"),
-                InlineKeyboardButton(text="🤖 Open the bot", url="https://t.me/Medicaltoolkit_bot")]]))
+        m = await bot.send_message(chat, _intro(sent), **_intro_options())
         sent["_intro"] = m.message_id
         await save()
     if "_pin" not in sent:
@@ -168,6 +208,8 @@ async def post_all(bot: Bot) -> str:
             await save()
             logger.info("Tutorial video posted: %s", name)
             await asyncio.sleep(PAUSE_SECONDS)
+        if not await _update_intro(bot, state):   # now that every video has its place: the links to them
+            missed.append("the links in the first message")
         logger.info("CHANNEL READY: introduction and %d videos; not done: %s", len(POSTS), missed or "nothing")
         note = ""
         if missed:
@@ -201,15 +243,19 @@ def _start(bot: Bot, admin_id: int | None) -> None:
 
 
 def resume(bot: Bot) -> None:
-    """At the start: goes on with a series that a restart cut short, or begins it if the bot is already in the channel."""
-    if not _done(_load()):
-        task = asyncio.create_task(_resume(bot))
-        _tasks.add(task)
-        task.add_done_callback(_tasks.discard)
+    """At the start: goes on with a series that a restart cut short, begins it if the bot is already in the channel, and
+    keeps the pinned introduction as it is written here."""
+    task = asyncio.create_task(_resume(bot))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
 
 
 async def _resume(bot: Bot) -> None:
     state = _load()
+    if _done(state):
+        async with _lock:
+            await _update_intro(bot, state)
+        return
     if not state.get("chat_id"):
         try:
             chat = await bot.get_chat(CHANNEL)

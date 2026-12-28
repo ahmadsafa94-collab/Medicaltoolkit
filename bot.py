@@ -475,6 +475,7 @@ async def cmd_help(message: Message):
         "(same as the 🐞 Report a problem / Give Feedback button in the menu below).\n\n"
         "/support - get help directly from the admin (same as the 🆘 Support button in the menu below).\n\n"
         "/terms - terms of service.\n\n"
+        "🎬 Short videos of how everything works: t.me/medical_toolkit\n\n"
         "💊 Drugs Info (menu button) - the drug interaction checker, and Drug LookUp for asking "
         "anything about a drug, answered from its FDA label.\n\n"
         "🧮 Calculators (menu button) - the clinical calculators.\n\n"

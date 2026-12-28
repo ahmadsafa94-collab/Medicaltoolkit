@@ -412,7 +412,7 @@ PAGE = """<!DOCTYPE html>
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#1f5f93">
 <link rel="icon" type="image/png" href="/webapp/favicon.png">
-<link rel="stylesheet" href="/site/landing.css?v=16">
+<link rel="stylesheet" href="/site/landing.css?v=17">
 <script type="application/ld+json">{faq_ld}</script>
 </head>
 <body>
@@ -460,7 +460,7 @@ PAGE = """<!DOCTYPE html>
   <div class="wrap foot-in">
     <p><b>Medical Toolkit</b> · a study and reference tool for medical students and doctors. It does not replace
     clinical judgement.</p>
-    <p><a href="/">Home</a> · <a href="/webapp/">Open the app</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
+    <p><a href="/">Home</a> · <a href="/webapp/">Open the app</a> · <a href="https://t.me/medical_toolkit" rel="noopener">Telegram channel</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></p>
   </div>
 </footer>
 </body>

@@ -26,18 +26,23 @@ def data_offer_kb(username: str) -> InlineKeyboardMarkup:
     ])
 
 
-def open_app_kb(webapp_url: str, is_admin: bool = False, label: str = "📚 Open Medical Toolkit") -> InlineKeyboardMarkup | None:
+CHANNEL_URL = "https://t.me/medical_toolkit"
+
+
+def open_app_kb(webapp_url: str, is_admin: bool = False, label: str = "📚 Open Medical Toolkit") -> InlineKeyboardMarkup:
     """
     The bot's only menu: one button that opens the mini app (where every
-    feature lives), plus the admin panel for admins. Replaces the old fixed
+    feature lives), one to the Telegram channel with the how-to videos
+    (owner, 28 Dec 2026), plus the admin panel for admins. Replaces the old fixed
     keyboard at the bottom of the chat.
     """
     rows = []
     if webapp_url:
         rows.append([InlineKeyboardButton(text=label, web_app=WebAppInfo(url=webapp_url))])
+    rows.append([InlineKeyboardButton(text="🎬 How it works: our channel", url=CHANNEL_URL)])
     if is_admin:
         rows.append([InlineKeyboardButton(text="⚙️ Admin panel", callback_data="open_admin_panel")])
-    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def remove_fixed_keyboard(message: Message) -> None:
