@@ -1,4 +1,4 @@
-"""The tutorial videos (site/videos/): on the website's Features page, one in each section, and in the Toolkit's
+"""The tutorial videos (site/videos/): on the website's "How it works" pages (build_howto.py) and in the Toolkit's
 Telegram channel (owner, 28 Dec 2026).
 
 The bot sets the channel up itself, once, when an admin makes it an administrator there: the logo as its picture, its
@@ -30,7 +30,8 @@ CHANNEL = "@medical_toolkit"   # the Toolkit's channel (owner, 28 Dec 2026)
 _lock = asyncio.Lock()
 _tasks: set = set()
 
-# (file, seconds, caption): the order in the channel. Adding, reading and highlighting are one video there.
+# (file, seconds, caption): the order in the channel. Adding, reading and highlighting are one video there; a video added at the end is
+# posted, and linked in the introduction, when the bot next starts. buy-a-plan is only in the channel.
 POSTS = [
     ("getting-started", 44, "1. Getting started 🩺\nTry it free for 3 days, no sign-up. See where everything is and how to log in."),
     ("add-read-highlight", 134, "2. Add, read and highlight your books 📚\nUpload a PDF (with a plan), search it, highlight, bookmark and write notes."),
@@ -43,6 +44,8 @@ POSTS = [
     ("patient-drug-lists", 51, "9. Patients' drug lists 📋\nAdd a patient's drugs and alerts appear by themselves."),
     ("calculators", 55, "10. Calculators 🧮\nScores and kidney function, with what the result means and its source."),
     ("drug-lookup", 56, "11. Drug LookUp 🔎\nRead the full monograph, or ask about a dose in your own words."),
+    ("buy-a-plan", 70, "12. Buy a plan and pay 💳\nChoose Basic, Pro or Max, pay by card, crypto, a transfer app or your country's method, "
+                      "then send your receipt. Plans start at $5 a month."),
 ]
 LINK = "\n👉 medicaltoolkit.app"
 LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "branding", "medical-toolkit-avatar-640.png")
@@ -70,7 +73,7 @@ The study and reference app for medical students and doctors. Use it in Telegram
 • {calculators|53 clinical calculators}: with what the result means
 
 🎁 <b>Try it free for 3 days.</b> No payment, no sign-up.
-💳 <b>Plans starting at $5</b> a month.
+💳 <b>Plans starting at $5</b> a month. {buy-a-plan|Watch how to buy and pay}
 
 🌐 Website: https://medicaltoolkit.app
 🤖 Telegram bot: @Medicaltoolkit_bot

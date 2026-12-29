@@ -118,14 +118,14 @@ async def bot_part():
     # a lost connection in the middle: it stops, says so, and a second try goes on without repeating
     b = Bot({"photo": TelegramBadRequest(method=None, message="no right"), "quizzes": TelegramNetworkError(method=None, message="lost"), "summaries": TelegramRetryAfter(method=None, message="slow", retry_after=0)})
     await tutorials.added_to_channel(event(), b); await settle()
-    assert [v[1] for v in b.videos] == names[:4] and "4 of 11" in b.said[-1][1]
+    assert [v[1] for v in b.videos] == names[:4] and "4 of 12" in b.said[-1][1]
     assert b.log == ["about", "intro", "pin"] + names[:4] and b.pins == [(-1001, 99)]   # the introduction comes first, pinned
     b2 = Bot()
     tutorials.resume(b2); await settle()
-    assert [v[1] for v in b2.videos] == names[4:] and "all 11" in b2.said[-1][1]
+    assert [v[1] for v in b2.videos] == names[4:] and "all 12" in b2.said[-1][1]
     assert b2.log == ["photo"] + names[4:] + ["edit"] and "Not done" not in b2.said[-1][1], b2.log   # what failed is tried again, nothing else
     sent = b.videos + b2.videos
-    assert all(v[0] == -1001 for v in sent) and [v[3] for v in sent] == [True] * 11
+    assert all(v[0] == -1001 for v in sent) and [v[3] for v in sent] == [True] * 12
     for i, v in enumerate(sent, 1):
         assert v[2].startswith(f"{i}. ") and v[2].endswith("medicaltoolkit.app") and "@" not in v[2]
 
@@ -133,7 +133,7 @@ async def bot_part():
     [(chat, mid, text, urls)] = b2.edits
     ids = tutorials._load()["sent"]
     links = dict(re.findall(r'<a href="https://t.me/medical_toolkit/(\d+)">([^<]+)</a>', text))
-    assert (chat, mid) == (-1001, 99) and set(links) == {str(ids[n]) for n in names} and len(links) == 11
+    assert (chat, mid) == (-1001, 99) and set(links) == {str(ids[n]) for n in names} and len(links) == 12
     assert links[str(ids["drug-lookup"])] == "Drug LookUp" and links[str(ids["calculators"])] == "53 clinical calculators"
     assert "starting at $5" in text and "{" not in text and text.count("<") < 100
     assert urls == ["https://medicaltoolkit.app", "https://t.me/Medicaltoolkit_bot?start=channel", "https://t.me/uptodate_admin"]
@@ -141,6 +141,11 @@ async def bot_part():
     st = tutorials._load(); st.pop("intro_mark"); tutorials._save(st)
     e = Bot(); tutorials.resume(e); await settle(); assert e.log == ["edit"]
     e = Bot(); tutorials.resume(e); await settle(); assert e.log == []
+
+    # a video added to the list later: only that one is posted at the next start, then its link goes in the introduction
+    st = tutorials._load(); del st["sent"]["buy-a-plan"]; tutorials._save(st)
+    e = Bot(); e.rights = True; tutorials.resume(e); await settle()
+    assert e.log == ["buy-a-plan", "edit"] and f'/{tutorials._load()["sent"]["buy-a-plan"]}">Watch how to buy and pay</a>' in e.edits[0][2]
 
     # nothing twice: a changed right, a restart, another channel
     b3 = Bot()
