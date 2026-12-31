@@ -38,6 +38,7 @@ import voyageai
 
 import content_cache
 import cost_ledger
+import job_cancel
 from model_choice import pick
 from config import (
     ASK_MODEL,
@@ -186,6 +187,7 @@ async def embed_document_chunks(chunks: list[dict], on_batch=None) -> list[list[
             batch.append(windows[k])
             chars += wsize
             k += 1
+        job_cancel.check()
         result = await asyncio.to_thread(
             voyage_client.contextualized_embed,
             inputs=[[chunks[x]["text"] for x in w] for w in batch],

@@ -58,7 +58,7 @@ CATS = [
              ("Tap a number to see the source", "You get the exact passage, the book and the page.", 32.5),
              ("Ask a follow-up", "Continue the same topic, start a new one, or save the answer as a PDF.", 39.4)]),
         ("summaries", "📝", "Summaries", "A chapter in one minute", "How to summarize a chapter",
-         "Turn a chapter, a range of pages or a whole book into its key points.", "0:37", None, [
+         "Turn a chapter, a range of pages or a whole book (up to 200 pages) into its key points.", "0:37", None, [
              ("Open a book and tap Summarize", "Your own book, or a specialty book with a plan.", 5.3),
              ("Choose a chapter", "Or type the pages you want, then tap Summarize.", 9),
              ("Read the key points", "The essentials of the chapter, ready to revise.", 17),

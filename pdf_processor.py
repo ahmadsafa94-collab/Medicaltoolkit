@@ -28,6 +28,7 @@ from pypdf.filters import ASCII85Decode, ASCIIHexDecode
 
 import content_cache
 import cost_ledger
+import job_cancel
 from model_choice import pick
 from config import (
     ANTHROPIC_API_KEY,
@@ -304,6 +305,7 @@ def fast_page_texts(pdf_path: str, first: int = 0, last: int | None = None, prog
         total = len(doc)
         end = total if last is None else min(last, total)
         for i in range(max(0, first), end):
+            job_cancel.check()
             text = ""
             if i not in heavy:
                 try:
@@ -436,6 +438,7 @@ def _detect_window(previews: list[str], start: int, end: int, total: int) -> lis
     # One retry: an unparseable reply is usually a one-off, and failing the
     # whole upload over it is worse than a second call.
     for attempt in range(2):
+        job_cancel.check()
         response = client.messages.create(
             model=pick(CLAUDE_MODEL),
             max_tokens=8000,
@@ -606,6 +609,7 @@ def split_pdf_by_chapters(pdf_path: str, chapters: list[dict], output_dir: str) 
 
     output_paths = []
     for idx, chapter in enumerate(ranges):
+        job_cancel.check()
         start = chapter["start_page"] - 1  # to 0-indexed
         end = chapter["end_page"]  # end_page is inclusive/1-indexed, which is exactly the exclusive 0-indexed bound
         start = max(0, min(start, total_pages - 1))
@@ -774,6 +778,7 @@ def _check_batch(batch: list[dict], offset: int, previews: list[str]) -> dict | 
         "Case study, '1.2 ...'). Keep every real chapter, numbered or not; when unsure, keep it. Page text "
         "may be empty, garbled, or not show the heading (a picture page): then judge by the title alone."
     )
+    job_cancel.check()
     response = client.messages.create(
         model=pick(CHAPTER_CHECK_MODEL),
         max_tokens=4000,

@@ -263,6 +263,11 @@ def set_chapters_pending(user_id: int, book_id: str) -> bool:
     return _update(user_id, book_id, chapters_status="pending", chapters_error=None)
 
 
+def reset_chapters_status(user_id: int, book_id: str, status: str) -> bool:
+    """After a cancelled division: back to what it was ("done" with its old chapters, or "none")."""
+    return _update(user_id, book_id, chapters_status=status, chapters_error=None)
+
+
 def set_chapters(user_id: int, book_id: str, chapters: list[dict]) -> bool:
     """chapters: [{"title": str, "start_page": int, "end_page": int}, ...], 1-indexed inclusive."""
     return _update(user_id, book_id, chapters=chapters, chapters_status="done", chapters_error=None)

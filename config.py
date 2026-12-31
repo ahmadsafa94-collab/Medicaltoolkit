@@ -209,6 +209,10 @@ BOOK_SUMMARY_TIMEOUT_SECONDS = 1500
 # Claude calls (map-reduce) for a long chapter instead of always being one
 # call, since it covers the WHOLE chapter rather than truncating it.
 CHAPTER_SUMMARY_TIMEOUT_SECONDS = 300
+# The longest book "Summarize whole book" takes (owner, 31 Dec 2026). It reads every page, so a textbook of thousands of
+# pages used a large part of a month's credits and usually ran out of time (above) before it finished; longer books are
+# summarized a chapter or a page range at a time. Shown in the app too: MAX_BOOK_SUMMARY_PAGES in webapp/app.js.
+MAX_BOOK_SUMMARY_PAGES = 200
 QUIZ_GENERATION_TIMEOUT_SECONDS = 180
 FLASHCARD_GENERATION_TIMEOUT_SECONDS = 120
 ASK_TIMEOUT_SECONDS = 60  # a second search and answer when the first finds nothing

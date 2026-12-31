@@ -354,6 +354,7 @@ function showView(id, { pushHistory = true, fromBack = false } = {}) {
   }
   syncTabBar(id);
   updateBackButton();
+  if (id === "view-book") refreshBookJobs();
 }
 
 // The bar is only up on the root views: anything you navigated INTO is
@@ -1792,6 +1793,7 @@ async function openBook(bookId) {
   panelSeq++;
   flashcardChapterFilter = null;  // a chapter index from a previously-open book wouldn't mean anything here
   renderBookHeader();
+  renderBookJobs([]);
   closeBookTool();
   showView("view-book");
   return true;
@@ -1855,6 +1857,69 @@ function renderBookHeader() {
   else { badge.textContent = ""; }
 }
 
+// The book page's "In progress" list: this book's running work, each with its progress, Open and Cancel.
+let bookJobsTimer = null;
+let bookJobsShown = [];
+let resumeJobType = null;  // the job tapped there or on the "ready" banner: what the menu opens with (see resumeBookJob)
+
+function jobAction(type) {
+  return type.startsWith("summary:") ? "summarize" : ["quiz", "flashcards", "case", "chapters"].includes(type) ? type : null;
+}
+
+function renderBookJobs(jobs) {
+  const box = document.getElementById("book-jobs");
+  bookJobsShown = jobs;
+  box.hidden = !jobs.length;
+  box.innerHTML = !jobs.length ? "" : `<p class="book-jobs-head">In progress</p>` + jobs.map((j, i) => `
+    <div class="book-job">
+      <button type="button" class="book-job-open" data-job-open="${i}"${jobAction(j.type) ? "" : " disabled"}>
+        ${ic("hourglass")}<span><strong>${escapeHtml(j.type.startsWith("summary:") ? summaryLabel(j.type) : jobTypeLabel(j.type))}</strong>
+        <span class="muted">${escapeHtml(j.progress || "Working…")}</span></span></button>
+      ${j.can_cancel ? `<button type="button" class="mini-btn" data-job-cancel="${i}">Cancel</button>` : ""}
+    </div>`).join("");
+}
+
+async function refreshBookJobs() {
+  clearTimeout(bookJobsTimer);
+  const book = currentBook;
+  const showing = () => currentBook === book && !document.getElementById("view-book").hidden
+    && !document.getElementById("view-book").classList.contains("tool-open");
+  if (!book || !showing()) return;
+  let jobs;
+  try {
+    ({ jobs } = await api(`/api/jobs?book_id=${encodeURIComponent(book.book_id)}`));
+  } catch (_) {
+    if (showing() && bookJobsShown.length) bookJobsTimer = setTimeout(refreshBookJobs, 8000);
+    return;
+  }
+  if (!showing()) return;
+  clearTimeout(bookJobsTimer);
+  const running = jobs.filter((j) => j.status === "running");
+  const ended = bookJobsShown.filter((j) => !running.some((r) => r.type === j.type));
+  renderBookJobs(running);
+  if (running.length) bookJobsTimer = setTimeout(refreshBookJobs, 3000);
+  if (!ended.length) return;
+  checkBackgroundJobs();  // finished while this list showed it: announce it now
+  if (ended.some((j) => j.type === "chapters" || j.type === "index")) {
+    const fresh = await api(`/api/books/${book.book_id}`).catch(() => null);
+    if (fresh && showing()) { Object.assign(book, fresh); renderBookHeader(); }
+  }
+}
+
+document.getElementById("book-jobs").addEventListener("click", async (e) => {
+  const open = e.target.closest("[data-job-open]");
+  const cancel = e.target.closest("[data-job-cancel]");
+  const j = bookJobsShown[(open || cancel || { dataset: {} }).dataset[open ? "jobOpen" : "jobCancel"]];
+  if (!j) return;
+  if (open) {
+    resumeJobType = j.type;
+    document.querySelector(`.action-btn[data-action="${jobAction(j.type)}"]`).click();
+  } else {
+    await cancelJob(j.book_id, j.type, cancel);
+    refreshBookJobs();
+  }
+});
+
 let panelSeq = 0;  // bumped whenever the book panel or the open book changes
 
 // A book tool (summaries, quiz, flashcards, cases...) takes the whole
@@ -1886,6 +1951,7 @@ function closeBookTool() {
   document.getElementById("book-tool").hidden = true;
   window.scrollTo({ top: 0 });
   updateBackButton();
+  refreshBookJobs();
 }
 
 document.querySelectorAll(".action-btn").forEach((btn) => {
@@ -1910,7 +1976,7 @@ document.querySelectorAll(".action-btn").forEach((btn) => {
 // The callbacks run only while the same book and the same panel are still
 // on screen: a job finishing after the user moved on (another book, a quiz
 // started meanwhile) must not redraw -- or act on -- what is there now.
-function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = true }) {
+function pollJob(bookId, jobType, { onProgress, onDone, onError, onCancelled, screenBound = true }) {
   const myPanel = panelSeq;
   const current = () => !screenBound || (currentBook && currentBook.book_id === bookId && panelSeq === myPanel
     && !document.getElementById("view-book").hidden);
@@ -1923,7 +1989,22 @@ function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = t
       .catch((e) => alertMsg(e.message));
   };
   let failures = 0;
+  let stopped = false;
+  const forget = () => {
+    stopped = true;
+    if (jobPolls.has(jobKey)) jobPolls.get(jobKey).delete(cancelled);
+    if (watchedJobs.get(jobKey) === current) watchedJobs.delete(jobKey);
+  };
+  // Cancelled (here, or from the book's In progress list): stop asking at once, so the same job can be started again.
+  const cancelled = () => {
+    if (stopped) return;
+    forget();
+    safely(onCancelled);
+  };
+  if (!jobPolls.has(jobKey)) jobPolls.set(jobKey, new Set());
+  jobPolls.get(jobKey).add(cancelled);
   const tick = async () => {
+    if (stopped) return;
     let job;
     try {
       job = await api(`/api/books/${bookId}/jobs/${jobType}`);
@@ -1932,11 +2013,14 @@ function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = t
       // One dropped request isn't a failed job: the server keeps working.
       if (++failures < 4 && e.status !== 401 && e.status !== 404) {
         setTimeout(tick, 2500);
-      } else {
+      } else if (!stopped) {
         safely(onError, e.message);
+        forget();
       }
       return;
     }
+    if (stopped) return;
+    if (job.status === "cancelled") return cancelled();
     if (!current() && job.status === "running") {
       setTimeout(tick, 1500);  // keep following quietly; nothing is drawn while away
       return;
@@ -1946,7 +2030,7 @@ function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = t
       setTimeout(tick, 1500);
       return;
     }
-    if (watchedJobs.get(jobKey) === current) watchedJobs.delete(jobKey);
+    forget();
     if (job.status === "done" || job.status === "error") {
       // Shown here, or -- when the user has moved on -- announced with a banner.
       if (current()) markJobSeen(bookId, jobType, job.finished_at);
@@ -1961,6 +2045,42 @@ function pollJob(bookId, jobType, { onProgress, onDone, onError, screenBound = t
     }
   };
   tick();
+}
+
+const jobPolls = new Map();  // "bookId|type" -> what to call when that job is cancelled
+
+// Stop a running job (the server finishes the one step it is on and nothing more).
+async function cancelJob(bookId, jobType, btn) {
+  // "Cancel" is the dialog's own "no" button, so the question doesn't use that word.
+  const paid = jobType !== "send_chapters" ? " Credits already used for the finished part aren't returned." : "";
+  if (!(await confirmMsg(`Tap OK to stop this.${paid}`))) return false;
+  if (btn) btn.disabled = true;
+  let r;
+  try {
+    r = await api(`/api/books/${bookId}/jobs/${jobType}/cancel`, { method: "POST" });
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    alertMsg("Couldn't cancel: " + e.message);
+    return false;
+  }
+  if (!r.cancelled && r.status !== "cancelled") return false;  // it finished meanwhile: its result is shown as usual
+  Array.from(jobPolls.get(`${bookId}|${jobType}`) || []).forEach((stop) => stop());
+  return true;
+}
+
+// Under a "working…" line: that it goes on without this screen, and Cancel.
+function addJobFooter(box, jobType, hint = "You can leave this screen: it keeps going, and you'll be told when it's ready.") {
+  if (!box) return;
+  const bookId = currentBook.book_id;
+  box.insertAdjacentHTML("beforeend", `${hint ? `<p class="muted job-bg-hint">${hint}</p>` : ""}
+    <button type="button" class="btn secondary job-cancel">${ic("x")} Cancel</button>`);
+  const btn = box.querySelector(".job-cancel");
+  btn.addEventListener("click", () => cancelJob(bookId, jobType, btn));
+}
+
+function showCancelled(boxId) {
+  const box = document.getElementById(boxId);
+  if (box) box.innerHTML = `<p class="muted">Cancelled.</p>`;
 }
 
 // ---------------------------------------------------------------------
@@ -1979,14 +2099,19 @@ async function handleChapters() {
     panel(`<p class="error-text">${escapeHtml(e.message)}</p>`);
     return;
   }
+  const reload = async () => {
+    currentBook = await api(`/api/books/${currentBook.book_id}`);
+    renderBookHeader();
+  };
+  addJobFooter(document.getElementById("book-panel"), "chapters");
   pollJob(currentBook.book_id, "chapters", {
+    onCancelled: async () => { await reload(); closeBookTool(); },
     onProgress: (p) => {
       const el = document.getElementById("chapters-progress");
       if (el) el.textContent = p || "Working…";
     },
     onDone: async () => {
-      currentBook = await api(`/api/books/${currentBook.book_id}`);
-      renderBookHeader();
+      await reload();
       renderChapterList();
     },
     onError: (msg) => {
@@ -2006,6 +2131,7 @@ function renderChapterList() {
     <ul class="chapter-list">${items}</ul>
     <button class="btn" id="send-chapters"${readingOff(currentBook.book_id) ? " hidden" : ""}>${ic("share")} Send chapter files to chat</button>
     <p id="send-chapters-progress" class="muted"></p>
+    <div id="send-chapters-cancel"></div>
     <button class="btn secondary" id="redo-chapters">Re-divide</button>
   `);
   document.getElementById("redo-chapters").addEventListener("click", () => {
@@ -2032,8 +2158,16 @@ async function sendChapterFilesToChat() {
     btn.disabled = false;
     return;
   }
+  const cancelBox = document.getElementById("send-chapters-cancel");
+  addJobFooter(cancelBox, "send_chapters", "");
   pollJob(currentBook.book_id, "send_chapters", {
+    onCancelled: () => {
+      cancelBox.innerHTML = "";
+      progressEl.textContent = "Cancelled. Files already sent stay in your chat.";
+      btn.disabled = false;
+    },
     onDone: (result) => {
+      cancelBox.innerHTML = "";
       progressEl.classList.remove("error-text");
       progressEl.textContent =
         result.sent === result.total
@@ -2042,6 +2176,7 @@ async function sendChapterFilesToChat() {
       btn.disabled = false;
     },
     onError: (msg) => {
+      cancelBox.innerHTML = "";
       progressEl.classList.add("error-text");
       progressEl.textContent = msg;
       btn.disabled = false;
@@ -2752,6 +2887,7 @@ document.getElementById("reader-bookmark").addEventListener("click", async () =>
 // ---------------------------------------------------------------------
 
 const MAX_PAGE_RANGE = 300;
+const MAX_BOOK_SUMMARY_PAGES = 200;  // config.py has the same number: a longer book is summarized by chapter or pages
 
 // "From page [ ] to page [ ]" -- the same two boxes for summaries and flashcards.
 function pageRangeHtml(prefix) {
@@ -2795,12 +2931,14 @@ function pageRangeLabel(r) {
 
 function handleSummarizeMenu() {
   const chapters = currentBook.chapters || [];
+  const wholeBook = (currentBook.page_count || 0) <= MAX_BOOK_SUMMARY_PAGES;
   const options = chapters
     .map((c, i) => `<option value="${i}">${escapeHtml(c.title)}</option>`)
     .join("");
   panel(`
     ${chapters.length ? `
-    <button class="btn" id="summarize-book">Summarize whole book</button>
+    ${wholeBook ? `<button class="btn" id="summarize-book">Summarize whole book</button>`
+      : `<p class="muted" id="summarize-book-limit">Whole-book summaries are for books of up to ${MAX_BOOK_SUMMARY_PAGES} pages. For this one, pick a chapter or pages.</p>`}
     <div style="margin-top:12px;">
       <select id="summarize-chapter-select" class="ask-select">${options}</select>
       <button class="btn secondary" id="summarize-chapter">Summarize this chapter</button>
@@ -2813,7 +2951,7 @@ function handleSummarizeMenu() {
     <div id="summarize-result"></div>
   `);
   if (chapters.length) {
-    document.getElementById("summarize-book").addEventListener("click", () => runSummarize({ scope: "book" }));
+    if (wholeBook) document.getElementById("summarize-book").addEventListener("click", () => runSummarize({ scope: "book" }));
     document.getElementById("summarize-chapter").addEventListener("click", () => {
       const idx = parseInt(document.getElementById("summarize-chapter-select").value, 10);
       runSummarize({ scope: "chapter", chapter_index: idx });
@@ -2882,17 +3020,16 @@ function showSummaryResult(jobType, text) {
 function followSummaryJob(jobType) {
   const result = document.getElementById("summarize-result");
   if (result && !document.getElementById("summarize-progress")) {
-    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Working…</span></p>
-      <p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`;
-  } else if (result) {
-    result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
+    result.innerHTML = `<p class="spinner-line">${ic("hourglass")} <span id="summarize-progress">Working…</span></p>`;
   }
+  addJobFooter(result, jobType);
   pollJob(currentBook.book_id, jobType, {
     onProgress: (p) => {
       const el = document.getElementById("summarize-progress");
       if (el) el.textContent = p || "Working…";
     },
     onDone: (text) => showSummaryResult(jobType, text),
+    onCancelled: () => showCancelled("summarize-result"),
     onError: (msg) => {
       const r = document.getElementById("summarize-result");
       if (r) r.innerHTML = `<p class="error-text">${escapeHtml(msg)}</p>`;
@@ -3331,8 +3468,9 @@ function followQuizJob() {
   if (result && !result.querySelector(".spinner-line")) {
     result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Generating your quiz…</p>`;
   }
-  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
+  addJobFooter(result, "quiz");
   pollJob(currentBook.book_id, "quiz", {
+    onCancelled: () => showCancelled("quiz-result"),
     onDone: (questions) => renderQuiz(questions),
     onError: (msg) => {
       const r = document.getElementById("quiz-result");
@@ -3767,8 +3905,9 @@ function followFlashcardJob() {
   if (result && !result.querySelector(".spinner-line")) {
     result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Generating flashcards…</p>`;
   }
-  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: it keeps going, and you'll be told when it's ready.</p>`);
+  addJobFooter(result, "flashcards");
   pollJob(currentBook.book_id, "flashcards", {
+    onCancelled: () => showCancelled("flash-gen-result"),
     onDone: (summary) => {
       flashcardDeck = summary;
       renderFlashcardsMenu();
@@ -4889,6 +5028,7 @@ function askRowHtml(b, { shared, label }) {
   let meta, action = "";
   if (b.indexing || askIndexingOwn.has(b.book_id)) {
     meta = `<span class="check-sub">${ic("hourglass")} ${escapeHtml(b.progress || "Preparing…")}</span>`;
+    if (!shared) action = `<button class="mini-btn" data-index-cancel="${b.book_id}">Cancel</button>`;
   } else if (shared) {
     meta = b.index_error
       ? `<span class="check-sub is-error">${escapeHtml(b.index_error)}</span>`
@@ -5260,6 +5400,7 @@ async function askIndexOwn(bookId) {
       if (b) { b.progress = p; if (!askEditingId) renderAskLibrary(); }
     },
     onDone: () => { askSelected.add(bookId); finish(); },
+    onCancelled: () => finish(),
     onError: (msg) => finish(msg),
   });
 }
@@ -5682,6 +5823,7 @@ function wireAskTab() {
     if (btn.dataset.renameSave) return askSaveRename(btn.dataset.renameSave);
     if (btn.dataset.renameCancel) { askEditingId = null; return renderAskLibrary(); }
     if (btn.dataset.index) return askIndexOwn(btn.dataset.index);
+    if (btn.dataset.indexCancel) return cancelJob(btn.dataset.indexCancel, "index", btn);
     if (btn.dataset.reindex) {
       return askAdminCall(`/api/shared/books/${btn.dataset.reindex}/index`, { method: "POST" });
     }
@@ -8878,7 +9020,7 @@ function jobTypeLabel(type) {
     const p = type.split(":");
     return p[1] === "book" ? "Book summary" : p[1] === "pages" ? `Summary of pages ${p[2].replace("-", "–")}` : "Chapter summary";
   }
-  return { quiz: "Quiz", flashcards: "Flashcards", case: "Patient case", chapters: "Chapter division", send_chapters: "Chapter files" }[type] || "Your request";
+  return { quiz: "Quiz", flashcards: "Flashcards", case: "Patient case", chapters: "Chapter division", send_chapters: "Chapter files", index: "Preparing for questions" }[type] || "Your request";
 }
 
 function jobBanner() {
@@ -8929,11 +9071,10 @@ async function openJobResult(j) {
   if (!currentBook || currentBook.book_id !== j.book_id || document.getElementById("view-book").hidden) {
     if (!(await openBook(j.book_id))) return;
   }
-  if (j.type.startsWith("summary:")) handleSummarizeMenu();
-  else if (j.type === "quiz") handleQuizMenu();
-  else if (j.type === "flashcards") await handleFlashcardsMenu();
-  else if (j.type === "case") handleCaseMenu();
-  else if (j.type === "chapters") {
+  if (jobAction(j.type) && j.type !== "chapters") {
+    resumeJobType = j.type;  // marked as seen above, so the menu is told which result to show
+    document.querySelector(`.action-btn[data-action="${jobAction(j.type)}"]`).click();
+  } else if (j.type === "chapters") {
     await openBook(j.book_id);  // fresh chapter list
     handleChapters();
   } else if (j.status === "error") alertMsg(j.error || "Something went wrong.");
@@ -8947,6 +9088,8 @@ async function openJobResult(j) {
 async function resumeBookJob(prefix) {
   const book = currentBook;
   const myPanel = panelSeq;
+  const wanted = resumeJobType;
+  resumeJobType = null;
   let jobs;
   try {
     ({ jobs } = await api(`/api/jobs?book_id=${encodeURIComponent(book.book_id)}`));
@@ -8955,7 +9098,7 @@ async function resumeBookJob(prefix) {
   }
   if (currentBook !== book || panelSeq !== myPanel) return;
   const seen = jobsSeen();
-  const j = jobs.find((x) => x.type.startsWith(prefix)
+  const j = jobs.find((x) => wanted && x.type === wanted && x.type.startsWith(prefix)) || jobs.find((x) => x.type.startsWith(prefix)
     && (x.status === "running" || (x.finished_at || 0) > (seen[`${x.book_id}|${x.type}`] || 0)));
   if (!j) return;
   if (j.status === "error") {
@@ -8976,7 +9119,7 @@ async function resumeBookJob(prefix) {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) checkBackgroundJobs();
+  if (!document.hidden) { checkBackgroundJobs(); refreshBookJobs(); }
 });
 setTimeout(checkBackgroundJobs, 2500);
 
@@ -9178,8 +9321,9 @@ function followCaseJob() {
   if (result && !result.querySelector(".spinner-line")) {
     result.innerHTML = `<p class="spinner-line">${ic("hourglass")} Preparing your patient…</p>`;
   }
-  if (result) result.insertAdjacentHTML("beforeend", `<p class="muted job-bg-hint">You can leave this screen: the case will be waiting in “Your cases”.</p>`);
+  addJobFooter(result, "case", "You can leave this screen: the case will be waiting in “Your cases”.");
   pollJob(currentBook.book_id, "case", {
+    onCancelled: () => showCancelled("case-result"),
     onDone: (c) => renderCase(c),
     onError: (msg) => {
       const r = document.getElementById("case-result");

@@ -17,6 +17,7 @@ import logging
 import re
 
 import cost_ledger
+import job_cancel
 from config import QUIZ_MODEL
 from model_choice import pick
 from pdf_processor import client  # reuse the shared Anthropic client instance
@@ -102,6 +103,7 @@ def generate_quiz(
         f"Write the question, options, and explanation text in {language}."
     )
 
+    job_cancel.check()
     try:
         response = client.messages.create(
             model=pick(QUIZ_MODEL),

@@ -34,6 +34,7 @@ import case_practice
 import case_voice
 import book_store
 import cost_ledger
+import job_cancel
 import asyncio
 import urllib.parse
 import contextvars
@@ -98,6 +99,7 @@ from config import (
     BOOK_SUMMARY_TIMEOUT_SECONDS,
     CHAPTER_DIVISION_TIMEOUT_SECONDS,
     CHAPTER_SUMMARY_TIMEOUT_SECONDS,
+    MAX_BOOK_SUMMARY_PAGES,
     FLASHCARD_GENERATION_TIMEOUT_SECONDS,
     MAX_BOOK_PAGES,
     MAX_SHELF_UPLOAD_BYTES,
@@ -316,6 +318,8 @@ def _chat_id(user: dict) -> int | None:
 _jobs: dict[tuple, dict] = {}
 _JOB_KEEP_SECONDS = 3600          # a finished job's result is dropped after this
 _TIMEOUT_COOLDOWN_SECONDS = 600   # see start_job
+_cancel_flags: dict[tuple, threading.Event] = {}   # the running job of each key: see cancel_job, job_cancel.py
+_stopping: set = set()                             # keys whose cancelled job is still finishing its last step
 
 
 def _job_key(book_id: str, job_type: str) -> tuple:
@@ -366,23 +370,35 @@ def start_job(book_id: str, job_type: str, coro) -> bool:
             status_code=429,
             detail="The last attempt is still finishing in the background. Please try again in a few minutes.",
         )
+    # Sending chapter files again while the cancelled run still cleans up its folder would lose the new files.
+    if job_type == "send_chapters" and key in _stopping:
+        coro.close()
+        raise ApiError(status_code=429, detail="The cancelled one is still stopping. Please try again in a few seconds.")
     # Who started it: the app lists a user's jobs (GET /api/jobs) so work
     # started on one screen is picked up again after they leave it.
     owner = {"user_id": _request_user_id.get(), "book_id": book_id, "type": job_type}
     _jobs[key] = {"status": "running", "result": None, "error": None, "progress": None, "started_at": time.time(), **owner}
+    flag = _cancel_flags[key] = threading.Event()
 
     async def runner():
+        job_cancel.bind(flag)
         try:
             result = await coro
-            _jobs[key] = {
-                "status": "done", "result": result, "error": None, "progress": None, "finished_at": time.time(), **owner,
-            }
+            outcome = {"status": "done", "result": result, "error": None}
+        except job_cancel.JobCancelled:
+            outcome = None
         except Exception as e:
-            logger.exception("Background job %s failed", key)
-            _jobs[key] = {
-                "status": "error", "result": None, "error": _job_error_text(e), "progress": None,
-                "finished_at": time.time(), "timed_out": isinstance(e, asyncio.TimeoutError), **owner,
-            }
+            if not flag.is_set():
+                logger.exception("Background job %s failed", key)
+            outcome = {"status": "error", "result": None, "error": _job_error_text(e),
+                       "timed_out": isinstance(e, asyncio.TimeoutError)}
+        finally:
+            if _cancel_flags.get(key) is flag:
+                _cancel_flags.pop(key, None)
+                _stopping.discard(key)
+        # A cancelled job already shows as cancelled (or the same work was started again since): nothing to report.
+        if outcome is not None and not flag.is_set():
+            _jobs[key] = {"progress": None, "finished_at": time.time(), **outcome, **owner}
 
     # Held in a set: asyncio keeps only a weak reference to a bare
     # create_task(), so an unreferenced job could be garbage-collected
@@ -433,7 +449,9 @@ def start_metered_job(book_id: str, job_type: str, coro, user_id: int, feature: 
 
     async def refunding():
         try:
-            return await coro
+            result = await coro
+            job_cancel.check()   # cancelled during its last step: not counted, like any other cancelled job
+            return result
         except BaseException:
             subscriptions.refund(user_id, feature, units)
             raise
@@ -495,6 +513,8 @@ def _chapters_in_range(chapters: list, start: int, end: int) -> list[int]:
 
 def set_job_progress(book_id: str, job_type: str, progress) -> None:
     key = _job_key(book_id, job_type)
+    if job_cancel.cancelled():  # a cancelled run finishing its last step: the same job may be running again by now
+        return
     if _jobs.get(key, {}).get("status") == "running":  # not a straggler from an older run
         _jobs[key]["progress"] = progress
 
@@ -917,14 +937,56 @@ async def get_job_status(request: Request):
 _USER_JOB_PREFIXES = ("summary:", "quiz", "flashcards", "chapters", "send_chapters", "case")
 
 
+def _cancellable(job: dict, user_id: int) -> bool:
+    """A user's own running work, and preparing their own book for questions (a specialty book's index is everyone's)."""
+    kind = str(job.get("type", ""))
+    if job.get("status") != "running" or job.get("user_id") != user_id:
+        return False
+    return kind.startswith(_USER_JOB_PREFIXES) or (kind == "index" and not shared_library.is_shared_id(job["book_id"]))
+
+
+async def cancel_job(request: Request):
+    """
+    Stop a running job of the user's. It is over for them at once; the worker behind it stops before its next step
+    (job_cancel.py), and keeps its place among the user's running AI actions until then, so starting and cancelling
+    over and over can't run more at once than MAX_PARALLEL_ACTIONS. What the finished part cost stays charged.
+    """
+    user = require_user(request)
+    book_id = request.path_params["book_id"]
+    job_type = request.path_params["job_type"]
+    book = _book_or_404(user["id"], book_id)
+    job = get_job(book_id, job_type)
+    if job is None or not _cancellable(job, user["id"]):
+        return JSONResponse({"cancelled": False, "status": (job or {}).get("status", "none")})
+    key = _job_key(book_id, job_type)
+    flag = _cancel_flags.get(key)
+    if flag is not None:
+        flag.set()
+        _stopping.add(key)
+    _jobs[key] = {
+        "status": "cancelled", "result": None, "error": None, "progress": None, "finished_at": time.time(),
+        "user_id": job["user_id"], "book_id": book_id, "type": job_type,
+    }
+    if job_type == "chapters":  # as it was before: divided (a Re-divide keeps the old chapters until the new ones), or not
+        library.reset_chapters_status(user["id"], book_id, "done" if book.get("chapters") else "none")
+    logger.info("Job %s cancelled by the user", key)
+    return JSONResponse({"cancelled": True, "status": "cancelled"})
+
+
 async def list_user_jobs(request: Request):
-    """This user's running jobs and those finished in the last hour (no results), newest first."""
+    """
+    This user's running jobs and those finished in the last hour (no results), newest first. For one book
+    (?book_id=), also its preparation for questions while that runs: the book page's "In progress" list.
+    """
     user = require_user(request)
     _prune_jobs()
     book_id = request.query_params.get("book_id")
     out = []
     for job in list(_jobs.values()):
-        if job.get("user_id") != user["id"] or not str(job.get("type", "")).startswith(_USER_JOB_PREFIXES):
+        if job.get("user_id") != user["id"] or job.get("status") == "cancelled":
+            continue
+        preparing = bool(book_id) and job.get("type") == "index" and job.get("status") == "running"
+        if not preparing and not str(job.get("type", "")).startswith(_USER_JOB_PREFIXES):
             continue
         if book_id and job.get("book_id") != book_id:
             continue
@@ -935,7 +997,7 @@ async def list_user_jobs(request: Request):
         out.append({
             "book_id": job["book_id"], "type": job["type"], "status": job["status"], "progress": job.get("progress"),
             "error": job.get("error"), "started_at": job.get("started_at"), "finished_at": job.get("finished_at"),
-            "title": title,
+            "title": title, "can_cancel": _cancellable(job, user["id"]),
         })
     out.sort(key=lambda j: -(j.get("finished_at") or j.get("started_at") or 0))
     return JSONResponse({"jobs": out})
@@ -959,6 +1021,7 @@ async def _run_chapter_division(user_id: int, book_id: str, pdf_path: str):
         raise ChapterDetectionError(f"This book has {page_count} pages, over the {MAX_BOOK_PAGES}-page limit.")
     chapters = await asyncio.to_thread(detect_chapters_cached, pdf_path, progress)
     ranges = compute_chapter_ranges(chapters, page_count)
+    job_cancel.check()
     library.set_chapters(user_id, book_id, ranges)
     # A specialty book divided by one user is divided for everyone after.
     if shared_library.is_shared_id(book_id):
@@ -1078,6 +1141,10 @@ async def summarize(request: Request):
         raise ApiError(status_code=400, detail="scope must be 'book', 'chapter' or 'pages'.")
     if scope != "pages" and not chapters:
         raise ApiError(status_code=409, detail="Divide this book into chapters first.")
+    pages = int(book.get("page_count") or 0)
+    if scope == "book" and pages > MAX_BOOK_SUMMARY_PAGES:
+        raise ApiError(status_code=400, detail=f"Whole-book summaries are for books of up to {MAX_BOOK_SUMMARY_PAGES} pages, and "
+                                               f"this one has {pages}. Summarize a chapter, or up to {MAX_PAGE_RANGE} pages at a time.")
     language = subscriptions.get_language(user["id"])
 
     if scope == "pages":
@@ -1285,6 +1352,7 @@ async def index_book(request: Request):
             )
         except pdf_qa.IndexingError as e:
             raise RuntimeError(str(e))
+        job_cancel.check()
         library.mark_indexed(user["id"], book_id, num_chunks)
         return {"num_chunks": num_chunks}
 
@@ -1519,6 +1587,7 @@ async def create_quiz(request: Request):
             )
         except quiz_ai.QuizError as e:
             raise RuntimeError(str(e))
+        job_cancel.check()
         if reuse_key is not None and len(questions) == num_questions:  # only complete quizzes are kept
             await asyncio.to_thread(ai_reuse.pool_add, "quiz", reuse_key, questions, user["id"], _QUIZ_POOL_SIZE)
         return questions
@@ -1907,6 +1976,7 @@ async def generate_flashcards_endpoint(request: Request):
                 raise RuntimeError(str(e))
             if len(raw_cards) >= num_cards:  # only complete sets are kept
                 await _reuse_put("flashcards", reuse_key, raw_cards)
+        job_cancel.check()
         chapter_label = ", ".join(c["title"] for c in selected)[:200]
         added = flashcards.add_cards(user["id"], book_id, book["title"], chapter_label, chapter_indices, raw_cards,
                                      pages=page_range)
@@ -5178,6 +5248,7 @@ routes = [
     Route("/api/books/{book_id}/bookmark", set_bookmark, methods=["POST"]),
     Route("/api/books/{book_id}/file", get_book_file, methods=["GET"]),
     Route("/api/books/{book_id}/jobs/{job_type}", get_job_status, methods=["GET"]),
+    Route("/api/books/{book_id}/jobs/{job_type}/cancel", cancel_job, methods=["POST"]),
     Route("/api/jobs", list_user_jobs, methods=["GET"]),
     Route("/api/books/{book_id}/chapters", divide_into_chapters, methods=["POST"]),
     Route("/api/books/{book_id}/chapters/send", _full_only(send_chapter_files, "Sending chapter files"), methods=["POST"]),

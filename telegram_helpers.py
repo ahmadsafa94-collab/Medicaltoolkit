@@ -15,6 +15,7 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest, TelegramRetryAfter, TelegramAPIError
 from aiogram.types import Message, FSInputFile, BufferedInputFile
 
+import job_cancel
 from table_image import render_table_image
 
 
@@ -157,6 +158,7 @@ async def send_documents_by_chat_id(
     """
     sent = 0
     for idx, (chapter, path) in enumerate(zip(chapters, output_paths)):
+        job_cancel.check()
         caption = f"{chapter['title']} (from page {chapter['start_page']})"
 
         reply_markup = None

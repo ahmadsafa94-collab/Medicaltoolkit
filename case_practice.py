@@ -39,6 +39,7 @@ import threading
 import time
 
 import cost_ledger
+import job_cancel
 from chapter_ai import ChapterAIError, extract_text_for_page_range
 from config import CASE_FEEDBACK_MODEL, CLAUDE_MODEL, STORAGE_DIR
 from model_choice import pick
@@ -296,8 +297,10 @@ def create(
     pooled = _from_pool(user_id, pool_path) if shared else None
     if pooled:
         return _start(user_id, book_id, book_title, chapter, level, language, pooled["hidden"], pooled["pool_id"])
+    job_cancel.check()
     hidden = _write_case(book_title, pdf_path, chapter, level, language)
     pool_id = _add_to_pool(pool_path, hidden) if shared else None
+    job_cancel.check()  # cancelled while it was being written: kept for others (a library book), not started here
     return _start(user_id, book_id, book_title, chapter, level, language, hidden, pool_id)
 
 

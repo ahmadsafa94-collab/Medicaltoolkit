@@ -440,7 +440,7 @@ async def cmd_help(message: Message):
         "instead of hanging silently.\n\n"
         "📚 Book Shelf - opens a mini app with every book you've uploaded (from chat or from the mini app "
         "itself) laid out on a shelf. From there you can read a book with a built-in viewer, divide it into "
-        "chapters, summarize the whole book or one chapter, ask it AI questions, and build a custom quiz "
+        "chapters, summarize a chapter, a range of pages or a whole book of up to 200 pages, ask it AI questions, and build a custom quiz "
         "(pick chapters, difficulty, and up to 30 questions) -- all without leaving Telegram.\n\n"
         "💬 Ask AI (the app's first page) - tick several books at once -- your own, plus the specialty "
         "libraries (e.g. Psychiatry) that come with a plan -- and ask one question across all of them. "

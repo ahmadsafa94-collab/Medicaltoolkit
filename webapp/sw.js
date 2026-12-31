@@ -4,7 +4,7 @@
 // clinical calculators (offline.html), shown when there is no connection.
 // VERSION and FILES are written by build_offline.py: a change to an offline
 // file changes VERSION, and the device fetches them again.
-const VERSION = "2b66569b249a";
+const VERSION = "6f8a1be09043";
 const FILES = ["offline.html", "style.css", "calc-engine.js", "calc.js", "offline.js", "icons/icon-192.png"];
 const CACHE = `offline-${VERSION}`;
 

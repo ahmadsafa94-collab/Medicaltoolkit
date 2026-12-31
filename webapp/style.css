@@ -1272,6 +1272,19 @@ body.reader-fs .bug-btn, body.needs-login .bug-btn { display: none; }
 #job-banner .job-banner-text > span { overflow-wrap: anywhere; }
 #job-banner .btn { width: auto; padding: 8px 14px; margin: 0; }
 .job-bg-hint { font-size: 0.85em; margin-top: 4px; }
+.btn.job-cancel { width: auto; margin-top: 10px; padding: 9px 16px; }
+/* The book page's running work */
+.book-jobs { margin: 8px 16px 4px; padding: 10px 12px 4px; border-radius: 14px; background: var(--secondary-bg, #fff); border: 1px solid var(--border, #ddd); }
+.book-jobs[hidden], #view-book.tool-open .book-jobs { display: none; }
+.book-jobs-head { margin: 0 0 2px; font-size: 0.85em; font-weight: 700; color: var(--hint); }
+.book-job { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+.book-job + .book-job { border-top: 1px solid var(--border, #ddd); }
+.book-job-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; text-align: start; cursor: pointer; }
+.book-job-open:disabled { cursor: default; }
+.book-job-open > .ic { flex: none; color: var(--button); }
+.book-job-open strong, .book-job-open .muted { display: block; overflow-wrap: anywhere; }
+.book-job-open .muted { font-size: 0.85em; }
+.book-job .mini-btn { flex: none; padding: 8px 14px; border: 0; border-radius: 10px; background: rgba(0, 0, 0, 0.08); color: var(--text); font: inherit; font-size: 0.9em; cursor: pointer; }
 .job-ready-label { margin: 8px 0 0; font-size: 0.85em; }
 
 /* Searchable specialty lists */

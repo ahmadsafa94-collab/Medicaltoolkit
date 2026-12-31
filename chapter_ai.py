@@ -22,6 +22,7 @@ import time
 import pdfplumber
 
 import cost_ledger
+import job_cancel
 from config import CLAUDE_MODEL, SUMMARY_MODEL
 from model_choice import pick
 from pdf_processor import client, fast_page_texts, heavy_pages, page_text  # the one Anthropic client; heavy-page skipping
@@ -144,6 +145,7 @@ def _call_claude(system_prompt: str, user_content: str, max_tokens: int, feature
     """Synchronous call (the anthropic SDK's default client is sync) -- callers run this via asyncio.to_thread."""
     # Chapter summaries run on SUMMARY_MODEL (the model trial found Haiku
     # equal there); the whole-book summary and mnemonics stay on the main model.
+    job_cancel.check()
     response = client.messages.create(
         model=pick(SUMMARY_MODEL if feature == "chapter_summary" else CLAUDE_MODEL),
         # Sonnet 5 thinks by default when this is omitted, and thinking
@@ -344,6 +346,7 @@ def generate_flashcards(
         f"Write the front/back text in {language}."
         f"{existing_block}"
     )
+    job_cancel.check()
     try:
         response = client.messages.create(
             model=pick(CLAUDE_MODEL),
@@ -480,6 +483,7 @@ def summarize_whole_book(
     chapters = chapters[:MAX_CHAPTERS_FOR_WHOLE_BOOK_SUMMARY]
     chapter_summaries = []
     for i, chapter in enumerate(chapters):
+        job_cancel.check()
         # The caller's timeout can't stop this thread; without this check it
         # went on making AI calls for every remaining chapter after the job
         # had been given up (and the allowance refunded).
